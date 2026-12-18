@@ -11,10 +11,9 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from opspilot.diagnosis.models import Replay, Report, Window
+from opspilot.presentation import TITLES, facts, period
 from opspilot.runtime.state import Value
-from opspilot.sessions.storage import Base, Diagnosis
-
-from .presentation import TITLES, facts, period
+from opspilot.storage import Base, report_data
 
 
 class Notice(Value):
@@ -117,11 +116,9 @@ class Feishu:
 
 
 def _load_report(db: Session, event: Notice) -> Report:
-    row = db.get(Diagnosis, event.diagnosis_id)
-    if row is None or not row.report:
-        raise ValueError("report not available")
-    report = Report.model_validate_json(row.report)
-    incident = Replay.model_validate_json(row.pair).incident
+    raw, pair = report_data(db, event.diagnosis_id)
+    report = Report.model_validate_json(raw)
+    incident = Replay.model_validate_json(pair).incident
     if (report.diagnosis_id, incident.start, incident.end) != (
         event.diagnosis_id,
         event.window.start,

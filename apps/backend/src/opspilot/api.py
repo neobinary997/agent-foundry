@@ -12,7 +12,8 @@ from .diagnosis.models import Phase, Replay, Report, Snapshot, Window
 from .diagnosis.report import Propose
 from .runtime import CheckpointStore
 from .runtime.loop import Model
-from .sessions import Identity, create_app
+from .sessions.http import create_app
+from .sessions.service import Identity
 
 app = FastAPI(title="OpsPilot")
 

@@ -23,7 +23,7 @@ from opspilot.queue.worker import execute
 from opspilot.runtime import CheckpointStore, State
 from opspilot.runtime.loop import Model
 from opspilot.sessions import Identity
-from opspilot.sessions.storage import Base, Conversation, Diagnosis
+from opspilot.storage import Base, Conversation, Diagnosis
 
 from . import Alert, Investigation, Key, Lifecycle, Rule, Severity
 from .webhook import install

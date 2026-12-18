@@ -14,16 +14,11 @@ SDK = {"openai", "mcp", "httpx", "requests", "aiohttp"}
 
 # Counts are exact: removing a violation requires deleting its allowance in the same change.
 DEBT = {
-    # G10
-    ("sessions.storage", "storage", "fastapi"): 1,
-    ("sessions.storage", "storage", "starlette.concurrency"): 1,
-    ("notifications.dispatch", "cycle", "sessions.storage"): 2,
-    ("sessions", "cycle", "notifications"): 1,
     # G11
     ("queue.worker", "private", "self.queue._write"): 2,
     # G16
     ("api", "execution", "investigate"): 1,
-    ("sessions", "execution", "diagnose"): 1,
+    ("sessions.service", "execution", "diagnose"): 1,
     # G19
     ("diagnosis.lab", "sdk", "httpx"): 1,
     ("diagnosis.investigate", "sdk", "mcp"): 1,

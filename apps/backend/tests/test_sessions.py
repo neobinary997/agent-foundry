@@ -176,3 +176,24 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 422)
         with self.engine.connect() as connection:
             self.assertIsNone(connection.execute(select(Diagnosis)).first())
+
+    async def test_service_without_http(self):
+        from opspilot.sessions.service import Ask, SessionService, Start
+        from opspilot.storage import Conflict, Unavailable
+
+        service = SessionService(self.engine, self.run_report)
+        user = self.identities["web"]
+        data = Start.model_validate(self.data)
+        original = await service.start(data, user)
+        self.assertEqual(await service.start(data, user), original)
+        self.assertEqual(self.ids, [original.diagnosis_id])
+        with self.assertRaises(Conflict):
+            await service.start(data.model_copy(update={"event_id": "different"}), user)
+        key = original.diagnosis_id
+        self.assertEqual(
+            service.ask(key, Ask(request_id="q", question="why"), user).questions, ["why"]
+        )
+        with self.assertRaises(Conflict):
+            service.ask(key, Ask(request_id="q", question="when"), user)
+        with self.assertRaises(Unavailable):
+            service.get_record(key, self.identities["other"])
