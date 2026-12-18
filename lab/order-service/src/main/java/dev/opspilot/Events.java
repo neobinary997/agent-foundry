@@ -17,7 +17,7 @@ import java.util.concurrent.*;
 @Component
 class Events {
     private static final Logger LOG = LoggerFactory.getLogger(Events.class);
-    private static final Map<String, String> LABELS = Map.of("service", "orders", "instance", "orders-1");
+    private final Map<String, String> labels;
     @org.springframework.beans.factory.annotation.Value("${lab.loki:http://loki:3100}")
     private String loki;
     private final ObjectMapper mapper;
@@ -25,7 +25,8 @@ class Events {
     private final ThreadPoolExecutor sender = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(4096), (task, executor) -> LOG.warn("Log queue full"));
 
-    Events(ObjectMapper mapper) {
+    Events(ObjectMapper mapper, @org.springframework.beans.factory.annotation.Value("${lab.node:orders-1}") String node) {
+        this.labels = Map.of("service", "orders", "instance", node);
         this.mapper = mapper;
     }
 
@@ -33,7 +34,7 @@ class Events {
         Instant time = Instant.now();
         sender.execute(() -> {
             var line = new HashMap<String, Object>(fields);
-            line.putAll(LABELS);
+            line.putAll(labels);
             line.put("timestamp", time.toString());
             line.put("level", level);
             line.put("request_id", id);
@@ -44,7 +45,7 @@ class Events {
                     return;
                 }
                 String nanos = Long.toString(time.getEpochSecond() * 1_000_000_000L + time.getNano());
-                var stream = Map.of("stream", LABELS, "values", List.of(List.of(nanos, mapper.writeValueAsString(line))));
+                var stream = Map.of("stream", labels, "values", List.of(List.of(nanos, mapper.writeValueAsString(line))));
                 var body = mapper.writeValueAsBytes(Map.of("streams", List.of(stream)));
                 var request = HttpRequest.newBuilder(URI.create(loki + "/loki/api/v1/push"))
                         .timeout(Duration.ofSeconds(2)).header("Content-Type", "application/json")

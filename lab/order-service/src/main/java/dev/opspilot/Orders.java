@@ -22,26 +22,29 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 @SpringBootApplication
+@org.springframework.scheduling.annotation.EnableScheduling
 @RestController
 public class Orders {
     @Value("${lab.control:/control/current}")
     private Path control;
     @Value("${lab.inventory:http://inventory:8080/}")
     private String inventoryUrl;
-    private static final String FINGERPRINT = "order_by_id";
     private static final String ORDER_SQL = "SELECT status, pg_sleep(?) FROM orders WHERE id = ?";
+    static final SqlShape SHAPE = SqlShape.of(ORDER_SQL);
+    private final SqlMetrics sqlMetrics;
     private final HttpClient client = HttpClient.newHttpClient();
     private final HikariDataSource pool;
     private final MeterRegistry metrics;
     private final Events events;
     private final long slowMs;
 
-    public Orders(HikariDataSource pool, MeterRegistry metrics, Events events,
+    public Orders(HikariDataSource pool, MeterRegistry metrics, Events events, SqlMetrics sqlMetrics,
                   @Value("${lab.slow-ms:500}") long slowMs) {
         this.pool = pool;
         this.metrics = metrics;
         this.events = events;
         this.slowMs = slowMs;
+        this.sqlMetrics = sqlMetrics;
     }
 
     public static void main(String[] args) {
@@ -122,10 +125,10 @@ public class Orders {
                 if (!rows.next()) throw new SQLException("missing fixture");
                 return rows.getString(1);
             } finally {
-                long ms = elapsed(start);
-                record("orders.sql", start, "fingerprint", FINGERPRINT);
-                if (ms >= slowMs) events.write(id, "slow_sql", "WARN", Map.of(
-                        "fingerprint", FINGERPRINT, "ms", ms, "template", ORDER_SQL));
+                long nanos = System.nanoTime() - start;
+                sqlMetrics.record(SHAPE, nanos);
+                var fields = SHAPE.slowEvent(TimeUnit.NANOSECONDS.toMillis(nanos), slowMs);
+                if (!fields.isEmpty()) events.write(id, "slow_sql", "WARN", fields);
             }
         }
     }
