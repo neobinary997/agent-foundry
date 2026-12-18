@@ -13,11 +13,7 @@ HTTP = {"fastapi", "starlette", "httpx", "requests", "aiohttp", "urllib.request"
 SDK = {"openai", "mcp", "httpx", "requests", "aiohttp"}
 
 # Counts are exact: removing a violation requires deleting its allowance in the same change.
-DEBT = {
-    # G16
-    ("api", "execution", "investigate"): 1,
-    ("sessions.service", "execution", "diagnose"): 1,
-}
+DEBT = {}
 
 
 def imports(node, package):

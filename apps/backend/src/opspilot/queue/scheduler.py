@@ -67,6 +67,7 @@ class Job(BaseModel):
     diagnosis_id: str
     events: dict[str, datetime | None]
     severe: bool
+    manual: bool = False
     queued_at: datetime
     queue_deadline: datetime
     status: Status = "queued"
@@ -166,6 +167,8 @@ class DiagnosisQueue:
         self.engine = engine
         self.settings = settings or Settings()
         self.clock = clock
+        if clock is None and engine.dialect.name == "sqlite":
+            self.clock = lambda: datetime.now(UTC)
 
     @contextmanager
     def _transaction(self, session: Session | None = None) -> Iterator[tuple[Session, datetime]]:
@@ -196,6 +199,8 @@ class DiagnosisQueue:
         events: list[str],
         *,
         severe: bool = False,
+        manual: bool = False,
+        checkpoint: str | None = None,
         limits: Limits | None = None,
         session: Session | None = None,
     ) -> Job:
@@ -217,9 +222,23 @@ class DiagnosisQueue:
                 diagnosis_id=key,
                 events=dict.fromkeys(events),
                 severe=severe,
+                manual=manual,
                 queued_at=now,
                 queue_deadline=now + timedelta(seconds=self.settings.queue_seconds),
             )
+            if checkpoint:
+                try:
+                    state = State.model_validate_json(checkpoint)
+                    if state.task.diagnosis_id != key:
+                        raise ValueError("Wrong checkpoint")
+                    job.runtime_checkpoint = checkpoint
+                    job.remaining = timedelta(seconds=max(0, budget.seconds - state.elapsed))
+                    job.calls_left = max(0, budget.calls - state.calls_used)
+                    job.queue_deadline = min(job.queue_deadline, state.deadline)
+                    job.deadline = state.deadline
+                except ValueError:
+                    job.transition("handoff")
+                    job.handoff_reason = "incompatible_checkpoint"
             entry = Entry(diagnosis_id=key)
             entry.save(db, job)
             db.add(entry)
@@ -262,7 +281,7 @@ class DiagnosisQueue:
         job.lease_until = now + timedelta(seconds=self.settings.lease_seconds)
         job.heartbeat_at = now + timedelta(seconds=self.settings.heartbeat_seconds)
 
-    def claim(self, worker: str) -> Job | None:
+    def claim(self, worker: str, *, manual: bool = False) -> Job | None:
         with self._transaction() as (db, now):
             active = self._sweep(db, now)
             running = [j for _, j in active if j.status == "running"]
@@ -272,13 +291,20 @@ class DiagnosisQueue:
                     assert job.lease_until
                     if now < job.lease_until:
                         continue
+                    if job.manual != manual:
+                        continue
                     job.takeovers += 1
                 else:
                     cap = self.settings.concurrency
                     if len(running) >= cap or (not job.severe and ordinary >= cap - 1):
                         continue
+                    # The other consumer must admit the head of the shared FIFO first.
+                    if job.manual != manual:
+                        return None
                     job.transition("running")
-                    job.deadline = now + timedelta(seconds=job.limits.deadline_seconds)
+                    job.deadline = job.deadline or now + timedelta(
+                        seconds=job.limits.deadline_seconds
+                    )
                 job.owner = Lease(
                     diagnosis_id=job.diagnosis_id, worker=worker, version=job.takeovers + 1
                 )
@@ -348,6 +374,10 @@ class DiagnosisQueue:
                 return
         # Raising inside the transaction would roll back the handoff and NOTIFY.
         raise LeaseLost(lease.diagnosis_id)
+
+    def release(self, lease: Lease) -> None:
+        with self._write(lease) as (job, now):
+            job.lease_until = now
 
     def heartbeat(self, lease: Lease) -> Job:
         with self._write(lease) as (job, now):

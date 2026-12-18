@@ -139,7 +139,10 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
                 body = {"version": "4", "receiver": entry.receiver, "alerts": [event]}
                 response = await api.post("/webhooks/alertmanager", json=body, headers=auth("test"))
                 self.assertEqual(response.raise_for_status().json()["forwarded"], 1)
-            self.assertEqual(len(queue.jobs()), 2)
+            self.assertEqual(len(queue.jobs("queued")), 2)
+            self.assertEqual(
+                [j.diagnosis_id for j in queue.jobs("completed")], [manual["diagnosis_id"]]
+            )
             await pipe.tick()
             await asyncio.gather(*pipe.tasks)
             await pipe.tick()

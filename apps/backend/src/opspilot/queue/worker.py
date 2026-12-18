@@ -3,19 +3,23 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from time import monotonic
+from typing import Protocol
 
 from opspilot.catalog import DEFAULT_CATALOG, Catalog
 from opspilot.diagnosis.investigate import finish, investigate
 from opspilot.diagnosis.models import Phase, Replay, Report, ScopedWindow, Snapshot, Window
+from opspilot.diagnosis.report import Propose
 from opspilot.operations import log_event, run_sync
-from opspilot.runtime import CheckpointStore, State
+from opspilot.runtime import CheckpointStore, Limits, State
 from opspilot.runtime.loop import Model
+from opspilot.runtime.state import DEFAULT_LIMITS
 
 from .scheduler import DiagnosisQueue, Job, Lease, LeaseLost
 
 
 class WorkerStore:
-    def __init__(self, queue: DiagnosisQueue, lease: Lease):
+    def __init__(self, queue: DiagnosisQueue, lease: Lease, limits: Limits = DEFAULT_LIMITS):
+        self.limits = limits
         self.queue = queue
         self.lease = lease
 
@@ -39,13 +43,13 @@ class WorkerStore:
 
 
 async def execute(
-    queue: DiagnosisQueue, claimed: Job, callback: Callable[[CheckpointStore], Awaitable[Report]]
+    queue: DiagnosisQueue, claimed: Job, callback: Callable[[WorkerStore], Awaitable[Report]]
 ) -> Job:
     """Run one callback while renewing its lease; a lost lease cancels in-flight work."""
     lease = claimed.owner
     if not lease or claimed.status != "running":
         raise LeaseLost(claimed.diagnosis_id)
-    store = WorkerStore(queue, lease)
+    store = WorkerStore(queue, lease, claimed.limits)
     initial = await store.transact(lambda: queue.heartbeat(lease))
     assert initial.deadline and initial.accounted_at
     timeout = min(initial.remaining, initial.deadline - initial.accounted_at).total_seconds()
@@ -137,3 +141,49 @@ async def recover_report(item: Job, pair: Replay, catalog: Catalog = DEFAULT_CAT
         gap_codes=["interrupted"],
         summary="调查中断，请人工复核已保存证据。",
     )
+
+
+class Diagnose(Protocol):
+    async def __call__(self, pair: Replay, *, diagnosis_id: str, store: WorkerStore) -> Report: ...
+
+
+def manual_runner(
+    catalog: Catalog,
+    live_lab: bool,
+    loader: Callable[[Window], Awaitable[Snapshot]],
+    model: Model,
+    propose: Propose | None,
+    can_generate: Callable[[], bool] | None,
+) -> Diagnose:
+    async def run(pair: Replay, *, diagnosis_id: str, store: WorkerStore) -> Report:
+        async def source(phase: Phase) -> Snapshot:
+            row = pair.baseline if phase == "baseline" else pair.incident
+            return await loader(ScopedWindow(target=pair.target, start=row.start, end=row.end))
+
+        return await investigate(
+            pair,
+            diagnosis_id=diagnosis_id,
+            store=store,
+            catalog=catalog,
+            limits=store.limits,
+            loader=source if live_lab else None,
+            model=model,
+            propose=propose,
+            can_generate=can_generate,
+        )
+
+    return run
+
+
+async def run_manual(queue: DiagnosisQueue, job: Job, pair: Replay, diagnose: Diagnose) -> Job:
+    async def work(store: WorkerStore) -> Report:
+        return await diagnose(pair, diagnosis_id=job.diagnosis_id, store=store)
+
+    try:
+        return await execute(queue, job, work)
+    except LeaseLost:
+        raise
+    except Exception:
+        assert job.owner
+        await run_sync(queue.release, job.owner)
+        raise

@@ -144,6 +144,27 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(report["evidence"]), 6)
             self.assertEqual(report["outcome"], "未发现显著异常")
 
+    async def test_restart_publishes_finished_job_without_rerun(self):
+        from unittest.mock import patch
+
+        from opspilot.queue import DiagnosisQueue
+        from opspilot.sessions import SessionService, Start
+
+        data = Start.model_validate(self.data)
+        user = self.identities["web"]
+        service = SessionService(self.engine, self.run_report)
+        with (
+            patch("opspilot.sessions.service.publish", side_effect=RuntimeError("lost")),
+            self.assertRaisesRegex(RuntimeError, "lost"),
+        ):
+            await service.start(data, user)
+        (job,) = DiagnosisQueue(self.engine).jobs("completed")
+        fresh = SessionService(self.engine, self.run_report)
+        self.assertIsNone(fresh.get_record(job.diagnosis_id, user).report)
+        await fresh.tick()
+        self.assertIsNotNone(fresh.get_record(job.diagnosis_id, user).report)
+        self.assertEqual(self.ids, [job.diagnosis_id])
+
     async def test_concurrent(self):
         started = asyncio.Event()
         resume = asyncio.Event()
@@ -276,4 +297,4 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         fresh = SessionService(self.engine, run)
         await fresh.start(data, user)
         await fresh.start(data.model_copy(update={"request_id": "new"}), user)
-        self.assertEqual(seen, [limits, limits, Limits()])
+        self.assertEqual(seen, [limits, Limits()])

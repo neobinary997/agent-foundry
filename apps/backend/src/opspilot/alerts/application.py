@@ -11,6 +11,7 @@ from sqlalchemy import Engine
 from opspilot.api import diagnostic_app
 from opspilot.catalog import Catalog
 from opspilot.diagnosis.models import Snapshot, Window
+from opspilot.queue import DiagnosisQueue
 from opspilot.runtime import Limits
 from opspilot.runtime.loop import Model
 from opspilot.sessions import Identity
@@ -22,6 +23,7 @@ from .webhook import install
 class AlertService(Protocol):
     catalog: Catalog
     engine: Engine
+    queue: DiagnosisQueue
     model: Model
     limits: Limits
     loader: Callable[[Window], Awaitable[Snapshot]]
@@ -37,6 +39,7 @@ def create_app(pipeline: AlertService, token: str, identities: Mapping[str, Iden
         live_lab=True,
         catalog=pipeline.catalog,
         model=pipeline.model,
+        queue=pipeline.queue,
         limits=pipeline.limits,
         loader=pipeline.loader,
     )
@@ -49,9 +52,11 @@ def create_app(pipeline: AlertService, token: str, identities: Mapping[str, Iden
         receive=pipeline.receive,
     )
 
+    sessions_lifespan = app.router.lifespan_context
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        async with asyncio.TaskGroup() as group:
+        async with sessions_lifespan(app), asyncio.TaskGroup() as group:
             service = group.create_task(pipeline.serve())
             yield
             service.cancel()

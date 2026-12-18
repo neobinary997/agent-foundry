@@ -1,18 +1,29 @@
 import asyncio
 from dataclasses import dataclass
+from functools import partial
 from time import monotonic
-from typing import Protocol
+from uuid import uuid4
 
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine
-from sqlalchemy.pool import QueuePool
 
 from opspilot.catalog import DEFAULT_CATALOG, Catalog, Target
 from opspilot.diagnosis.models import Replay, Report
 from opspilot.operations import log_event, run_sync
+from opspilot.queue import DiagnosisQueue, Job, LeaseLost
+from opspilot.queue.worker import Diagnose as Diagnose
+from opspilot.queue.worker import recover_report, run_manual
 from opspilot.runtime import Limits
 from opspilot.runtime.state import DEFAULT_LIMITS
-from opspilot.storage import Conflict, DatabaseStore, add_question, ensure_report, history, reserve
+from opspilot.storage import (
+    Conflict,
+    add_question,
+    history,
+    manual_pair,
+    publish,
+    reserve,
+    unpublished,
+)
 
 
 class Forbidden(Exception):
@@ -33,12 +44,6 @@ class Identity:
             if s.target.service in self.services
             and (self.targets is None or s.target in self.targets)
         )
-
-
-class Diagnose(Protocol):
-    async def __call__(
-        self, pair: Replay, *, diagnosis_id: str, store: DatabaseStore
-    ) -> Report: ...
 
 
 class Start(BaseModel):
@@ -91,16 +96,66 @@ class SessionService:
         diagnose: Diagnose,
         limits: Limits = DEFAULT_LIMITS,
         catalog: Catalog = DEFAULT_CATALOG,
+        queue: DiagnosisQueue | None = None,
     ):
         self.catalog = catalog
         self.engine = engine
         self.diagnose = diagnose
         self.limits = limits
-        self.active: set[str] = set()
-        # Reserve capacity for independently committed checkpoints.
-        self.slots = asyncio.Semaphore(
-            max(1, engine.pool.size() // 2) if isinstance(engine.pool, QueuePool) else 1
-        )
+        self.queue = queue or DiagnosisQueue(engine)
+        self.worker = uuid4().hex
+        self.waiting: set[str] = set()
+        self.tasks: dict[str, asyncio.Task[None]] = {}
+        self.lock = asyncio.Lock()
+        self.serving = False
+
+    async def _publish(self, job: Job) -> None:
+        pair = await run_sync(manual_pair, self.engine, job.diagnosis_id)
+        report = await recover_report(job, pair, self.catalog)
+        await run_sync(publish, self.engine, job.diagnosis_id, report.model_dump_json())
+
+    async def _work(self, job: Job) -> None:
+        pair = await run_sync(manual_pair, self.engine, job.diagnosis_id)
+        try:
+            done = await run_manual(self.queue, job, pair, self.diagnose)
+        except LeaseLost:
+            log_event(job.diagnosis_id, "worker", error="lease_lost")
+            return
+        await self._publish(done)
+
+    def _completed(self, key: str, task: asyncio.Task[None]) -> None:
+        if not task.cancelled() and task.exception():
+            log_event(key, "worker", error="internal")
+        if self.tasks.get(key) is task:
+            del self.tasks[key]
+
+    async def tick(self) -> None:
+        async with self.lock:
+            for item in await run_sync(unpublished, self.engine):
+                if item.diagnosis_id not in self.tasks:
+                    await self._publish(item)
+
+            while len(self.tasks) < self.queue.settings.concurrency:
+                job = await run_sync(self.queue.claim, self.worker, manual=True)
+                if not job:
+                    break
+                key = job.diagnosis_id
+                task = asyncio.create_task(self._work(job))
+                self.tasks[key] = task
+                task.add_done_callback(partial(self._completed, key))
+
+    async def serve(self) -> None:
+        self.serving = True
+        try:
+            while True:
+                await self.tick()
+                await asyncio.sleep(0.25)
+        finally:
+            self.serving = False
+            tasks = list(self.tasks.values())
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     def get_record(self, key: str, user: Identity) -> Record:
         row, questions = history(self.engine, key, user.subject, user.allowed(self.catalog))
@@ -140,24 +195,23 @@ class SessionService:
             data.event_id,
             pair.model_dump_json(),
             self.limits,
+            queue=self.queue,
         )
-        if key in self.active:
+        if key in self.waiting:
             raise Conflict("Diagnosis in progress")
-        self.active.add(key)
+        self.waiting.add(key)
         started = monotonic()
         try:
-            async with self.slots:
-
-                async def generate(limits: Limits) -> str:
-                    result = await self.diagnose(
-                        pair, diagnosis_id=key, store=DatabaseStore(self.engine, limits)
-                    )
-                    if result.diagnosis_id != key:
-                        raise ValueError("Report belongs to another diagnosis")
-                    return result.model_dump_json()
-
-                await ensure_report(self.engine, key, generate)
+            while True:
+                record = await run_sync(self.get_record, key, user)
+                if record.report:
+                    log_event(key, "session", service=target.service, since=started)
+                    return record
+                if not self.serving:
+                    await self.tick()
+                if task := self.tasks.get(key):
+                    await asyncio.shield(task)
+                else:
+                    await asyncio.sleep(0.1)
         finally:
-            self.active.remove(key)
-        log_event(key, "session", service=target.service, since=started)
-        return await run_sync(self.get_record, key, user)
+            self.waiting.remove(key)

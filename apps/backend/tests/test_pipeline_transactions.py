@@ -99,6 +99,59 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
         with Session(self.engine) as db:
             return list(db.scalars(select(Timeline.action).order_by(Timeline.sequence)))
 
+    async def test_manual_and_alerts_share_capacity_and_order(self):
+        from opspilot.diagnosis.replay import Replay, replay
+        from opspilot.sessions import Identity, SessionService, Start
+
+        entered, resume = asyncio.Event(), asyncio.Event()
+
+        async def blocked(pair, *, diagnosis_id, store):
+            entered.set()
+            await resume.wait()
+            return await replay(pair, diagnosis_id=diagnosis_id, store=store)
+
+        for i in range(3):
+            self.queue.enqueue(str(i), ["event"], severe=i == 2)
+        jobs = [self.queue.claim("alerts") for _ in range(3)]
+        self.assertTrue(jobs[0].severe)
+        service = SessionService(self.engine, blocked, queue=self.queue)
+        user = Identity("user", "web", frozenset({"orders"}))
+
+        def window(offset):
+            start = self.now + timedelta(minutes=offset)
+            return Snapshot(
+                start=start, end=start + timedelta(minutes=1), requests=200, error_rate=0, p99_ms=10
+            )
+
+        data = Start(
+            service="orders",
+            request_id="manual",
+            event_id="a",
+            pair=Replay(baseline=window(-1), incident=window(0)),
+        )
+        request = asyncio.create_task(service.start(data, user))
+        async with asyncio.timeout(5):
+            while not (waiting := self.queue.jobs("queued")):
+                if request.done():
+                    request.result()
+                await asyncio.sleep(0.02)
+            self.assertFalse(entered.is_set())
+            key = waiting[0].diagnosis_id
+            self.queue.enqueue("later", ["event"])
+            self.queue.finish(jobs[1].owner, {})
+            self.assertIsNone(self.queue.claim("alerts"))
+            await entered.wait()
+            with Session(self.engine) as db:
+                self.assertIsNotNone(db.get(Diagnosis, key, with_for_update={"nowait": True}))
+            request.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await request
+            resume.set()
+            await asyncio.gather(*service.tasks.values())
+            self.assertIsNotNone(service.get_record(key, user).report)
+            self.assertEqual((await service.start(data, user)).diagnosis_id, key)
+            self.assertEqual(self.queue.claim("alerts").diagnosis_id, "later")
+
     async def test_resolution_between_claim_and_start(self):
         await self.pipe.receive([self.alert])
         job = self.queue.claim("lost")

@@ -1,4 +1,6 @@
-from collections.abc import Callable, Mapping
+import asyncio
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -17,6 +19,7 @@ from opspilot.catalog import DEFAULT_CATALOG, Catalog
 from opspilot.diagnosis.models import Replay
 from opspilot.diagnosis.replay import replay
 from opspilot.operations import log_event
+from opspilot.queue import DiagnosisQueue
 from opspilot.report_api import install
 from opspilot.runtime import Limits
 from opspilot.runtime.state import DEFAULT_LIMITS
@@ -54,10 +57,19 @@ def create_app(
     *,
     catalog: Catalog = DEFAULT_CATALOG,
     limits: Limits = DEFAULT_LIMITS,
+    queue: DiagnosisQueue | None = None,
     validate: Callable[[Replay], None] | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="OpsPilot")
-    service = SessionService(engine, diagnose, limits, catalog)
+    service = SessionService(engine, diagnose, limits, catalog, queue)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        async with asyncio.TaskGroup() as group:
+            task = group.create_task(service.serve())
+            yield
+            task.cancel()
+
+    app = FastAPI(title="OpsPilot", lifespan=lifespan)
 
     install_errors(app)
 

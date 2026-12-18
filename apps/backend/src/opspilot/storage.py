@@ -1,16 +1,13 @@
-import asyncio
-from collections.abc import Awaitable, Callable
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
 from uuid import uuid4
 
 from pydantic import ValidationError
-from sqlalchemy import Engine, ForeignKey, UniqueConstraint, select
+from sqlalchemy import Engine, ForeignKey, UniqueConstraint, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from opspilot.diagnosis.models import Replay
 from opspilot.operations import run_sync
+from opspilot.queue import DiagnosisQueue, Entry, Job
 from opspilot.runtime import Limits, State
 from opspilot.runtime.state import DEFAULT_LIMITS
 
@@ -111,7 +108,10 @@ def reserve(
     event_id: str,
     pair: str,
     limits: Limits = DEFAULT_LIMITS,
+    *,
+    queue: DiagnosisQueue | None = None,
 ) -> str:
+    queue = queue or DiagnosisQueue(engine)
     with Session(engine) as db:
         if parent_id:
             parent = authorized(db, parent_id, subject, frozenset({service}))
@@ -137,8 +137,9 @@ def reserve(
                 pair=pair,
             )
         )
+        checkpoint = None
         try:
-            db.commit()
+            db.flush()
         except IntegrityError:
             db.rollback()
             original = db.scalar(
@@ -157,7 +158,21 @@ def reserve(
                 Replay.model_validate_json(pair),
             ):
                 raise Conflict("Request ID already used for different inputs") from None
-            return original.id
+            if original.report:
+                return original.id
+            key = original.id
+            checkpoint = db.get(Checkpoint, key)
+            snapshot = db.get(BudgetSnapshot, key)
+            limits = Limits.model_validate_json(snapshot.limits) if snapshot else DEFAULT_LIMITS
+        queue.enqueue(
+            key,
+            [event_id],
+            manual=True,
+            limits=limits,
+            session=db,
+            checkpoint=checkpoint.state if checkpoint else None,
+        )
+        db.commit()
         return key
 
 
@@ -212,38 +227,29 @@ def add_question(
                 raise Conflict("Conflicting question") from None
 
 
-async def ensure_report(
-    engine: Engine, key: str, generate: Callable[[Limits], Awaitable[str]]
-) -> None:
-    # The row lock spans async diagnosis, but only this dedicated thread touches
-    # its Session. Checkpoint writes use separate, short-lived transactions.
-    loop = asyncio.get_running_loop()
-    stack = ExitStack()
+def manual_pair(engine: Engine, key: str) -> Replay:
+    with Session(engine) as db:
+        return Replay.model_validate_json(db.get_one(Diagnosis, key).pair)
 
-    def acquire() -> tuple[Limits, Callable[[str], None]] | None:
-        db = stack.enter_context(Session(engine))
-        row = db.scalar(
-            select(Diagnosis).where(Diagnosis.id == key).with_for_update(skip_locked=True)
+
+def unpublished(engine: Engine) -> list[Job]:
+    with Session(engine) as db:
+        rows = db.scalars(
+            select(Entry.payload)
+            .join(Diagnosis, Diagnosis.id == Entry.diagnosis_id)
+            .where(
+                Diagnosis.report.is_(None),
+                Entry.status.in_(("completed", "handoff")),
+                Entry.payload["manual"].as_boolean().is_(True),
+            )
         )
-        if row is None:
-            raise Conflict("Diagnosis in progress")
-        if row.report is not None:
-            return None
-        budget = db.get(BudgetSnapshot, key)
-        limits = Limits.model_validate_json(budget.limits) if budget else DEFAULT_LIMITS
+        return [Job.model_validate(row) for row in rows]
 
-        def publish(report: str) -> None:
-            row.report = report
-            db.commit()
 
-        return limits, publish
-
-    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="report") as worker:
-        try:
-            reservation = await loop.run_in_executor(worker, acquire)
-            if reservation:
-                limits, publish = reservation
-                report = await generate(limits)
-                await loop.run_in_executor(worker, publish, report)
-        finally:
-            await loop.run_in_executor(worker, stack.close)
+def publish(engine: Engine, key: str, report: str) -> None:
+    with Session(engine) as db, db.begin():
+        db.execute(
+            update(Diagnosis)
+            .where(Diagnosis.id == key, Diagnosis.report.is_(None))
+            .values(report=report)
+        )
