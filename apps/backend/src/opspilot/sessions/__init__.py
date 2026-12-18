@@ -13,6 +13,7 @@ from sqlalchemy.pool import QueuePool
 from starlette.concurrency import run_in_threadpool
 
 from opspilot.diagnosis.replay import Replay, Report, replay
+from opspilot.notifications import install
 from opspilot.runtime import CheckpointStore
 
 from .storage import Base, DatabaseStore, Diagnosis, Question, authorized, reserve
@@ -166,4 +167,5 @@ def create_app(
                     raise HTTPException(409, "Conflicting question") from None
         return get_record(key, user)
 
+    install(app, get_record)
     return app
