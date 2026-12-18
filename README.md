@@ -2,9 +2,19 @@
 
 > 订单服务最近十分钟变慢了。是数据库连接不够、SQL 变慢，还是下游服务响应慢？
 
-OpsPilot 计划在一个可重复制造故障的 Java 订单系统里，让 AI Agent 自己选择检查项，核对指标与日志，给出带证据的判断。即使无法确定原因，也要告诉使用者下一步查什么。
+OpsPilot 帮助缺乏排障经验的后端开发者回答第一个问题：“我该从哪里查起？”首版聚焦 Java 订单服务的三类故障，分别是连接池耗尽、慢 SQL 和下游调用超时。
 
-**当前阶段：方案设计完成，尚无可运行版本。** 第一项工作是 [复现连接池耗尽](https://github.com/neobinary997/OpsPilot/issues/1)。
+## 首版产品定位
+
+**命中策略的严重告警立即进入优先队列，普通告警默认聚合 30 秒后进入队列。** OpsPilot 根据告警识别服务、固定时间窗，将同一服务在相近时间内的关联告警合并为一次只读诊断，原有值班通知独立发送，无需等人发问。诊断启动时立即向飞书群发送「正在排查」卡片，完成后在原卡片展示脱敏摘要和只读 Web 报告链接。Agent 自动读取开发环境中实际采集的指标和日志，根据每一步的证据决定下一步查什么。即使固定规则能覆盖常见故障，首版仍保留动态选择检查项的能力，以便在证据变化时调整排查方向。
+
+一次初诊的终点是**定位请求卡在哪里，解释判断依据，给出下一步检查建议**。例如，连接池满载且请求持续等待，说明获取连接受阻。报告要解释为什么需要看等待情况，建议检查慢 SQL 和长事务，避免仅凭满载就断言连接泄漏或建议扩池。新手可以在处理故障时学会如何判断，无需先查明最终根因。
+
+证据不足时，报告必须拒绝归因，列出已排查项、缺少的证据和下一步建议。范围外的故障也不能硬套进三类已知场景。
+
+**首版目标**是让新手找到正确排查方向的中位耗时比自行查看监控和日志降低至少 50%，同时准确率不下降。[评测方案](docs/evaluation.md)区分产品验收和技术对照实验，当前尚无实测结果。
+
+**当前阶段：方案设计中，尚无可运行版本。** 第一项工作是 [复现连接池耗尽](https://github.com/neobinary997/OpsPilot/issues/1)。
 
 [查看未完成任务](https://github.com/neobinary997/OpsPilot/issues?q=is%3Aissue%20is%3Aopen%20sort%3Acreated-asc) · [查看已完成任务](https://github.com/neobinary997/OpsPilot/issues?q=is%3Aissue%20is%3Aclosed) · [技术设计与流程图](docs/architecture.md) · [评测方案](docs/evaluation.md)
 
@@ -14,9 +24,9 @@ OpsPilot 计划在一个可重复制造故障的 Java 订单系统里，让 AI A
 
 | 使用场景 | 如何使用 | 交付顺序 |
 | --- | --- | --- |
-| 在电脑前查问题 | 进入 [Web 工作台](https://github.com/neobinary997/OpsPilot/issues/7)，选择服务和时间窗，查看趋势、复核证据、追问和导出报告 | P0 |
+| 夜间告警 | [主动告警](https://github.com/neobinary997/OpsPilot/issues/9) 自动启动诊断，飞书推送摘要，授权用户打开 Web 报告页复核证据 | P0 |
 | 手机上收到同事反馈 | 在群里 @ [飞书机器人](https://github.com/neobinary997/OpsPilot/issues/8)，在卡片上继续追问，点开网页查看同一份报告 | P1 |
-| 还没人发现问题 | [主动告警](https://github.com/neobinary997/OpsPilot/issues/9) 触发只读诊断，飞书推送摘要，值班人员接手，恢复后保留记录 | P2 |
+| 在电脑前查问题 | [完整 Web 工作台](https://github.com/neobinary997/OpsPilot/issues/7) 支持手动排查、历史会话和报告导出 | P2 |
 
 三个入口共用同一套诊断服务。网页和飞书之间切换时保留诊断编号、时间窗和追问记录。主动告警只触发排查，不自动修改系统。
 
@@ -24,15 +34,15 @@ OpsPilot 计划在一个可重复制造故障的 Java 订单系统里，让 AI A
 
 ## 开发路线图
 
-原有核心诊断计划估算 4～6 周。先跑通 01、02，随后完成 P0 工作台，再接入 P1 飞书与 P2 告警。新增联调时间单独评估。03～05 按依赖推进，06 负责最终联合验收。
+原有核心诊断计划估算 4～6 周。先跑通 01、02，随后打通 P0 告警接入、飞书推送和只读报告页，再交付 P1 群内交互和 P2 完整工作台。新增联调时间单独评估。03～05 按依赖推进，06 负责最终联合验收。
 
 | 阶段 | GitHub 任务 | 完成标志 |
 | --- | --- | --- |
 | 01 | [复现故障](https://github.com/neobinary997/OpsPilot/issues/1) | 能对比正常、故障、恢复三个时间窗 |
 | 02 | [只读工具与 Agent](https://github.com/neobinary997/OpsPilot/issues/2) | 能生成带证据的报告，缺数据时说明原因 |
-| P0 | [Web 工作台](https://github.com/neobinary997/OpsPilot/issues/7) | 可从历史会话复核和导出报告 |
-| P1 | [飞书机器人](https://github.com/neobinary997/OpsPilot/issues/8) | 群聊提问、卡片追问、网页接续 |
-| P2 | [主动告警](https://github.com/neobinary997/OpsPilot/issues/9) | 无人提问也能主动诊断、通知并跟踪恢复 |
+| P0 | [主动告警](https://github.com/neobinary997/OpsPilot/issues/9) | 无人提问也能诊断，飞书推送摘要和授权报告链接，恢复后仍可复核 |
+| P1 | [飞书机器人](https://github.com/neobinary997/OpsPilot/issues/8) | 群聊提问、卡片追问、重新诊断、网页接续 |
+| P2 | [完整 Web 工作台](https://github.com/neobinary997/OpsPilot/issues/7) | 可从历史会话复核和导出报告 |
 | 03 | [故障案例检索](https://github.com/neobinary997/OpsPilot/issues/3) | 可切换检索并检查引用，能识别相似反例 |
 | 04 | [调用限制与模拟审批](https://github.com/neobinary997/OpsPilot/issues/4) | 超时能停止，重复审批不产生重复动作 |
 | 05 | [对照评测](https://github.com/neobinary997/OpsPilot/issues/5) | 五类样本、三种方案，逐例保留结果和误判分析 |
