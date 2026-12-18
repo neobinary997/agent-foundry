@@ -63,9 +63,10 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
         now = sample().incident.end
         queue = DiagnosisQueue(engine, clock=lambda: now)
         other = B.model_copy(update={"instance": "billing-2"})
-        catalog = Catalog(
-            entries=(DEFAULT_SERVICE, CONFIG, CONFIG.model_copy(update={"target": other}))
+        replica = CONFIG.model_copy(
+            update={"target": other, "receiver": "finance-2", "slow_ms": 300}
         )
+        catalog = Catalog(entries=(DEFAULT_SERVICE, CONFIG, replica))
         bots = {entry.receiver: Mock() for entry in catalog.entries}
         for name, bot in bots.items():
             bot.send.return_value = name
@@ -73,8 +74,32 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
 
         async def load(window):
             calls.append(window.target)
+            events = (
+                [
+                    {
+                        **target.model_dump(),
+                        "request_id": "shared",
+                        "event": "slow_sql",
+                        "ms": ms,
+                        "timestamp": window.start.isoformat(),
+                    }
+                    for target, ms in (
+                        (B, 200),
+                        (other, 250),
+                        (ORDERS, 50),
+                        (B.model_copy(update={"environment": "dev"}), 900),
+                    )
+                ]
+                if window.end == now
+                else []
+            )
             return Snapshot(
-                start=window.start, end=window.end, requests=200, p99_ms=5, error_rate=0
+                start=window.start,
+                end=window.end,
+                requests=200,
+                p99_ms=5,
+                error_rate=0,
+                events=events,
             )
 
         pipe = Pipeline(
@@ -125,7 +150,7 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await api.get(path, headers=auth(B.key))).status_code, 404)
             self.assertIn(other.key, (await api.get(path, headers=auth(other.key))).text)
             calls.clear()
-            for entry in (CONFIG, DEFAULT_SERVICE, CONFIG):
+            for entry in (CONFIG, DEFAULT_SERVICE, replica, CONFIG):
                 event = {
                     "labels": {
                         **entry.target.model_dump(),
@@ -139,7 +164,7 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
                 body = {"version": "4", "receiver": entry.receiver, "alerts": [event]}
                 response = await api.post("/webhooks/alertmanager", json=body, headers=auth("test"))
                 self.assertEqual(response.raise_for_status().json()["forwarded"], 1)
-            self.assertEqual(len(queue.jobs("queued")), 2)
+            self.assertEqual(len(queue.jobs("queued")), 3)
             self.assertEqual(
                 [j.diagnosis_id for j in queue.jobs("completed")], [manual["diagnosis_id"]]
             )
@@ -147,12 +172,33 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(*pipe.tasks)
             await pipe.tick()
             await pipe.deliver()
-            self.assertCountEqual(calls, [B, B, ORDERS, ORDERS])
-            for entry in (CONFIG, DEFAULT_SERVICE):
+            self.assertCountEqual(calls, [B, B, ORDERS, ORDERS, other, other])
+            self.assertEqual(len(queue.jobs("completed")), 4)
+            for entry in catalog.entries:
                 bot = bots[entry.receiver]
                 self.assertEqual(bot.send.call_count, 2)
                 card = bot.send.call_args.args[-1]
                 self.assertIn(entry.target.key, card.text)
+                key = bot.send.call_args.args[0]
+                report = queue.get(key).report
+                self.assertEqual(report["target"], entry.target.model_dump())
+                self.assertEqual(
+                    [f["kind"] for f in report["findings"]],
+                    ["slow_sql"] if entry.target == B else [],
+                )
+                self.assertTrue(report["observations"])
+                for observation in report["observations"]:
+                    self.assertEqual(observation["instance"], entry.target.instance)
+                if entry.target == other:
+                    self.assertEqual(report["outcome"], manual["report"]["outcome"])
+                    self.assertEqual(report["findings"], manual["report"]["findings"])
+                for foreign in users.keys() - {entry.target.key}:
+                    self.assertEqual(
+                        (await api.get(card.url, headers=auth(foreign))).status_code, 404
+                    )
+                    self.assertEqual(
+                        (await api.get("/diagnoses/" + key, headers=auth(foreign))).status_code, 404
+                    )
                 self.assertIn(
                     entry.target.title,
                     (await api.get(card.url, headers=auth(entry.target.key))).text,

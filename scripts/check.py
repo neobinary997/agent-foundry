@@ -4,9 +4,11 @@ import argparse
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from contextlib import contextmanager
+from pathlib import Path
 
 TARGETS = ("apps/backend", "evals", "lab", "scripts")
 POSTGRES = "postgres:17-alpine"
@@ -102,20 +104,53 @@ def postgres() -> None:
     print("PostgreSQL 专项通过")
 
 
+def installed() -> None:
+    """Run the packaged product with only its locked runtime dependencies."""
+    with tempfile.TemporaryDirectory() as directory:
+        env = Path(directory) / "product"
+        build_env = os.environ.copy()
+        build_env.pop("VIRTUAL_ENV", None)
+        subprocess.run(
+            [
+                "uv",
+                "sync",
+                "--quiet",
+                "--locked",
+                "--package",
+                "opspilot",
+                "--no-editable",
+                "--no-dev",
+            ],
+            env={**build_env, "UV_PROJECT_ENVIRONMENT": str(env)},
+            check=True,
+        )
+        with postgres_port() as port:
+            subprocess.run(
+                [str(env / "bin/python"), "-I", "-", port],
+                input=Path("scripts/installed.py").read_bytes(),
+                cwd=directory,
+                env={"PATH": os.environ["PATH"]},
+                check=True,
+            )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, epilog="任一检查失败返回非零退出码。")
     parser.add_argument(
         "level",
         nargs="?",
         default="local",
-        choices=("local", "static", "offline", "postgres", "live"),
-        help="默认 static + offline。postgres 需要本地 Docker 与 postgres:17-alpine。"
+        choices=("local", "static", "offline", "postgres", "installed", "live"),
+        help="默认 static + offline。postgres 和 installed 需要本地 Docker 与 postgres:17-alpine。"
         "live 仅访问已获授权的本机 orders 开发服务。",
     )
     parser.add_argument("--allow-dev", action="store_true", help="确认本机 18080 是已授权实验环境")
     args = parser.parse_args()
     if (args.level == "live") != args.allow_dev:
         parser.error("开发环境联调须同时指定 live --allow-dev")
+    if args.level == "installed":
+        installed()
+        return
     if args.level == "postgres":
         postgres()
         return

@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        level: [static, offline, postgres]
+        level: [static, offline, postgres, installed]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +32,7 @@ jobs:
           version: "0.12.1"
           python-version: "3.12"
       - run: uv sync --locked --package opspilot
-      - if: matrix.level == 'postgres'
+      - if: matrix.level == 'postgres' || matrix.level == 'installed'
         run: docker pull postgres:17-alpine
       - run: uv run --locked --no-env-file -m scripts.check ${{ matrix.level }}
       - name: Verify lint failure propagation
