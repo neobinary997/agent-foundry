@@ -397,6 +397,7 @@ async def finish(
     if state.fallback or report.execution_status != "completed":
         propose = None
     rendered = await render_report(locked, propose, can_generate)
+    report.used_template = rendered.used_template
     report.update_summary(rendered.summary)
     if state.fallback:
         report.summary = "本次已降级为固定检查流程。\n" + report.summary

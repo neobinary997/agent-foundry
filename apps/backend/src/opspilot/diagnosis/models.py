@@ -243,6 +243,7 @@ type GapCode = (
 
 
 class Report(BaseModel):
+    used_template: bool = Field(default=False, exclude=True)
     format_version: Literal[1] = 1
     target: Target = ORDERS
     findings: tuple[Finding, ...] = ()
