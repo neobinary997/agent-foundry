@@ -1,12 +1,13 @@
 """Check what two samples reveal about a transient pool incident."""
+
 import argparse
 import json
 import time
 from collections import Counter
 
-from lab.scenarios.control import LAB, inject
 from lab.loadtest.evidence import fetch
 from lab.loadtest.replay import check_logs, load, request, sample
+from lab.scenarios.control import LAB, inject
 
 
 def scrape(previous=None):
@@ -49,12 +50,22 @@ def burst(local):
     delta = after - before
     timeouts = delta["hikaricp_connections_timeout_total"]
     buckets = {k: v for k, v in delta.items() if "_bucket_" in k}
-    slow = buckets["orders_acquire_seconds_bucket_+Inf"] - buckets["orders_acquire_seconds_bucket_0.25"]
+    slow = (
+        buckets["orders_acquire_seconds_bucket_+Inf"]
+        - buckets["orders_acquire_seconds_bucket_0.25"]
+    )
     assert timeouts and slow >= timeouts
     logs = check_logs("hold", start, end, local)
-    result = dict(first_epoch=first, last_epoch=last, timeouts=timeouts, buckets=buckets, events=logs,
-                  capacity=[s["hikaricp_connections_max"] for s in (before, after)],
-                  active=[s["hikaricp_connections_active"] for s in (before, after)], local=local)
+    result = {
+        "first_epoch": first,
+        "last_epoch": last,
+        "timeouts": timeouts,
+        "buckets": buckets,
+        "events": logs,
+        "capacity": [s["hikaricp_connections_max"] for s in (before, after)],
+        "active": [s["hikaricp_connections_active"] for s in (before, after)],
+        "local": local,
+    }
     with (LAB / "bursts.jsonl").open("a") as output:
         print(json.dumps(result), file=output)
     print(f"两端池均有余量，期间获取超时 {int(timeouts)} 次，无法确定满载时长。")

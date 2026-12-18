@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import unittest
@@ -19,6 +20,7 @@ from opspilot.sessions import metadata
 from pydantic import ValidationError
 from sqlalchemy import create_engine
 
+ORDERS = Path(__file__).resolve().parents[3] / "evals/datasets/dev/orders.jsonl"
 DEV = {
     "database_url": "postgresql+psycopg://postgres@127.0.0.1:12345/queue11_dev",
     "alert_webhook_secret": "a" * 32,
@@ -162,11 +164,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             llm_base_url="https://example.org/v1",
             llm_model="test-model",
         )
-        rows = (
-            (Path(__file__).resolve().parents[3] / "evals/datasets/dev/orders.jsonl")
-            .read_text()
-            .splitlines()
-        )
+        rows = (await asyncio.to_thread(ORDERS.read_text)).splitlines()
         pair = Replay(baseline=json.loads(rows[0]), incident=json.loads(rows[1]))
         async with AsyncExitStack() as stack:
             api = stack.enter_context(patch("opspilot.alerts.pipeline.diagnostic_app"))

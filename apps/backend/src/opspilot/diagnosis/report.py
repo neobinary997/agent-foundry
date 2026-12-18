@@ -74,7 +74,9 @@ def _validate(report: LockedReport, proposal: Proposal) -> str | None:
         return "只能引用本次诊断"
     if len(proposal.selections) != len(report.findings):
         return "按原顺序为每条判断选择一条证据和一个动作"
-    for i, (finding, choice) in enumerate(zip(report.findings, proposal.selections), 1):
+    for i, (finding, choice) in enumerate(
+        zip(report.findings, proposal.selections, strict=True), 1
+    ):
         if choice.evidence_id not in {item.evidence_id for item in finding.evidence}:
             return f"第 {i} 条判断只能引用其已核实证据"
         if choice.action not in finding.actions:

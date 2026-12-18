@@ -183,8 +183,10 @@ class ReadOnlyTools:
                 if "sql_p95" in values
                 else "prometheus"
                 if name == "inspect_pool"
-                or isinstance(query, MetricsQuery)
-                and query.metric_set in ("acquire", "sql", "downstream")
+                or (
+                    isinstance(query, MetricsQuery)
+                    and query.metric_set in ("acquire", "sql", "downstream")
+                )
                 else "loki"
             )
             if self.loader

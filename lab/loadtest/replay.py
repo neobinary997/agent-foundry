@@ -1,15 +1,15 @@
-import math
 import argparse
 import json
+import math
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
-from lab.scenarios.control import FAULTS, LAB, inject
 from lab.loadtest.evidence import correlate, events, fetch
+from lab.scenarios.control import FAULTS, LAB, inject
 
 
 def request():
@@ -51,7 +51,7 @@ def load(seconds):
 
 
 def utc(ns):
-    return datetime.fromtimestamp(ns / 1e9, timezone.utc).isoformat()
+    return datetime.fromtimestamp(ns / 1e9, UTC).isoformat()
 
 
 def window(mode, local, seconds=5):
@@ -65,28 +65,44 @@ def window(mode, local, seconds=5):
     after = sample()
     delta = after - before
     latencies = sorted(ms for _, ms in responses)
-    result = dict(start=utc(start), end=utc(end), requests=len(responses),
-                  error_rate=sum(code != 200 for code, _ in responses) / len(responses),
-                  p99_ms=latencies[math.ceil(len(latencies) * 0.99) - 1], timeouts=delta["hikaricp_connections_timeout_total"])
+    result = {
+        "start": utc(start),
+        "end": utc(end),
+        "requests": len(responses),
+        "error_rate": sum(code != 200 for code, _ in responses) / len(responses),
+        "p99_ms": latencies[math.ceil(len(latencies) * 0.99) - 1],
+        "timeouts": delta["hikaricp_connections_timeout_total"],
+    }
     for gauge in ("max", "active", "pending"):
         result[gauge] = max(s["hikaricp_connections_" + gauge] for s in samples)
     for name in ("sql", "downstream", "acquire"):
         prefix = "orders_" + name + "_seconds_"
         count = delta[prefix + "count"]
-        result[name] = dict(count=count, mean_ms=round(1000 * delta[prefix + "sum"] / count, 2) if count else None)
+        result[name] = {
+            "count": count,
+            "mean_ms": round(1000 * delta[prefix + "sum"] / count, 2) if count else None,
+        }
     return result, start, end
 
 
 def check_logs(mode, start, end, local):
     time.sleep(0.5)
     if local:
-        lines = [json.loads(line) for line in (LAB / "orders.log").read_text().splitlines() if line.startswith("{")]
+        lines = [
+            json.loads(line)
+            for line in (LAB / "orders.log").read_text().splitlines()
+            if line.startswith("{")
+        ]
     else:
         lines = events(start, end)
     grouped, _ = correlate(lines, "orders", "orders-1", utc(start), utc(end))
     assert all(e["level"] for group in grouped.values() for e in group)
     if mode in ("normal", "recovery"):
-        return next(group for group in grouped.values() if {"request", "downstream"} <= {e["event"] for e in group})
+        return next(
+            group
+            for group in grouped.values()
+            if {"request", "downstream"} <= {e["event"] for e in group}
+        )
     expected = {"hold": "pool", "sql": "slow_sql", "downstream": "downstream"}[mode]
     for group in grouped.values():
         kinds = {e["event"] for e in group}
@@ -94,9 +110,11 @@ def check_logs(mode, start, end, local):
             continue
         if mode == "sql":
             return group
-        timeout = any(e["event"] == expected and (
-            e.get("timeout") is True if mode == "hold" else e.get("status") == "timeout"
-        ) for e in group)
+        timeout = any(
+            e["event"] == expected
+            and (e.get("timeout") is True if mode == "hold" else e.get("status") == "timeout")
+            for e in group
+        )
         if "exception" in kinds and timeout:
             return group
     raise AssertionError(f"missing correlated {expected} evidence")
@@ -118,7 +136,10 @@ def run(local):
                     if phase == fault:
                         time.sleep(max(0, start / 1e9 + 6 - time.time()))
                     if phase != fault:
-                        assert result["error_rate"] == 0 and result["sql"]["count"] == result["requests"]
+                        assert (
+                            result["error_rate"] == 0
+                            and result["sql"]["count"] == result["requests"]
+                        )
                     else:
                         if fault == "downstream":
                             assert result["acquire"]["count"] == 0 and result["error_rate"] == 1

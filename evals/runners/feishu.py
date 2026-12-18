@@ -77,7 +77,8 @@ async def run(bot: Feishu, password: str) -> None:
     key = secrets.token_hex()
     app = diagnostic_app(engine, {key: Identity("developer", "local", frozenset({"orders"}))})
     notify = Notifications(engine, bot, BASE)
-    rows = Path("evals/datasets/dev/orders.jsonl").read_text().splitlines()
+    dataset = Path("evals/datasets/dev/orders.jsonl")
+    rows = (await asyncio.to_thread(dataset.read_text)).splitlines()
     pair = {"baseline": json.loads(rows[0]), "incident": json.loads(rows[1])}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as api:
         record = (

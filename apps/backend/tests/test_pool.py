@@ -83,9 +83,9 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["values"], {})
 
     async def test_wait_boundaries(self):
-        async def check(wait, mean, timeout=0, thresholds=None):
+        async def check(wait, mean, timeout_count=0, thresholds=None):
             row = self.pair.incident
-            row.timeouts = timeout
+            row.timeouts = timeout_count
             row.wait_ms = wait
             row.acquire["mean_ms"] = mean
             item = await self.tools.call("inspect_pool", BASE)

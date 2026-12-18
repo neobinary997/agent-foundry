@@ -42,7 +42,7 @@ class Tool[A: BaseModel]:
         return Query(call.name + ":" + args.model_dump_json(), lambda: self.execute(args))
 
 
-async def invoke(call: Call, query: Query, timeout: float) -> tuple[Result, int, bool]:
+async def invoke(call: Call, query: Query, tool_timeout: float) -> tuple[Result, int, bool]:
     start = monotonic()
     retry = False
 
@@ -52,7 +52,7 @@ async def invoke(call: Call, query: Query, timeout: float) -> tuple[Result, int,
         return Result(id=call.id, name=call.name, status=status, observation=observation)
 
     try:
-        async with asyncio.timeout(timeout):
+        async with asyncio.timeout(tool_timeout):
             response = result("success", await query.invoke())
     except TimeoutError:
         response = result("timeout")

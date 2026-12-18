@@ -117,7 +117,17 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(job.progress.evidence), 6)
 
     async def test_renew(self):
-        queue = DiagnosisQueue(
+        renewed = asyncio.Event()
+        loop = asyncio.get_running_loop()
+
+        class ObservedQueue(DiagnosisQueue):
+            def heartbeat(self, lease):
+                job = super().heartbeat(lease)
+                if job.lease_until > first.lease_until:
+                    loop.call_soon_threadsafe(renewed.set)
+                return job
+
+        queue = ObservedQueue(
             self.engine, Settings(heartbeat_seconds=1, lease_seconds=3), clock=lambda: self.now
         )
         first = queue.claim("live")
@@ -125,8 +135,8 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         async def wait(store):
             self.now += timedelta(seconds=2)
             async with asyncio.timeout(3):
-                while queue.get("d").lease_until == first.lease_until:
-                    await asyncio.sleep(0.05)
+                await renewed.wait()
+            self.assertGreater(queue.get("d").lease_until, first.lease_until)
             self.now += timedelta(seconds=1)
             self.assertIsNone(queue.claim("other"))
             return await self.diagnose(store)

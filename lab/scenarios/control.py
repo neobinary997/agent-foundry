@@ -17,14 +17,26 @@ def inject(mode, seconds=10, *, confirm=False):
     temporary.write_text(f"{mode} {expiry}")
     temporary.replace(control / "current")
     with (LAB / "truth.jsonl").open("a") as log:
-        print(json.dumps(dict(mode=mode, start_ms=now, expires_ms=expiry)), file=log)
+        print(json.dumps({"mode": mode, "start_ms": now, "expires_ms": expiry}), file=log)
     if confirm:
         # The host rename can become visible inside the VM after the first HTTP request.
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             value = subprocess.check_output(
-                ["docker", "compose", "-f", str(LAB.parent / "lab/compose.yaml"),
-                 "exec", "-T", "orders", "cat", "/control/current"], text=True, timeout=3)
+                [
+                    "docker",
+                    "compose",
+                    "-f",
+                    str(LAB.parent / "lab/compose.yaml"),
+                    "exec",
+                    "-T",
+                    "orders",
+                    "cat",
+                    "/control/current",
+                ],
+                text=True,
+                timeout=3,
+            )
             if value == f"{mode} {expiry}":
                 return
             time.sleep(0.05)

@@ -117,7 +117,7 @@ class Contracts(unittest.TestCase):
             (samples, keys[:-1], []),
             (samples[:-1], keys[:-1], []),
             (samples, keys, [samples[0]]),
-            (samples, keys[:-1] + [keys[0]], []),
+            (samples, [*keys[:-1], keys[0]], []),
             (samples, keys, [sample(0).model_copy(update={"case_id": "a" * 32})]),
             (samples, keys[:-6] + [answer(i, "missing", "abstain") for i in range(24, 30)], []),
         ]:
