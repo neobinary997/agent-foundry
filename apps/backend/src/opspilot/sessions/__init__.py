@@ -17,7 +17,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import QueuePool
 from starlette.concurrency import run_in_threadpool
 
-from opspilot.diagnosis.replay import Replay, Report, replay
+from opspilot.diagnosis.models import Replay, Report
+from opspilot.diagnosis.replay import replay
 from opspilot.notifications import install
 from opspilot.runtime import CheckpointStore
 

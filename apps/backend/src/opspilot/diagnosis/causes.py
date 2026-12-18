@@ -2,14 +2,14 @@
 
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Literal
 
 from pydantic import Field, JsonValue, NonNegativeInt
 
 from opspilot.runtime.state import Value
 
+from .models import Finding, VerifiedEvidence, Window
 from .readonly import ToolEvidence
-from .replay import Window
-from .report import Finding, VerifiedEvidence
 
 
 class Thresholds(Value):
@@ -27,19 +27,35 @@ class Distribution(Value):
     p95_ms: float = Field(ge=0, allow_inf_nan=False)
 
 
-def compare_sql(
+type SqlKind = Literal["sql_degradation", "sql_insufficient"]
+
+
+def classify_sql(
     baseline: Distribution, incident: Distribution, thresholds: Thresholds = DEFAULTS
-) -> str | None:
+) -> SqlKind | None:
     if baseline.fingerprint != incident.fingerprint or incident.fingerprint == "other":
         return None
     if min(baseline.count, incident.count) < 30:
-        return f"基线可信度不足（基线 {baseline.count} 次，故障窗 {incident.count} 次）"
+        return "sql_insufficient"
     if (
         incident.p95_ms >= thresholds.ratio * baseline.p95_ms
         and incident.p95_ms - baseline.p95_ms >= thresholds.increase_ms
     ):
-        return "SQL 性能退化"
+        return "sql_degradation"
     return None
+
+
+def sql_label(kind: SqlKind, baseline: Distribution, incident: Distribution) -> str:
+    if kind == "sql_insufficient":
+        return f"基线可信度不足（基线 {baseline.count} 次，故障窗 {incident.count} 次）"
+    return "SQL 性能退化"
+
+
+def compare_sql(
+    baseline: Distribution, incident: Distribution, thresholds: Thresholds = DEFAULTS
+) -> str | None:
+    kind = classify_sql(baseline, incident, thresholds)
+    return sql_label(kind, baseline, incident) if kind else None
 
 
 class Occupancy(Value):
@@ -93,6 +109,7 @@ def _finding(
     )
     if event.get("event") == "downstream" and event.get("status") == "timeout":
         return Finding(
+            kind="downstream_timeout",
             conclusion=f"{scope} 下游调用超时，依赖内部原因待核实",
             status="已确认",
             evidence=(ref,),
@@ -117,7 +134,13 @@ def _finding(
             refs += (occupancy.evidence, *pool.evidence)
         else:
             statement += "，与连接等待的关联未核实"
-    return Finding(conclusion=statement, status="已确认", evidence=refs, actions=("check_sql",))
+    return Finding(
+        kind="slow_sql",
+        conclusion=statement,
+        status="已确认",
+        evidence=refs,
+        actions=("check_sql",),
+    )
 
 
 def analyze_causes(

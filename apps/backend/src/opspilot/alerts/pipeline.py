@@ -16,7 +16,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 from opspilot.api import diagnostic_app
 from opspilot.diagnosis.investigate import finish, investigate, offline
 from opspilot.diagnosis.lab import load
-from opspilot.diagnosis.replay import Phase, Replay, Report, Snapshot, Window
+from opspilot.diagnosis.models import Phase, Replay, Report, Snapshot, Window
 from opspilot.notifications.dispatch import Delivery, Notice, Notifications, Transport
 from opspilot.queue import DiagnosisQueue, Job, LeaseLost
 from opspilot.queue.worker import execute

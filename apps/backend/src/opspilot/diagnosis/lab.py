@@ -10,7 +10,7 @@ from itertools import pairwise
 import httpx
 from pydantic import BaseModel, JsonValue
 
-from .replay import Snapshot, SourceFailure, SqlPercentile, Window, safe_event
+from .models import Snapshot, SourceFailure, SqlPercentile, Window, safe_event
 
 LOG_LIMIT = 2000
 SELECTOR = (

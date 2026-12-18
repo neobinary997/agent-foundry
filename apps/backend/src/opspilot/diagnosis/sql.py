@@ -9,10 +9,9 @@ from pydantic import AwareDatetime, NonNegativeInt, model_validator
 
 from opspilot.runtime.state import Value
 
-from .causes import DEFAULTS, Distribution, Thresholds, compare_sql
+from .causes import DEFAULTS, Distribution, Thresholds, classify_sql, compare_sql, sql_label
+from .models import Finding, VerifiedEvidence, Window
 from .readonly import ToolEvidence
-from .replay import Window
-from .report import Finding, VerifiedEvidence
 
 
 class Histogram(Value):
@@ -123,9 +122,10 @@ def sql_findings(
     findings = []
     for key, after in samples(incident, window).items():
         before = prior.get(key, Distribution(fingerprint=key, count=0, p95_ms=0))
-        result = compare_sql(before, after, thresholds)
-        if result is None:
+        kind = classify_sql(before, after, thresholds)
+        if kind is None:
             continue
+        result = sql_label(kind, before, after)
         refs = []
         for source, sample in ((baseline, before), (incident, after)):
             if source and sample.count:
@@ -138,10 +138,11 @@ def sql_findings(
                 )
         findings.append(
             Finding(
+                kind=kind,
                 conclusion=f"SQL {key} {result}（P95 桶上界 {before.p95_ms:g} → {after.p95_ms:g} ms）"
                 if before.count
                 else f"SQL {key} {result}",
-                status="已确认" if result == "SQL 性能退化" else "待核实",
+                status="已确认" if kind == "sql_degradation" else "待核实",
                 evidence=tuple(refs),
                 actions=("check_sql",),
             )

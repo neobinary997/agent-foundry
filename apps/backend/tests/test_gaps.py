@@ -108,3 +108,86 @@ class GapTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("超时", report.summary)
         self.assertIn("人工接手", report.summary)
         self.assertFalse(report.findings)
+
+    async def test_relative_sql_card_ignores_wording(self):
+        from opspilot.notifications.presentation import facts
+
+        pair = snapshots(50)
+        for row in (pair.baseline, pair.incident):
+            row.sql_p95[0].count = 100
+        pair.incident.sql_p95[0].p95_ms = 250
+        report = await investigate(pair, diagnosis_id="relative")
+        self.assertIn("SQL 性能退化", report.summary)
+        self.assertNotIn("绝对慢查询", report.summary)
+        (finding,) = report.findings
+        report.findings = (finding.model_copy(update={"conclusion": "绝对慢查询 private-id"}),)
+        card = " ".join(facts(report))
+        self.assertIn("SQL 性能退化", card)
+        self.assertNotIn("绝对慢查询", card)
+
+    async def test_live_windows_checked_before_collecting(self):
+        engine = create_engine(
+            "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+        )
+        self.addCleanup(engine.dispose)
+        metadata.create_all(engine)
+        calls = []
+
+        async def load(window):
+            calls.append(window)
+            return Snapshot(start=window.start, end=window.end)
+
+        app = diagnostic_app(
+            engine,
+            {"test": Identity("a", "web", frozenset({"orders"}))},
+            live_lab=True,
+            loader=load,
+        )
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="https://test",
+            headers={"Authorization": "Bearer test"},
+        ) as api:
+            for i, (start, end, duration) in enumerate(
+                [(-2, -1, 1), (-2, 0, 1), (-61, 0, 61), (-60, 0, 60)]
+            ):
+
+                def stamp(minutes):
+                    return (
+                        datetime(2026, 1, 1, tzinfo=UTC) + timedelta(minutes=minutes)
+                    ).isoformat()
+
+                pair = {
+                    "baseline": {"start": stamp(start), "end": stamp(end)},
+                    "incident": {"start": stamp(0), "end": stamp(duration)},
+                }
+                with self.subTest(i=i):
+                    response = await api.post(
+                        "/diagnoses",
+                        json={
+                            "service": "orders",
+                            "event_id": "e",
+                            "request_id": str(i),
+                            "pair": pair,
+                        },
+                    )
+                    if i < 3:
+                        self.assertEqual(response.status_code, 422)
+                        self.assertFalse(calls)
+                    else:
+                        response.raise_for_status()
+                        self.assertEqual(len(calls), 2)
+
+    async def test_gap_filtering_uses_codes_and_reads_old_snapshots(self):
+        from opspilot.diagnosis.models import DiagnosisTarget, Report
+        from opspilot.diagnosis.replay import Report as OldReport
+        from opspilot.notifications.presentation import gaps
+
+        self.assertIs(OldReport, Report)
+        self.assertIs(Replay, DiagnosisTarget)
+        report = await investigate(snapshots(50), diagnosis_id="gap")
+        report.record_gap("interrupted", "新中断文案")
+        report.record_gap("pool", "调查中断样式的普通缺口")
+        self.assertEqual(gaps(report), ["调查中断样式的普通缺口"])
+        old = report.model_dump_json(exclude={"gap_codes", "gap_kinds"})
+        self.assertEqual(OldReport.model_validate_json(old).gaps, report.gaps)

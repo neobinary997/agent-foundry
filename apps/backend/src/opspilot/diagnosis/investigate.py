@@ -24,10 +24,21 @@ from opspilot.runtime import (
 from opspilot.runtime.loop import Model
 
 from .causes import analyze_causes
+from .evidence import collect, render
+from .models import (
+    CHECK_LABELS,
+    Finding,
+    LockedReport,
+    Phase,
+    Replay,
+    Report,
+    Snapshot,
+    VerifiedEvidence,
+    Window,
+)
 from .pool import assess_pool
 from .readonly import QUERIES, PoolQuery, ReadOnlyTools, ToolEvidence
-from .replay import CHECK_LABELS, Phase, Replay, Report, Snapshot, Window, collect, render
-from .report import Finding, LockedReport, Propose, VerifiedEvidence, render_report
+from .report import Propose, render_report
 from .sql import sql_findings
 
 
@@ -101,6 +112,7 @@ def evaluate(task: Task, items: dict[str, ToolEvidence]) -> tuple[Finding, ...]:
     finding = None
     if pool.evidence_refs:
         finding = Finding(
+            kind="pool_blocked" if pool.confirmed else "pool_timeout",
             conclusion=pool.summary,
             status="已确认" if pool.confirmed else "观察",
             evidence=tuple(
@@ -250,16 +262,17 @@ async def finish(
         report.outcome = "已定位阻塞点"
         report.execution_status = "completed"
     if "pool" in items and assess_pool(task.diagnosis_id, [items["pool"]]).confirmed:
-        report.gaps.append("需核对同窗 SQL 耗时和连接占用时间")
-    for key, label in (("pool", "连接池"), ("slow_sql", "慢查询"), ("downstream", "下游调用")):
+        report.record_gap("occupancy", "需核对同窗 SQL 耗时和连接占用时间")
+    for key in ("pool", "slow_sql", "downstream"):
+        label = {"pool": "连接池", "slow_sql": "慢查询", "downstream": "下游调用"}[key]
         if (
             key not in items
             or items[key].status not in ("success", "empty")
             or (key == "pool" and items[key].status == "empty")
         ):
-            report.gaps.append(f"{label}缺少可复核证据，请补查同窗指标与日志")
+            report.record_gap(key, f"{label}缺少可复核证据，请补查同窗指标与日志")
     if findings and report.outcome == "未发现显著异常":
-        report.gaps.append("局部异常对整体请求的影响待核实")
+        report.record_gap("impact", "局部异常对整体请求的影响待核实")
     if state.stop_reason not in ("checks_exhausted", "evidence_sufficient", "fallback_finished"):
         report.execution_status = (
             "timeout"
@@ -269,7 +282,7 @@ async def finish(
             else "failed"
         )
         report.mark_partial()
-        report.gaps.append(f"调查中断：{state.stop_reason}，请人工复核未完成的检查")
+        report.record_gap("interrupted", f"调查中断：{state.stop_reason}，请人工复核未完成的检查")
     if report.outcome == "未发现显著异常" and report.gaps:
         report.outcome = "证据不足"
     locked = LockedReport(

@@ -1,62 +1,17 @@
 """Render rule-verified findings. The model selects facts and actions, never prose."""
 
 from collections.abc import Awaitable, Callable
-from typing import Literal, Self
 
-from pydantic import Field, ValidationError, model_validator
+from pydantic import ValidationError
 
 from opspilot.runtime import ModelError
 from opspilot.runtime.state import Value
 
-type Action = Literal[
-    "check_sql",
-    "check_pool",
-    "check_downstream",
-    "check_metrics",
-    "check_logs",
-    "narrow_window",
-    "check_source",
-]
-ACTIONS: dict[Action, str] = {
-    "check_sql": "对照同窗慢查询与连接占用时间，核实两者是否相关。",
-    "check_pool": "核对连接等待数和获取耗时，区分池满与请求受阻。",
-    "check_downstream": "核对依赖调用耗时与超时记录，定位受影响的调用。",
-    "check_metrics": "补采相邻等长窗口的请求量、错误率和 P99，核实变化。",
-    "check_logs": "按实例和请求编号复核同窗慢请求日志，对照连接获取、SQL 和下游耗时。",
-    "narrow_window": "缩短查询窗口，分段核对日志，避免从截断样例推算总量。",
-    "check_source": "核对监控和日志数据源的可用性与读取权限，再复查原时间窗。",
-}
-
-
-class VerifiedEvidence(Value):
-    diagnosis_id: str = Field(min_length=1)
-    evidence_id: str = Field(min_length=1)
-    summary: str = Field(min_length=1)
-
-
-class Finding(Value):
-    conclusion: str = Field(min_length=1)
-    status: Literal["已确认", "待核实", "观察"]
-    evidence: tuple[VerifiedEvidence, ...] = Field(min_length=1)
-    actions: tuple[Action, ...] = Field(min_length=1)
-
-
-class LockedReport(Value):
-    diagnosis_id: str = Field(min_length=1)
-    outcome: str = Field(min_length=1)
-    findings: tuple[Finding, ...] = ()
-    gaps: tuple[str, ...] = ()
-
-    @model_validator(mode="after")
-    def check_references(self) -> Self:
-        seen: dict[str, VerifiedEvidence] = {}
-        for finding in self.findings:
-            for item in finding.evidence:
-                if item.diagnosis_id != self.diagnosis_id:
-                    raise ValueError("cross-diagnosis evidence")
-                if seen.setdefault(item.evidence_id, item) != item:
-                    raise ValueError("conflicting evidence for one id")
-        return self
+from .models import ACTIONS as ACTIONS
+from .models import Action as Action
+from .models import Finding as Finding
+from .models import LockedReport as LockedReport
+from .models import VerifiedEvidence as VerifiedEvidence
 
 
 class Selection(Value):

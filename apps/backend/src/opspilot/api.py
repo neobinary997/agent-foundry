@@ -4,9 +4,11 @@ from datetime import timedelta
 from fastapi import FastAPI, HTTPException
 from sqlalchemy import Engine
 
+from opspilot.diagnosis.replay import replay
+
 from .diagnosis.investigate import investigate, offline
 from .diagnosis.lab import load
-from .diagnosis.replay import Phase, Replay, Report, Snapshot, Window, replay
+from .diagnosis.models import Phase, Replay, Report, Snapshot, Window
 from .diagnosis.report import Propose
 from .runtime import CheckpointStore
 from .runtime.loop import Model
@@ -41,6 +43,10 @@ def diagnostic_app(
                     raise HTTPException(422, "lab accepts only window boundaries")
                 if row.end - row.start > timedelta(hours=1):
                     raise HTTPException(422, "window exceeds one hour")
+
+            before, after = pair.baseline, pair.incident
+            if before.end != after.start or before.end - before.start != after.end - after.start:
+                raise HTTPException(422, "live windows must be adjacent and equal in length")
 
     async def run(pair: Replay, *, diagnosis_id: str, store: CheckpointStore) -> Report:
         async def source(phase: Phase) -> Snapshot:

@@ -7,7 +7,7 @@ from typing import Annotated, Protocol
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 
-from opspilot.diagnosis.replay import Replay, Report, Window
+from opspilot.diagnosis.models import Replay, Report, Window
 
 from .presentation import (
     LABELS,

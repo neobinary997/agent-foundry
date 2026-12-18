@@ -2,8 +2,7 @@
 
 from zoneinfo import ZoneInfo
 
-from opspilot.diagnosis.replay import GAP_DETAILS, Evidence, Report, Window
-from opspilot.diagnosis.report import ACTIONS
+from opspilot.diagnosis.models import ACTIONS, GAP_DETAILS, Evidence, Report, Window
 
 BEIJING = ZoneInfo("Asia/Shanghai")
 LABELS = {"requests": "请求总数", "error_rate": "非 200 响应占比", "p99_ms": "请求耗时 P99"}
@@ -64,13 +63,62 @@ def pool_facts(report: Report) -> list[str]:
     return []
 
 
+SIGNALS = {
+    "pool_blocked": "连接获取受阻",
+    "pool_timeout": "连接获取超时",
+    "downstream_timeout": "下游调用超时",
+    "slow_sql": "绝对慢查询",
+    "sql_degradation": "SQL 性能退化",
+    "sql_insufficient": "SQL 基线可信度不足",
+}
+GAP_LABELS = {
+    "slow_sql": "慢 SQL 未核实",
+    "sql": "SQL 数据不足",
+    "pool": "连接池数据不足",
+    "downstream": "下游调用数据不足",
+    "occupancy": "SQL 与连接占用的关系待核实",
+    "errors": "需复核异常请求日志",
+    "baseline_window": "基线不足",
+    "samples": "样本不足",
+    "metric": "部分指标不可用",
+    "impact": "局部异常影响待核实",
+}
+
+
+def visible_gaps(report: Report) -> list[tuple[str, str]]:
+    visible = []
+    for i, gap in enumerate(report.gaps):
+        code: str = report.gap_codes[i] if len(report.gap_codes) == len(report.gaps) else "legacy"
+        if code == "legacy":
+            # Only untyped historical records need the old display conventions.
+            if gap.startswith("调查中断") or (
+                report.observations and "上升，需补查连接池、SQL 与下游调用" in gap
+            ):
+                continue
+            code = next(
+                (
+                    key
+                    for prefix, key in (
+                        ("慢查询缺少", "slow_sql"),
+                        ("SQL", "sql"),
+                        ("连接池缺少", "pool"),
+                        ("下游调用缺少", "downstream"),
+                        ("需核对同窗 SQL", "occupancy"),
+                        ("存在非 200", "errors"),
+                        ("基线", "baseline_window"),
+                    )
+                    if gap.startswith(prefix)
+                ),
+                code,
+            )
+        if code != "interrupted":
+            visible.append((code, gap))
+    return visible
+
+
 def gaps(report: Report) -> list[str]:
     result = []
-    for gap in report.gaps:
-        if gap.startswith("调查中断") or (
-            report.observations and "上升，需补查连接池、SQL 与下游调用" in gap
-        ):
-            continue
+    for _, gap in visible_gaps(report):
         for key, label in LABELS.items():
             gap = gap.replace(key, label)
         result.append(
@@ -102,32 +150,20 @@ def facts(report: Report) -> list[str]:
     lines: list[str] = [report.outcome]
     for finding in report.findings:
         # Never copy request identifiers, raw samples or free-form explanations to a group.
-        for signal in ("连接获取受阻", "连接获取超时", "下游调用超时", "绝对慢查询"):
-            if signal in finding.conclusion:
-                lines.append(f"{finding.status} · {signal}")
-                break
+        signal = SIGNALS.get(finding.kind)
+        if finding.kind == "unknown":
+            signal = next((s for s in SIGNALS.values() if s in finding.conclusion), None)
+        if signal:
+            lines.append(f"{finding.status} · {signal}")
     lines.append("\n【关键指标】基线 → 故障窗")
     lines.extend(f"{label}：{before} → {after}" for label, before, after in comparisons(report))
-    if facts := pool_facts(report):
-        lines.append(" · ".join(facts))
+    if pool := pool_facts(report):
+        lines.append(" · ".join(pool))
     if report.check_summary:
         lines.append(report.check_summary)
-    missing = gaps(report)
+    missing = visible_gaps(report)
     if missing:
-        # Only allowlisted descriptions can enter a group chat.
-        checks = [
-            label
-            for prefix, label in (
-                ("慢查询缺少", "慢 SQL 未核实"),
-                ("SQL", "SQL 数据不足"),
-                ("连接池缺少", "连接池数据不足"),
-                ("下游调用缺少", "下游调用数据不足"),
-                ("需核对同窗 SQL", "SQL 与连接占用的关系待核实"),
-                ("存在非 200", "需复核异常请求日志"),
-                ("基线", "基线不足"),
-            )
-            if any(g.startswith(prefix) for g in missing)
-        ]
+        checks = list(dict.fromkeys(GAP_LABELS[code] for code, _ in missing if code in GAP_LABELS))
         checks.extend(GAP_DETAILS[kind][0] for kind in report.gap_kinds)
         lines.append("\n【待核实】" + ("；".join(checks) or "请查看报告中的证据缺口"))
     if warning := interruption(report):

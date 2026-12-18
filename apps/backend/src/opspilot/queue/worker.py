@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
-from opspilot.diagnosis.replay import Report
+from opspilot.diagnosis.models import Report
 from opspilot.runtime import CheckpointStore, State
 
 from . import BudgetExhausted, DiagnosisQueue, Job, Lease, LeaseLost, Progress

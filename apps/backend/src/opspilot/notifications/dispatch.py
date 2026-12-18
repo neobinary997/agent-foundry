@@ -10,7 +10,7 @@ from pydantic import Field, NonNegativeInt
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from opspilot.diagnosis.replay import Replay, Report, Window
+from opspilot.diagnosis.models import Replay, Report, Window
 from opspilot.runtime.state import Value
 from opspilot.sessions.storage import Base, Diagnosis
 
