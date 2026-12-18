@@ -61,6 +61,7 @@ class Intent(Base):
 
 
 class PendingNotice(Base):
+    __table_args__ = ({"sqlite_autoincrement": True},)
     __tablename__ = "alert_notices"
     sequence: Mapped[int] = mapped_column(primary_key=True)
     payload: Mapped[str]

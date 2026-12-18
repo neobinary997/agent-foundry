@@ -88,7 +88,12 @@ def postgres_port():
 def postgres() -> None:
     print(f"PostgreSQL 专项启动，使用本机已有的 {POSTGRES}", flush=True)
     with postgres_port() as port:
-        for name in ("test_queue", "test_queue_worker", "test_pipeline_transactions"):
+        for name in (
+            "test_queue",
+            "test_queue_worker",
+            "test_pipeline_transactions",
+            "test_outbox",
+        ):
             subprocess.run(
                 [sys.executable, f"apps/backend/tests/{name}.py", "--postgres-port", port, "-v"],
                 check=True,

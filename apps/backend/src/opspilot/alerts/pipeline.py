@@ -146,7 +146,7 @@ class Pipeline:
                 if not pending:
                     return
                 sequence, notice = pending
-            sent = await run_sync(self.notify.publish, notice)
+            sent = await run_sync(self.notify.publish, notice, sequence=sequence)
             async with self._coordinating():
                 await run_sync(self.coordinator.delivered, sequence, notice, sent)
 

@@ -7,7 +7,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 import httpx
 
-from .contracts import Card, DeliveryError
+from .contracts import Card, DeliveryError, PermanentDeliveryError
 
 
 class Feishu:
@@ -18,6 +18,11 @@ class Feishu:
     def send(self, key: str, message_id: str | None, card: Card) -> str:
         try:
             return self._send(key, message_id, card)
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if 400 <= status < 500 and status not in (401, 408, 409, 425, 429):
+                raise PermanentDeliveryError("receiver rejected delivery") from None
+            raise DeliveryError("notification transport unavailable") from None
         except httpx.HTTPError:
             raise DeliveryError("notification transport unavailable") from None
 
