@@ -19,6 +19,8 @@ from opspilot.runtime import (
     Verdict,
 )
 
+from .report import Finding
+
 # Below 100 samples the nearest-rank P99 is the maximum.
 MIN_REQUESTS = 100
 METRICS = {
@@ -97,6 +99,13 @@ class Snapshot(Window):
     def redact(cls, events: list[dict[str, JsonValue]]) -> list[dict[str, JsonValue]]:
         return [safe_event(event) for event in events]
 
+    @field_validator("acquire", "sql", "downstream")
+    @classmethod
+    def aggregates(cls, stats: dict[str, float | None] | None) -> dict[str, float | None] | None:
+        if stats is None:
+            return None
+        return {k: v for k, v in stats.items() if k in ("count", "mean_ms")}
+
 
 class Replay(BaseModel):
     baseline: Snapshot
@@ -132,6 +141,7 @@ class Evidence(BaseModel):
 
 
 class Report(BaseModel):
+    findings: tuple[Finding, ...] = ()
     trace: list[Event] = Field(default_factory=list)
     observations: list[dict[str, JsonValue]] = Field(default_factory=list)
     diagnosis_id: str

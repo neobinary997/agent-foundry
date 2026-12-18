@@ -158,6 +158,9 @@ class ReadOnlyTools:
                     include={"active", "max", "pending", "timeouts", "wait_ms", "acquire"},
                     exclude_none=True,
                 )
+        for metric in ("acquire", "sql", "downstream"):
+            if isinstance(stats := values.get(metric), dict):
+                values[metric] = {k: v for k, v in stats.items() if k in ("count", "mean_ms")}
         status: Literal["success", "empty", "timeout", "denied"] = error or (
             "success" if values else "empty"
         )

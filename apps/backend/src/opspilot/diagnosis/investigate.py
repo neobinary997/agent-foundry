@@ -223,6 +223,7 @@ async def finish(
             fact.source = "loki.orders.request"
     report = render(task, facts, state.stop_reason)
     findings = evaluate(task, items)
+    report.findings = findings
     if any(f.status == "已确认" for f in findings):
         report.outcome = "已定位阻塞点"
         report.execution_status = "completed"

@@ -244,6 +244,10 @@ class _Run:
         start = monotonic()
         try:
             decision = await self.runtime.model(ctx, ctx.remaining_tokens)
+        except TimeoutError:
+            # The provider timed out before the outer run deadline. Its charge is unknown.
+            self.event("model", "timeout", duration=int((monotonic() - start) * 1000))
+            return "model_unavailable"
         except ModelError as error:
             reason = "budget_exhausted" if isinstance(error, TokenLimit) else "model_unavailable"
             usage = None
