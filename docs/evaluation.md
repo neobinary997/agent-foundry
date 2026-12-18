@@ -167,6 +167,23 @@ P1 由 #15 独立验收。固定相同的 L2 初诊、模型、现场快照和�
 
 在仓库根目录运行 `uv run --package opspilot python -m unittest discover -s evals/tests` 验证格式和计分边界，无需调用模型。
 
+### 采集与冻结首版盲测集
+
+在独占的本机开发实验环境运行。确认 orders（18080）、2 秒抓取的 Prometheus（29090）和 Loki（13100）属于同一实验栈，且本机告警接收端不会外发。采集会短时注入故障，期间避免其他压测、健康检查和诊断。首次运行使用空的 `.lab/blind-26/`，中断后以相同版本重跑采集命令可继续未完成的计划。
+
+```bash
+uv run --locked --no-env-file -m evals.runners.capture --allow-dev
+uv run --locked --no-env-file -m evals.runners.freeze prepare
+```
+
+独立复核者在 `.lab/blind-26/private/` 对照 `captures/` 中每组双窗、故障设置、请求数和 `candidates.jsonl` 的候选答案。逐例核实证据关联、反例、缺失项、SQL 样本量与阈值、允许动作和禁止推断。复核通过后写入 `review.json`，格式为 `{"reviewer":"<复核者>","approved":{"<case_id>":"<digest>"}}`，只纳入已核对的条目。未通过时不得冻结或用正式样本调试。
+
+```bash
+uv run --locked --no-env-file -m evals.runners.freeze freeze
+```
+
+仅向回放进程提供 `.lab/blind-26/frozen/input/samples.jsonl`。答案和校验清单位于同级独立的 `frozen/private/`，来源版本和注入记录保留在 `private/`。两个私有目录均不挂载到诊断、模型或检索环境。冻结操作拒绝覆盖，重新采集使用独立工作区，不能重用旧批次。
+
 ## 评分与交付
 
 | 指标 | 计算方式 |

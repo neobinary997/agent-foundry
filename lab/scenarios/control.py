@@ -8,7 +8,7 @@ LAB = Path(__file__).resolve().parents[2] / ".lab"
 FAULTS = ("hold", "sql", "downstream")
 
 
-def inject(mode, seconds=10, *, confirm=False):
+def inject(mode: str, seconds: int = 10, *, confirm: bool = False) -> None:
     control = LAB / "control"
     control.mkdir(parents=True, exist_ok=True)
     now = time.time_ns() // 1_000_000
