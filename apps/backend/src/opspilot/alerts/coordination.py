@@ -45,6 +45,27 @@ class Coordination:
             now = self.clock()
             known = set(self.life.investigations)
             active_before = self.life.active_diagnoses() if alerts else set()
+            # Serialize resolution with claim, including the gap before the first
+            # worker has committed its diagnosis row.
+            queued = set()
+            for alert in alerts:
+                owner = self.life.owners.get(alert.key)
+                if (
+                    not owner
+                    or self.life.investigations[owner].phase != "queued"
+                    or owner in queued
+                ):
+                    continue
+                try:
+                    claimed = self.queue.get(owner, session=db)
+                except KeyError:
+                    continue
+                if claimed.status == "queued":
+                    queued.add(owner)
+                elif claimed.status in ("running", "completed") or (
+                    claimed.status == "handoff" and claimed.owner
+                ):
+                    self._started(self.life.investigations[owner], db)
             decisions = self.life.receive(alerts, now)
             if not alerts and not decisions:
                 return
@@ -68,6 +89,9 @@ class Coordination:
                 key = d.diagnosis_id
                 job = self.life.investigations[key]
                 self.journal.mark(db, key, d.action)
+                if d.action == "cancel" and key in queued:
+                    self.queue.update_queued(key, [], severe=False, session=db)
+                    continue
                 if d.action in ("enqueue", "update", "cancel") and key not in self.saved.dirty:
                     self.saved.dirty.append(key)
                 if d.action in ("recover", "reuse", "supplement"):

@@ -50,6 +50,18 @@ class Progress(BaseModel):
     pending: tuple[str, ...]
 
 
+type Status = Literal["queued", "running", "cancelled", "completed", "handoff"]
+TRANSITIONS: dict[str, set[Status]] = {
+    "queued": {"running", "cancelled", "handoff"},
+    "running": {"completed", "handoff"},
+}
+
+
+def guard(previous: str, target: Status) -> None:
+    if target not in TRANSITIONS.get(previous, set()):
+        raise ValueError(f"Invalid queue transition {previous} -> {target}")
+
+
 class Job(BaseModel):
     format_version: Literal[1] = 1
     diagnosis_id: str
@@ -57,7 +69,7 @@ class Job(BaseModel):
     severe: bool
     queued_at: datetime
     queue_deadline: datetime
-    status: Literal["queued", "running", "cancelled", "completed", "handoff"] = "queued"
+    status: Status = "queued"
     deadline: datetime | None = None
     owner: Lease | None = None
     lease_until: datetime | None = None
@@ -72,6 +84,10 @@ class Job(BaseModel):
     report: dict[str, JsonValue] | None = None
     handoff_reason: str | None = None
 
+    def transition(self, target: Status) -> None:
+        guard(self.status, target)
+        self.status = target
+
     def charge(self, now: datetime) -> None:
         if self.accounted_at is not None:
             self.remaining = max(
@@ -80,6 +96,8 @@ class Job(BaseModel):
         self.accounted_at = now
 
     def expire(self, now: datetime) -> None:
+        if self.status not in ("queued", "running"):
+            return
         if self.status == "queued" and now >= self.queue_deadline:
             self.handoff_reason = "queue_timeout"
         elif self.status == "running":
@@ -100,14 +118,14 @@ class Job(BaseModel):
                     except ValidationError:
                         self.handoff_reason = "incompatible_checkpoint"
                 if self.handoff_reason:
-                    self.status = "handoff"
+                    self.transition("handoff")
                     return
                 if self.takeovers >= 2:
                     self.handoff_reason = "takeover_limit"
                 elif self.calls_left == 0:
                     self.handoff_reason = "calls_exhausted"
         if self.handoff_reason:
-            self.status = "handoff"
+            self.transition("handoff")
 
 
 class Base(DeclarativeBase):
@@ -125,6 +143,8 @@ class Entry(Base):
     payload: Mapped[dict[str, JsonValue]] = mapped_column(JSON)
 
     def save(self, db: Session, job: Job) -> None:
+        if self.status and job.status != self.status:
+            guard(self.status, job.status)
         if (
             job.status == "handoff"
             and self.status != "handoff"
@@ -222,7 +242,7 @@ class DiagnosisQueue:
                         job.events[event] = now
                 job.severe = severe
                 if all(job.events.values()):
-                    job.status = "cancelled"
+                    job.transition("cancelled")
             entry.save(db, job)
             return job
 
@@ -233,7 +253,7 @@ class DiagnosisQueue:
             job.expire(now)
             job.events[event] = job.events[event] or now
             if job.status == "queued" and all(job.events.values()):
-                job.status = "cancelled"
+                job.transition("cancelled")
             entry.save(db, job)
             return job
 
@@ -257,7 +277,7 @@ class DiagnosisQueue:
                     cap = self.settings.concurrency
                     if len(running) >= cap or (not job.severe and ordinary >= cap - 1):
                         continue
-                    job.status = "running"
+                    job.transition("running")
                     job.deadline = now + timedelta(seconds=job.limits.deadline_seconds)
                 job.owner = Lease(
                     diagnosis_id=job.diagnosis_id, worker=worker, version=job.takeovers + 1
@@ -299,8 +319,8 @@ class DiagnosisQueue:
         """Durable manual notification outbox, keyed by diagnosis ID."""
         return self.jobs("handoff")
 
-    def get(self, key: str) -> Job:
-        with self._transaction() as (db, now):
+    def get(self, key: str, *, session: Session | None = None) -> Job:
+        with self._transaction(session) as (db, now):
             entry = self._get(db, key)
             job = Job.model_validate(entry.payload)
             job.expire(now)
@@ -348,7 +368,9 @@ class DiagnosisQueue:
 
     def finish(self, lease: Lease, report: dict[str, JsonValue]) -> Job:
         with self._write(lease) as (job, _):
-            job.status = "completed"
+            if report.get("diagnosis_id", lease.diagnosis_id) != lease.diagnosis_id:
+                raise ValueError("Report belongs to another diagnosis")
+            job.transition("completed")
             job.report = report
             return job
 

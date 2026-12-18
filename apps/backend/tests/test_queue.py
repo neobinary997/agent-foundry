@@ -53,6 +53,19 @@ class QueueTests(unittest.TestCase):
     def tick(self, n):
         self.now += timedelta(seconds=n)
 
+    def test_transition_guard_and_report_identity(self):
+        job = self.q.enqueue("guard", ["event"])
+        with self.assertRaises(ValueError):
+            job.transition("completed")
+        lease = self.q.claim("worker").owner
+        with self.assertRaises(ValueError):
+            self.q.finish(lease, {"diagnosis_id": "another"})
+        done = self.q.finish(lease, {"diagnosis_id": "guard"})
+        for state in ("running", "cancelled", "queued", "handoff"):
+            with self.assertRaises(ValueError):
+                done.transition(state)
+        self.assertIsNone(self.restart().claim("worker"))
+
     def test_priority(self):
         for key in "abc":
             self.q.enqueue(key, [key])

@@ -99,6 +99,27 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
         with Session(self.engine) as db:
             return list(db.scalars(select(Timeline.action).order_by(Timeline.sequence)))
 
+    async def test_resolution_between_claim_and_start(self):
+        await self.pipe.receive([self.alert])
+        job = self.queue.claim("lost")
+        resolved = self.alert.model_copy(update={"resolved": self.now})
+        await asyncio.to_thread(self.pipe.coordinator.accept, [resolved])
+        await self.pipe.tick()
+        self.assertEqual(self.actions().count("started"), 1)
+        with Session(self.engine) as db:
+            self.assertIsNotNone(db.get(Diagnosis, job.diagnosis_id))
+        await self.pipe.deliver()
+        self.assertEqual(self.sent[-1].title, "已恢复 · 正在排查")
+
+    async def test_queue_insert_failure_preserves_schedule_intent(self):
+        with self.reject_write(queue.Entry, "after_insert"):
+            await self.pipe.receive([self.alert])
+        self.assertEqual(self.queue.jobs(), [])
+        self.restart()
+        await self.pipe.receive([])
+        self.assertEqual(len(self.queue.jobs()), 1)
+        self.assertEqual(self.actions().count("enqueue"), 1)
+
     async def test_rejected_alert_can_be_received_again(self):
         with self.reject_write(Coordinator, "after_insert"):
             await self.pipe.receive([self.alert])
