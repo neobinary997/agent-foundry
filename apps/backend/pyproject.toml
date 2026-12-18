@@ -2,7 +2,12 @@
 name = "opspilot"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["pydantic>=2.10,<3", "openai>=2,<3"]
+dependencies = [
+    "pydantic>=2.10,<3",
+    "openai>=2,<3",
+    "fastapi>=0.168.3",
+    "uvicorn>=0.58.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.9,<0.13"]
