@@ -10,7 +10,9 @@ from mcp.server import Server
 from mcp.shared.memory import create_connected_server_and_client_session
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
-from .replay import Phase, Replay, Snapshot, Window, safe_event
+from .replay import Phase, Replay, Snapshot, SourceFailure, Window, safe_event
+
+type EvidenceStatus = Literal["success"] | SourceFailure
 
 
 class PoolQuery(BaseModel):
@@ -51,7 +53,7 @@ class ToolEvidence(BaseModel):
     phase: Phase
     window: Window
     instance: str | None
-    status: Literal["success", "empty", "timeout", "denied"]
+    status: EvidenceStatus
     summary: str
     values: dict[str, JsonValue]
     truncated: bool = False
@@ -138,14 +140,23 @@ class ReadOnlyTools:
                     self.loaded.add(query.window)
                 snapshot = getattr(self.pair, query.window)
         values: dict[str, JsonValue] = {}
-        truncated = False
         error = snapshot.tool_errors.get(name)
-        if not error:
-            if isinstance(query, LogsQuery):
-                values, truncated = log_samples(
-                    snapshot, query.model_copy(update={"instance": self.instance})
-                )
-            elif isinstance(query, MetricsQuery) and query.metric_set == "basic":
+        if (
+            self.loader
+            and isinstance(query, MetricsQuery)
+            and query.metric_set in ("acquire", "sql", "downstream")
+        ):
+            error = snapshot.tool_errors.get("inspect_pool")
+        truncated = error == "truncated"
+        if isinstance(query, LogsQuery) and (not error or truncated):
+            values, sample_capped = log_samples(
+                snapshot, query.model_copy(update={"instance": self.instance})
+            )
+            truncated = truncated or sample_capped
+            if values:
+                error = None
+        elif not error:
+            if isinstance(query, MetricsQuery) and query.metric_set == "basic":
                 values = snapshot.model_dump(
                     include={"requests", "error_rate", "p99_ms"}, exclude_none=True
                 )
@@ -171,9 +182,8 @@ class ReadOnlyTools:
             if error:
                 values["request_status"] = error
                 error = None
-        status: Literal["success", "empty", "timeout", "denied"] = error or (
-            "success" if values else "empty"
-        )
+        status: EvidenceStatus = error or ("success" if values else "empty")
+        suffix = " (truncated)" if truncated and status == "success" else ""
         item = ToolEvidence(
             diagnosis_id=self.diagnosis_id,
             evidence_id=uuid4().hex,
@@ -197,7 +207,7 @@ class ReadOnlyTools:
             status=status,
             values=values,
             truncated=truncated,
-            summary=f"{query.window} {name} {status} {values}",
+            summary=f"{query.window} {name} {status}{suffix} {values}",
         )
         self.evidence[item.evidence_id] = item
         return item.model_dump(mode="json")

@@ -31,6 +31,9 @@ METRICS = {
 type Phase = Literal["baseline", "incident"]
 
 
+type SourceFailure = Literal["empty", "timeout", "denied", "error", "truncated"]
+
+
 class Window(BaseModel):
     start: AwareDatetime
     end: AwareDatetime
@@ -87,7 +90,7 @@ class SqlPercentile(BaseModel):
 
 class Snapshot(Window):
     sql_p95: list[SqlPercentile] = Field(default_factory=list, max_length=1000)
-    tool_errors: dict[str, Literal["timeout", "denied", "empty"]] = Field(default_factory=dict)
+    tool_errors: dict[str, SourceFailure] = Field(default_factory=dict)
     max: float | None = None
     active: float | None = None
     pending: float | None = None

@@ -6,24 +6,32 @@ import math
 import os
 from datetime import datetime, timedelta
 from itertools import pairwise
-from typing import Literal
 
 import httpx
 from pydantic import BaseModel, JsonValue
 
-from .replay import Snapshot, SqlPercentile, Window, safe_event
+from .replay import Snapshot, SourceFailure, SqlPercentile, Window, safe_event
 
 LOG_LIMIT = 2000
 SELECTOR = (
     '{job="orders",node="orders-1",__name__=~"hikaricp_connections_(active|max|pending|timeout_total)'
     '|orders_(acquire|sql|downstream)_seconds_(count|sum)|orders_sql_seconds_bucket"}'
 )
-type Failure = Literal["timeout", "denied", "empty"]
 
 
 class Series(BaseModel):
     metric: dict[str, str]
     values: list[tuple[float, float]]
+
+
+class LogStream(BaseModel):
+    values: list[tuple[str, str]]
+
+
+class TruncatedLogs(ValueError):
+    def __init__(self, samples: list[dict[str, JsonValue]]) -> None:
+        super().__init__("narrow the lab window: Loki result capped")
+        self.samples = samples
 
 
 def sql_percentile(fingerprint: str, buckets: dict[float, int]) -> SqlPercentile | None:
@@ -86,14 +94,14 @@ def apply_series(row: Snapshot, data: object) -> None:
 def apply_logs(row: Snapshot, data: object) -> None:
     if not isinstance(data, list):
         raise TypeError("expected Loki streams")
-    lines = [line for stream in data for _, line in stream["values"]]
-    if len(lines) >= LOG_LIMIT:
-        # A capped response cannot establish whole-window counts or P99.
-        raise ValueError("narrow the lab window: Loki result capped")
+    lines = [line for stream in data for _, line in LogStream.model_validate(stream).values]
+    samples = []
     latencies = []
     errors = 0
-    for line in lines:
+    for line in lines[:LOG_LIMIT]:
         event: dict[str, JsonValue] = json.loads(line)
+        if not isinstance(event, dict):
+            raise ValueError("expected structured log event")
         if event.get("service") != "orders" or event.get("instance") != "orders-1":
             continue
         timestamp = event.get("timestamp")
@@ -102,13 +110,17 @@ def apply_logs(row: Snapshot, data: object) -> None:
             or not row.start <= datetime.fromisoformat(timestamp) < row.end
         ):
             continue
-        row.events.append(safe_event(event))
+        samples.append(safe_event(event))
         if event.get("event") == "request":
             ms = event.get("ms")
             if not isinstance(ms, (int, float)) or not math.isfinite(ms) or ms < 0:
                 raise ValueError("invalid request duration")
             latencies.append(ms)
             errors += int(event["status"] != 200)
+    # A capped response can prove individual events, never whole-window statistics.
+    if len(lines) >= LOG_LIMIT:
+        raise TruncatedLogs(samples)
+    row.events.extend(samples)
     if latencies:
         row.requests = len(latencies)
         row.error_rate = errors / row.requests
@@ -117,18 +129,23 @@ def apply_logs(row: Snapshot, data: object) -> None:
 
 async def fetch(
     client: httpx.AsyncClient, url: str, params: dict[str, str]
-) -> tuple[object, Failure | None]:
+) -> tuple[object, SourceFailure | None]:
     try:
         response = await client.get(url, params=params)
+        if response.status_code in (401, 403):
+            return [], "denied"
+        response.raise_for_status()
+        payload = response.json()
     except httpx.TimeoutException:
         return [], "timeout"
-    if response.status_code in (401, 403):
-        return [], "denied"
-    response.raise_for_status()
-    payload = response.json()
-    if payload.get("status") != "success":
-        raise ValueError("lab query failed")
-    return payload["data"]["result"], None
+    except (httpx.HTTPError, ValueError):
+        return [], "error"
+    if not isinstance(payload, dict) or payload.get("status") != "success":
+        return [], "error"
+    data = payload.get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("result"), list):
+        return [], "error"
+    return data["result"], None
 
 
 async def load(
@@ -144,7 +161,8 @@ async def load(
         or loki_url != "http://127.0.0.1:13100"
     ):
         raise ValueError("unsupported lab Prometheus port")
-    row = Snapshot.model_validate(window.model_dump())
+    bounds = {"start": window.start, "end": window.end}
+    row = Snapshot.model_validate(bounds)
     async with httpx.AsyncClient(trust_env=False, timeout=4) as client:
         (matrix, prom_error), (streams, log_error) = await asyncio.gather(
             fetch(
@@ -166,13 +184,24 @@ async def load(
                 },
             ),
         )
+    if not prom_error:
+        try:
+            apply_series(row, matrix)
+        except (ValueError, KeyError, TypeError, OverflowError):
+            # A malformed series may follow a valid gauge. Discard the partial matrix.
+            row = Snapshot.model_validate(bounds)
+            prom_error = "error"
     if prom_error:
         row.tool_errors["inspect_pool"] = prom_error
-    else:
-        apply_series(row, matrix)
+    if not log_error:
+        try:
+            apply_logs(row, streams)
+        except TruncatedLogs as exc:
+            row.events.extend(exc.samples)
+            log_error = "truncated"
+        except (ValueError, KeyError, TypeError, OverflowError):
+            log_error = "error"
     if log_error:
         row.tool_errors["search_logs"] = log_error
         row.tool_errors["query_metrics"] = log_error
-    else:
-        apply_logs(row, streams)
     return row

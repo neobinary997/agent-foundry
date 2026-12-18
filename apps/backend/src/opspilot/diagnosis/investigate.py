@@ -221,14 +221,16 @@ async def finish(
         snap = Snapshot.model_validate(
             {"start": src.start, "end": src.end, **(item.values if item else {})}
         )
-        facts.extend(
-            collect(
-                snap,
-                "incident" if phase == "incident" else "baseline",
-                Window(start=start, end=end),
-                not item,
-            )
+        status = item.values.get("request_status", item.status) if item else "error"
+        samples = collect(
+            snap,
+            "incident" if phase == "incident" else "baseline",
+            Window(start=start, end=end),
+            status not in ("success", "empty"),
         )
+        for sample in samples:
+            sample.truncated = status == "truncated"
+        facts.extend(samples)
     if live:
         for fact in facts:
             fact.source = "loki.orders.request"
@@ -236,6 +238,10 @@ async def finish(
     report.gaps = [gap for gap in report.gaps if "上升，需补查连接池、SQL 与下游调用" not in gap]
     findings = evaluate(task, items)
     report.findings = findings
+    if any(fact.truncated for fact in facts):
+        report.gaps.append("日志已截断，无法统计完整窗口的请求指标")
+    if report.outcome == "调查失败":
+        report.gaps.append("请人工接手，核对数据源可用性和采集时间窗")
     if any(f.status == "已确认" for f in findings):
         report.outcome = "已定位阻塞点"
         report.execution_status = "completed"
