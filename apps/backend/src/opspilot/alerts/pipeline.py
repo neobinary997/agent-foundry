@@ -60,13 +60,15 @@ class Pipeline:
         self.limits = self.queue.settings.limits
         self.catalog = catalog
         self.life = lifecycle or Lifecycle(rules_for(catalog))
-        self.notify = Notifications(engine, transport, base_url, catalog=catalog)
         self.worker = uuid4().hex
         self.lock = asyncio.Lock()
         self.ready = asyncio.Event()
         self.tasks: set[asyncio.Task[None]] = set()
         self.journal = Journal(engine, clock, self.life, subject)
         self.coordinator = Coordination(self.journal, self.queue)
+        self.notify = Notifications(
+            engine, transport, base_url, catalog=catalog, record=self.coordinator.record_delivery
+        )
 
     @property
     def saved(self) -> Saved:
@@ -138,17 +140,16 @@ class Pipeline:
 
     async def deliver(self) -> None:
         for key in await run_sync(self.notify.pending):
-            if await run_sync(self.notify.retry, key):
-                await run_sync(self.journal.record, key, "notification:retry")
+            await run_sync(self.notify.retry, key)
         while True:
             async with self._coordinating():
                 pending = await run_sync(self.journal.next_notice)
                 if not pending:
                     return
                 sequence, notice = pending
-            sent = await run_sync(self.notify.publish, notice, sequence=sequence)
+            await run_sync(self.notify.publish, notice, sequence=sequence)
             async with self._coordinating():
-                await run_sync(self.coordinator.delivered, sequence, notice, sent)
+                await run_sync(self.coordinator.acknowledge_notice, sequence)
 
     async def serve(self) -> None:
         async def poll(operation: Callable[[], Awaitable[None]], delay: float) -> None:

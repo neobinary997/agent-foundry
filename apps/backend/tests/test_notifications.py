@@ -110,7 +110,9 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
                         item["value"] = 52 / 292
                 row.report = json.dumps(data)
             for phase in ("started", "finished", "recovered"):
-                self.assertTrue(self.bot.publish(event.model_copy(update={"phase": phase})))
+                self.assertEqual(
+                    self.bot.publish(event.model_copy(update={"phase": phase})).status, "delivered"
+                )
             card = json.loads(self.sent[-1][2]["content"])
             self.assertEqual(card["header"]["title"]["content"], "已恢复 · 初诊部分完成")
             page = (await api.get(f"/reports/{event.diagnosis_id}")).text
@@ -188,9 +190,12 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_delivery_page_and_retry(self):
         async with self.client() as api:
             event = await self.start(api)
-            self.assertTrue(self.bot.publish(event))
+            self.assertEqual(self.bot.publish(event).status, "delivered")
             self.fail = True
-            self.assertFalse(self.bot.publish(event.model_copy(update={"phase": "finished"})))
+            self.assertEqual(
+                self.bot.publish(event.model_copy(update={"phase": "finished"})).status,
+                "retry_scheduled",
+            )
             path = f"/reports/{event.diagnosis_id}"
             page = await api.get(path)
             self.assertEqual(page.status_code, 200)
@@ -211,8 +216,8 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await api.get(path)).status_code, 401)
             self.fail = False
             restarted = Notifications(self.engine, self.transport, "https://reports.invalid")
-            self.assertTrue(restarted.retry(event.diagnosis_id))
-            self.assertFalse(restarted.retry(event.diagnosis_id))
+            self.assertEqual(restarted.retry(event.diagnosis_id).status, "delivered")
+            self.assertEqual(restarted.retry(event.diagnosis_id).status, "ignored")
             self.assertEqual(self.sent[-1], self.sent[-2])
             self.assertEqual(self.calls, 1)
 
@@ -240,9 +245,9 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
             diagnosis_id="Q", window=self.window, phase="queue_timeout", severity="warning"
         )
         self.fail = True
-        self.assertFalse(self.bot.publish(event))
+        self.assertEqual(self.bot.publish(event).status, "retry_scheduled")
         self.fail = False
-        self.assertTrue(self.bot.retry("Q"))
+        self.assertEqual(self.bot.retry("Q").status, "delivered")
         self.assertEqual(self.sent[-1], self.sent[-2])
         card = json.loads(self.sent[-1][2]["content"])
         self.assertEqual(card["header"]["title"]["content"], "排队超时")

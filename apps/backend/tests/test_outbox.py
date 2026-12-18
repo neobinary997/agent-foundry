@@ -78,7 +78,7 @@ class OutboxTests(unittest.TestCase):
             migrate(conn)
             require_current(conn)
         self.assertEqual(self.bot.pending(), ["a"])
-        self.assertTrue(self.bot.retry("a"))
+        self.assertEqual(self.bot.retry("a").status, "delivered")
         self.assertEqual(self.sent, [("a", "original", "正在排查")])
 
     def test_recover_missing_ack(self):
@@ -97,11 +97,28 @@ class OutboxTests(unittest.TestCase):
         finally:
             event.remove(Delivery, "after_update", reject)
         self.now += 61
-        self.assertTrue(self.restart().retry("a"))
+        self.assertEqual(self.restart().retry("a").status, "delivered")
         self.assertEqual(self.sent[0], self.sent[1])
         recovered = self.notice.model_copy(update={"phase": "recovered"})
-        self.assertTrue(self.bot.publish(recovered))
+        self.assertEqual(self.bot.publish(recovered).status, "delivered")
         self.assertEqual(self.sent[-1][1], "msg-a")
+
+    def test_publish_replaced_before_claim(self):
+        original = self.bot.enqueue
+        recovered = self.notice.model_copy(update={"phase": "recovered"})
+
+        def interleave(notice, *, sequence):
+            accepted = original(notice, sequence=sequence)
+            self.restart().enqueue(recovered, sequence=2)
+            return accepted
+
+        self.bot.enqueue = interleave
+        result = self.bot.publish(self.notice, sequence=1)
+        self.assertEqual(result.status, "superseded")
+        self.assertEqual(self.sent, [])
+        current = self.restart().retry("a")
+        self.assertEqual((current.status, current.phase), ("delivered", "recovered"))
+        self.assertEqual(len(self.sent), 1)
 
     def test_inflight_update_and_unrelated_delivery(self):
         entered = threading.Event()
@@ -121,25 +138,31 @@ class OutboxTests(unittest.TestCase):
             try:
                 self.assertTrue(entered.wait(2))
                 recovered = self.notice.model_copy(update={"phase": "recovered"})
-                self.assertFalse(
-                    worker.submit(self.restart().publish, recovered, sequence=2).result(2)
+                self.assertEqual(
+                    worker.submit(self.restart().publish, recovered, sequence=2).result(2).status,
+                    "deferred",
                 )
                 other = self.notice.model_copy(update={"diagnosis_id": "b"})
-                self.assertTrue(worker.submit(self.bot.publish, other).result(2))
+                self.assertEqual(
+                    worker.submit(self.bot.publish, other).result(2).status, "delivered"
+                )
             finally:
                 release.set()
-            self.assertFalse(initial.result())
+            self.assertEqual(initial.result().status, "superseded")
         self.assertTrue(self.current().pending)
-        self.assertTrue(self.bot.retry("a"))
+        self.assertEqual(self.bot.retry("a").status, "delivered")
         self.assertEqual(self.sent[-1], ("a", "msg-a", "已恢复 · 正在排查"))
-        self.assertTrue(
-            self.bot.publish(self.notice.model_copy(update={"phase": "reactivated"}), sequence=3)
+        self.assertEqual(
+            self.bot.publish(
+                self.notice.model_copy(update={"phase": "reactivated"}), sequence=3
+            ).status,
+            "delivered",
         )
-        self.assertFalse(self.bot.publish(recovered, sequence=2))
+        self.assertEqual(self.bot.publish(recovered, sequence=2).status, "ignored")
         self.assertFalse(self.current().recovered)
 
     def test_expired_patch_arriving_after_newer_patch(self):
-        self.assertTrue(self.bot.publish(self.notice))
+        self.assertEqual(self.bot.publish(self.notice).status, "delivered")
         entered = threading.Event()
         release = threading.Event()
         original = self.send
@@ -159,44 +182,79 @@ class OutboxTests(unittest.TestCase):
                 self.assertTrue(entered.wait(2))
                 self.now += 61
                 active = self.notice.model_copy(update={"phase": "reactivated"})
-                self.assertTrue(self.restart().publish(active, sequence=3))
+                self.assertEqual(self.restart().publish(active, sequence=3).status, "delivered")
             finally:
                 release.set()
-            self.assertFalse(old.result())
+            self.assertEqual(old.result().status, "superseded")
         self.assertFalse(self.current().recovered)
         self.assertEqual(self.bot.pending(), ["a"])
-        self.assertTrue(self.bot.retry("a"))
+        self.assertEqual(self.bot.retry("a").status, "delivered")
         self.assertEqual(self.sent[-1], ("a", "msg-a", "正在排查"))
+
+    def test_reactivated_event_survives_restart(self):
+        self.bot.publish(self.notice)
+        self.bot.publish(self.notice.model_copy(update={"phase": "recovered"}), sequence=2)
+        self.error = DeliveryError("temporary")
+        active = self.notice.model_copy(update={"phase": "reactivated"})
+        self.assertEqual(self.bot.publish(active, sequence=3).status, "retry_scheduled")
+        self.error = PermanentDeliveryError("offline")
+        result = self.restart().retry("a")
+        self.assertEqual((result.status, result.phase), ("permanent_failure", "reactivated"))
+        self.assertEqual(self.current().phase, "started")
+        self.assertFalse(self.current().recovered)
+
+    def test_last_claim_lost_records_exhaustion_once(self):
+        self.error = DeliveryError("temporary")
+        self.bot.enqueue(self.notice)
+        for _ in range(4):
+            self.assertEqual(self.bot.retry("a").status, "retry_scheduled")
+            self.now += 120
+        self.error = RuntimeError("interrupted")
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            self.bot.retry("a")
+        self.now += 61
+        records = []
+        bot = self.restart()
+        bot.record = lambda db, key, result, retry: records.append(
+            (key, result.status, result.phase, retry)
+        )
+        self.assertEqual(bot.retry("a").status, "exhausted")
+        self.assertEqual(bot.retry("a").status, "ignored")
+        self.assertEqual(records, [("a", "exhausted", "started", True)])
+        self.assertEqual(len(self.sent), 5)
 
     def test_bounded_backoff_and_manual_retry(self):
         self.error = DeliveryError("private-marker")
         with self.assertLogs("uvicorn.error.opspilot") as logs:
-            self.assertFalse(self.bot.publish(self.notice))
-            self.assertFalse(self.bot.retry("a"))
+            self.assertEqual(self.bot.publish(self.notice).status, "retry_scheduled")
+            self.assertEqual(self.bot.retry("a").status, "retry_scheduled")
             self.assertNotIn("a", self.bot.pending())
-            self.assertFalse(self.bot.retry("a"))
-            for _ in range(3):
+            self.assertEqual(self.bot.retry("a").status, "deferred")
+            for expected in ("retry_scheduled", "retry_scheduled", "exhausted"):
                 self.now += 120
-                self.assertFalse(self.restart().retry("a"))
+                self.assertEqual(self.restart().retry("a").status, expected)
         row = self.current()
         self.assertEqual(row.schedule.attempts, 5)
         self.assertEqual(row.schedule.failure, "exhausted")
         self.assertNotIn("private-marker", str(logs.output))
         self.assertIn("delivery_failed", str(logs.output))
-        self.assertFalse(self.bot.retry("a"))
+        self.assertEqual(self.bot.retry("a").status, "ignored")
         self.error = None
-        self.assertTrue(self.bot.redeliver("a"))
+        self.assertEqual(self.bot.redeliver("a").status, "delivered")
         self.assertFalse(self.current().pending)
-        self.assertFalse(self.bot.redeliver("a"))
+        self.assertEqual(self.bot.redeliver("a").status, "ignored")
 
     def test_permanent_errors_stop_immediately(self):
         self.error = PermanentDeliveryError("unavailable")
-        self.assertFalse(self.bot.publish(self.notice))
+        result = self.bot.publish(self.notice)
+        self.assertEqual(result.status, "permanent_failure")
+        with self.assertRaises(TypeError):
+            bool(result)
         self.assertEqual(self.current().schedule.failure, "permanent")
         self.assertEqual(self.bot.pending(), [])
-        self.assertFalse(self.bot.retry("a"))
+        self.assertEqual(self.bot.retry("a").status, "ignored")
         self.error = None
-        self.assertTrue(self.bot.redeliver("a"))
+        self.assertEqual(self.bot.redeliver("a").status, "delivered")
         self.assertEqual(len(self.sent), 2)
 
 

@@ -24,13 +24,15 @@ from .contracts import PermanentDeliveryError
 from .contracts import Transport as Transport
 from .feishu import Feishu as Feishu
 
+type NoticePhase = Literal[
+    "aggregating", "queued", "started", "recovered", "reactivated", "finished", "queue_timeout"
+]
+
 
 class Notice(Value):
     target: Target = ORDERS
     diagnosis_id: str = Field(pattern="^[a-zA-Z0-9_-]{1,128}$")
-    phase: Literal[
-        "aggregating", "queued", "started", "recovered", "reactivated", "finished", "queue_timeout"
-    ]
+    phase: NoticePhase
     severity: Literal["critical", "warning"]
     window: Window
     affected_requests: NonNegativeInt | None = None
@@ -69,8 +71,33 @@ BACKOFF = (0, 2, 8, 32)
 LEASE_SECONDS = 60
 
 
+type DeliveryStatus = Literal[
+    "delivered",
+    "ignored",
+    "deferred",
+    "retry_scheduled",
+    "permanent_failure",
+    "exhausted",
+    "superseded",
+]
+
+
+@dataclass(frozen=True)
+class DeliveryResult:
+    status: DeliveryStatus
+    phase: NoticePhase | None = None
+
+    def __post_init__(self) -> None:
+        if self.phase is None and self.status not in ("ignored", "superseded"):
+            raise ValueError("Missing notification phase")
+
+    def __bool__(self) -> bool:
+        raise TypeError("Check DeliveryResult.status explicitly")
+
+
 @dataclass(frozen=True)
 class Attempt:
+    phase: NoticePhase
     key: str
     version: int
     token: str
@@ -129,8 +156,10 @@ class Notifications:
         *,
         catalog: Catalog = DEFAULT_CATALOG,
         clock: Callable[[], float] = time,
+        record: Callable[[Session, str, DeliveryResult, bool], None] | None = None,
     ):
         self.clock = clock
+        self.record = record
         self.catalog = catalog
         self.engine = engine
         self.transport = transport
@@ -158,9 +187,10 @@ class Notifications:
                 )
             )
 
-    def enqueue(self, event: Notice, *, sequence: int | None = None) -> bool:
+    def enqueue(self, event: Notice, *, sequence: int | None = None) -> int | None:
+        """Return the accepted card version, or None for a no-op."""
         if event.phase in ("aggregating", "queued"):
-            return False
+            return None
         with self._write(event.diagnosis_id) as (db, row):
             if row is None:
                 if event.phase == "finished":
@@ -176,7 +206,7 @@ class Notifications:
                 db.add(row)
                 if event.phase in ("recovered", "reactivated"):
                     row.schedule.activity_sequence = sequence or 0
-                    return False
+                    return None
             else:
                 initial = Notice.model_validate_json(row.initial)
                 if initial.target != event.target or initial.window != event.window:
@@ -184,14 +214,14 @@ class Notifications:
                 if event.phase in ("recovered", "reactivated"):
                     if sequence is not None:
                         if sequence <= row.schedule.activity_sequence:
-                            return False
+                            return None
                         row.schedule.activity_sequence = sequence
                     recovered = event.phase == "recovered"
                     if row.recovered == recovered:
-                        return False
+                        return None
                     row.recovered = recovered
                     if row.phase in ("recovered", "reactivated"):
-                        return False
+                        return None
                 elif event.phase == "finished" and row.phase in (
                     "started",
                     "recovered",
@@ -205,46 +235,68 @@ class Notifications:
                 ):
                     row.phase = event.phase
                 else:
-                    return False
+                    return None
+                # Keep the original card metadata, but persist the event that
+                # triggered this version separately from the card lifecycle.
+                row.initial = initial.model_copy(update={"phase": event.phase}).model_dump_json()
             row.schedule.version += 1
             row.schedule.attempts = 0
             row.schedule.failure = None
             row.pending = True
             if not row.schedule.claim:
                 row.schedule.next_attempt = 0
-            return True
+            return row.schedule.version
 
-    def publish(self, event: Notice, *, sequence: int | None = None) -> bool:
-        return self.enqueue(event, sequence=sequence) and self.retry(event.diagnosis_id)
+    def publish(self, event: Notice, *, sequence: int | None = None) -> DeliveryResult:
+        version = self.enqueue(event, sequence=sequence)
+        if version is None:
+            log_event(event.diagnosis_id, "delivery_ignored", service=event.target.service)
+            return DeliveryResult("ignored", event.phase)
+        return self.retry(event.diagnosis_id, version=version)
 
-    def redeliver(self, key: str) -> bool:
+    def redeliver(self, key: str) -> DeliveryResult:
         """Requeue a dead letter after operator intervention. Never rerun diagnosis."""
         with self._write(key) as (_, row):
             if not row or row.pending or not row.schedule.failure:
-                return False
+                return DeliveryResult("ignored")
             row.schedule.version += 1
             row.pending = True
             row.schedule.failure = None
             row.schedule.attempts = 0
             row.schedule.next_attempt = 0
-        return self.retry(key)
+            version = row.schedule.version
+        return self.retry(key, version=version)
 
-    def _claim(self, key: str) -> Attempt | None:
+    def _claim(self, key: str, version: int | None) -> Attempt | DeliveryResult:
         with self._write(key) as (db, row):
             now = self.clock()
-            if not row or not row.pending or row.schedule.next_attempt > now:
-                return None
-            target = Notice.model_validate_json(row.initial).target
+            if row and version is not None and version != row.schedule.version:
+                return DeliveryResult("superseded")
+            if not row or not row.pending:
+                return DeliveryResult("ignored")
+            notice = Notice.model_validate_json(row.initial)
+            target = notice.target
+            phase = notice.phase
+            # Legacy snapshots kept the first event even after completion.
+            if phase == "started" and row.phase == "finished":
+                phase = "finished"
+            if row.schedule.next_attempt > now:
+                log_event(key, "delivery_deferred", service=target.service)
+                return DeliveryResult("deferred", phase)
             if row.schedule.attempts > len(BACKOFF):
                 row.schedule.claim = None
                 row.schedule.failure = "exhausted"
                 row.pending = False
                 log_event(key, "delivery_failed", service=target.service, error="dependency")
-                return None
+                result = DeliveryResult("exhausted", phase)
+                if self.record:
+                    self.record(db, key, result, True)
+                return result
             row.schedule.attempts += 1
             row.schedule.claim = uuid4().hex
             row.schedule.next_attempt = now + LEASE_SECONDS
             return Attempt(
+                phase,
                 key,
                 row.schedule.version,
                 row.schedule.claim,
@@ -266,10 +318,10 @@ class Notifications:
             raise PermanentDeliveryError("unrouted target")
         return self.transport
 
-    def _confirm(self, attempt: Attempt, message_id: str | None, permanent: bool) -> bool:
-        with self._write(attempt.key) as (_, row):
+    def _confirm(self, attempt: Attempt, message_id: str | None, permanent: bool) -> DeliveryResult:
+        with self._write(attempt.key) as (db, row):
             if not row:
-                return False
+                return DeliveryResult("superseded", attempt.phase)
             if row.schedule.claim != attempt.token:
                 # A late PATCH can overwrite an already acknowledged newer card
                 # at the provider. Reassert the current card without trusting
@@ -284,7 +336,7 @@ class Notifications:
                     row.pending = True
                     row.schedule.attempts = 0
                     row.schedule.next_attempt = 0
-                return False
+                return DeliveryResult("superseded", attempt.phase)
             row.schedule.claim = None
             row.schedule.next_attempt = 0
             # The provider assigned a stable destination even if another event
@@ -292,28 +344,34 @@ class Notifications:
             if message_id and not row.message_id:
                 row.message_id = message_id
             if row.schedule.version != attempt.version:
-                return False
+                return DeliveryResult("superseded", attempt.phase)
+            status: DeliveryStatus
             if message_id:
                 row.pending = False
                 row.schedule.failure = None
-                return True
-            if permanent or row.schedule.attempts > len(BACKOFF):
+                status = "delivered"
+            elif permanent or row.schedule.attempts > len(BACKOFF):
                 row.schedule.failure = "permanent" if permanent else "exhausted"
                 row.pending = False
+                status = "permanent_failure" if permanent else "exhausted"
             else:
                 row.schedule.failure = "temporary"
                 row.schedule.next_attempt = self.clock() + BACKOFF[row.schedule.attempts - 1]
-            return False
+                status = "retry_scheduled"
+            result = DeliveryResult(status, attempt.phase)
+            if self.record:
+                self.record(db, attempt.key, result, row.schedule.attempts > 1)
+            return result
 
-    def retry(self, key: str) -> bool:
+    def retry(self, key: str, *, version: int | None = None) -> DeliveryResult:
         """Replay the same creation UUID or PATCH the original message.
 
         Provider idempotency is bounded by its deduplication window. A crash
         after POST or a delayed PATCH cannot guarantee exactly-once delivery.
         """
-        attempt = self._claim(key)
-        if not attempt:
-            return False
+        attempt = self._claim(key, version)
+        if isinstance(attempt, DeliveryResult):
+            return attempt
         started = monotonic()
         permanent = False
         try:
@@ -321,12 +379,13 @@ class Notifications:
         except DeliveryError as exc:
             permanent = isinstance(exc, PermanentDeliveryError)
             message = None
-        sent = self._confirm(attempt, message, permanent)
+        result = self._confirm(attempt, message, permanent)
+        stage = "delivery" if message else "delivery_failed"
         log_event(
             key,
-            "delivery" if message else "delivery_failed",
+            "delivery_superseded" if result.status == "superseded" else stage,
             service=attempt.target.service,
             since=started,
             error=None if message else "dependency",
         )
-        return sent
+        return result

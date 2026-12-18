@@ -104,7 +104,7 @@ async def run(bot: Feishu, password: str) -> None:
         window=Window.model_validate(pair["incident"]),
     )
     for phase in ("started", "finished"):
-        if not notify.publish(notice.model_copy(update={"phase": phase})):
+        if notify.publish(notice.model_copy(update={"phase": phase})).status != "delivered":
             raise RuntimeError("飞书未确认投递，请检查权限、群 ID 和机器人发言权限。")
         if phase == "started":
             await asyncio.sleep(2)

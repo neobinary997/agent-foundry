@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from opspilot.catalog import ORDERS
 from opspilot.diagnosis.models import Replay, Report, Snapshot, Window
-from opspilot.notifications.dispatch import Notice
+from opspilot.notifications.dispatch import DeliveryResult, Notice
 from opspilot.queue import DiagnosisQueue, Job
 
 from .lifecycle import Alert, Investigation
@@ -175,14 +175,23 @@ class Coordination:
 
         return item
 
-    def delivered(self, sequence: int, notice: Notice, sent: bool) -> None:
+    def record_delivery(self, db: Session, key: str, result: DeliveryResult, retry: bool) -> None:
+        assert result.phase is not None
+        match result.status:
+            case "delivered":
+                action = "notification:retry" if retry else f"notification:{result.phase}"
+            case "retry_scheduled" if not retry:
+                action = f"pending:{result.phase}"
+            case "permanent_failure":
+                action = f"notification_failed:{result.phase}"
+            case "exhausted":
+                action = f"notification_exhausted:{result.phase}"
+            case _:
+                return
+        self.journal.mark(db, key, action)
+
+    def acknowledge_notice(self, sequence: int) -> None:
         with Session(self.engine) as db, db.begin():
             row = db.get(PendingNotice, sequence, with_for_update=True)
-            if not row:
-                return
-            db.delete(row)
-            self.journal.mark(
-                db,
-                notice.diagnosis_id,
-                "notification:" + notice.phase if sent else "pending:" + notice.phase,
-            )
+            if row:
+                db.delete(row)

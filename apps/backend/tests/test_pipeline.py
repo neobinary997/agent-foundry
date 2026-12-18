@@ -2,18 +2,20 @@
 
 import asyncio
 import tempfile
+import threading
 import unittest
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import httpx
 from opspilot import queue
 from opspilot.alerts import Alert
 from opspilot.alerts.pipeline import Pipeline, Timeline, create_app
 from opspilot.diagnosis.replay import Snapshot
-from opspilot.notifications.dispatch import DeliveryError
+from opspilot.notifications.contracts import PermanentDeliveryError
+from opspilot.notifications.dispatch import Delivery, DeliveryError
 from opspilot.sessions import Identity, metadata
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
 
 START = datetime(2026, 12, 18, tzinfo=UTC)
@@ -100,6 +102,126 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
         }
         app = create_app(self.pipe, "source", users)
         return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test")
+
+    async def test_notice_permanent_failure(self):
+        await self.pipe.receive([alert(level="critical")])
+        await self.pipe.tick()
+        with patch.object(self, "send", side_effect=PermanentDeliveryError("unavailable")) as send:
+            await self.pipe.deliver()
+            await self.pipe.deliver()
+        send.assert_called_once()
+        self.assertEqual(self.pipe.notify.pending(), [])
+        self.assertIsNone(self.pipe.journal.next_notice())
+        self.assertNotIn("pending:started", self.actions())
+        self.assertIn("notification_failed:started", self.actions())
+
+    async def test_notice_retry_becomes_permanent(self):
+        await self.pipe.receive([alert(level="critical")])
+        await self.pipe.tick()
+        errors = [DeliveryError("offline"), PermanentDeliveryError("unavailable")]
+        with patch.object(self, "send", side_effect=errors) as send:
+            await self.pipe.deliver()
+            await self.pipe.deliver()
+            await self.pipe.deliver()
+        self.assertEqual(send.call_count, 2)
+        self.assertEqual(self.actions().count("pending:started"), 1)
+        self.assertEqual(self.actions().count("notification_failed:started"), 1)
+
+    async def test_notice_retry_exhaustion(self):
+        await self.pipe.receive([alert(level="critical")])
+        await self.pipe.tick()
+        self.pipe.notify.clock = lambda: self.now.timestamp()
+        with patch.object(self, "send", side_effect=DeliveryError("offline")) as send:
+            for _ in range(6):
+                await self.pipe.deliver()
+                self.advance(120)
+        self.assertEqual(send.call_count, 5)
+        self.assertEqual(self.actions().count("pending:started"), 1)
+        self.assertEqual(self.actions().count("notification_exhausted:started"), 1)
+
+    async def test_notice_replayed_after_send_before_ack(self):
+        await self.pipe.receive([alert(level="critical")])
+        await self.pipe.tick()
+        sequence, notice = self.pipe.journal.next_notice()
+        self.pipe.notify.publish(notice, sequence=sequence)
+        await self.interrupt()
+        self.restart()
+        await self.pipe.deliver()
+        self.assertEqual(len(self.sent), 1)
+        self.assertIsNone(self.pipe.journal.next_notice())
+        self.assertNotIn("pending:started", self.actions())
+        self.assertEqual(self.actions().count("notification:started"), 1)
+
+    async def test_notice_duplicate_consumer_during_send(self):
+        await self.pipe.receive([alert(level="critical")])
+        await self.pipe.tick()
+        await self.interrupt()
+        first = self.pipe
+        self.restart()
+        entered, release = threading.Event(), threading.Event()
+
+        def block(*args):
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError
+            raise PermanentDeliveryError("offline")
+
+        with patch.object(self, "send", side_effect=block) as send:
+            task = asyncio.create_task(first.deliver())
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+                await self.pipe.deliver()
+            finally:
+                release.set()
+                await task
+        send.assert_called_once()
+        self.assertIsNone(self.pipe.journal.next_notice())
+        self.assertEqual(self.actions().count("notification_failed:started"), 1)
+
+    async def test_notice_confirmation_rolls_back_with_timeline(self):
+        await self.pipe.receive([alert(level="critical")])
+        await self.pipe.tick()
+        await self.interrupt()
+        self.pipe.notify.clock = lambda: self.now.timestamp()
+        self.fail_send = True
+        await self.pipe.deliver()
+
+        def reject(mapper, conn, row):
+            if row.action.startswith("notification_failed:"):
+                raise RuntimeError("timeline unavailable")
+
+        with patch.object(self, "send", side_effect=PermanentDeliveryError("offline")):
+            event.listen(Timeline, "before_insert", reject)
+            try:
+                with self.assertRaisesRegex(RuntimeError, "timeline unavailable"):
+                    await self.pipe.deliver()
+            finally:
+                event.remove(Timeline, "before_insert", reject)
+            with Session(self.engine) as db:
+                self.assertTrue(db.scalar(select(Delivery)).pending)
+            self.advance(61)
+            self.restart()
+            self.pipe.notify.clock = lambda: self.now.timestamp()
+            await self.pipe.deliver()
+        self.assertEqual(self.actions().count("notification_failed:started"), 1)
+        self.assertEqual(self.pipe.notify.pending(), [])
+
+    async def test_notice_recovered_retry_keeps_event_after_restart(self):
+        item = alert(level="critical")
+        await self.pipe.receive([item])
+        await self.pipe.tick()
+        await self.pipe.deliver()
+        self.advance(1)
+        await self.pipe.receive([self.resolve(item)])
+        self.fail_send = True
+        await self.pipe.deliver()
+        await self.interrupt()
+        self.restart()
+        with patch.object(self, "send", side_effect=PermanentDeliveryError("offline")):
+            await self.pipe.deliver()
+        self.assertIn("pending:recovered", self.actions())
+        self.assertIn("notification_failed:recovered", self.actions())
+        self.assertNotIn("notification_failed:started", self.actions())
 
     async def test_routed_batch_and_aggregation(self):
         def event(key, kind, service="orders"):
