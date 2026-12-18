@@ -14,7 +14,7 @@ OpsPilot 帮助缺乏排障经验的后端开发者回答第一个问题：“�
 
 **首版目标**是让新手找到正确排查方向的中位耗时比自行查看监控和日志降低至少 50%，同时准确率不下降。[评测方案](docs/evaluation.md)区分产品验收和技术对照实验，当前尚无实测结果。
 
-**当前阶段：方案设计中，尚无可运行版本。** 可从 [复现三类故障](https://github.com/neobinary997/OpsPilot/issues/1) 开始，其他可并行任务见[开发路线图](#开发路线图)。
+**故障实验环境已通过两轮回放，诊断产品仍在开发。** 参见[复现步骤与实测结果](docs/evaluation.md#开发快照实测)和[开发路线图](#开发路线图)。
 
 [查看未完成任务](https://github.com/neobinary997/OpsPilot/issues?q=is%3Aissue%20is%3Aopen%20sort%3Acreated-asc) · [查看已完成任务](https://github.com/neobinary997/OpsPilot/issues?q=is%3Aissue%20is%3Aclosed) · [技术设计与流程图](docs/architecture.md) · [评测方案](docs/evaluation.md)
 
@@ -32,16 +32,36 @@ OpsPilot 帮助缺乏排障经验的后端开发者回答第一个问题：“�
 
 验收时用同一句提问回放不同数据。连接池持续满载且有等待时，助手应指出请求卡在哪里。拿掉关键证据后，它应说明还缺什么。若证据指向下游调用，它应改变排查方向。
 
+## 技术栈与仓库布局
+
+首版采用单仓库、模块化单体。FastAPI 接收入站请求，Worker 执行诊断，两者共用 Python 后端。用 asyncio、Pydantic 和模型 SDK 自研 Agent 执行循环，重点验证动态取证、证据校验、预算控制和中断恢复。首版不引入 LangChain 或 LangGraph。
+
+| 目标目录 | 职责 |
+| --- | --- |
+| `apps/backend/` | 诊断服务与内嵌的 Agent Runtime，使用 PostgreSQL 保存任务和检查点 |
+| `apps/web/` | React + TypeScript 报告页与工作台 |
+| `lab/` | 独立运行 Java 订单服务、模拟下游、故障注入和压测 |
+| `evals/` | 离线回放、标准答案、评分与技术对照 |
+| `infra/` | PostgreSQL、Prometheus、Loki 和 Grafana 配置 |
+
+上述目录随功能逐步建立。详见[模块边界](docs/architecture.md#仓库与后端模块)和[技术对照实验](docs/evaluation.md#技术对照实验)。
+
 ## 开发路线图
 
-**#1、#10、#11 可并行启动。** P0 先让告警自动触发诊断，再验证新手排查效率。P1 增加飞书交互并评估案例检索，P2 完成 Web 工作台和联合验收。
+**#1 验收后优先做 #14。** #10、#11、#13 可并行开发。单人开发建议优先跑通一份可复核的报告，再接入完整告警链路。
+
+1. 用 #1 在 `lab/` 复现故障，保存脱敏的指标和日志作为开发样本。先确认人工可区分故障，最终评测样本另留。
+2. 用 #14 实现内嵌 Agent Runtime，再用 #2 跑通只读取证、证据校验与报告，随后验证 #4 的安全与降级。#13 为 #9 联调提供真实 SQL 信号。
+3. #10、#11 可提前用模拟输入开发。#2 完成后接入 #12，待 #9 的前置任务齐备后联调，随后用 #5 验证排查效率和诊断可靠性。
+4. P1 做 #8 飞书交互和 #3 检索增益验证，P2 做 #7 工作台与 #6 联合验收。
 
 | 优先级 | GitHub 任务 | 前置任务 | 完成标志 |
 | --- | --- | --- | --- |
 | P0 | [#1 搭建订单服务与三类可复现故障](https://github.com/neobinary997/OpsPilot/issues/1) | 无 | 复现三类故障，对比正常、故障和恢复窗口 |
 | P0 | [#10 告警事件去重、聚合与诊断冷却](https://github.com/neobinary997/OpsPilot/issues/10) | 无 | 重复告警不重复诊断，关联事件按策略合并 |
 | P0 | [#11 PostgreSQL 诊断队列、优先调度与故障接管](https://github.com/neobinary997/OpsPilot/issues/11) | 无 | 验证优先级、排队超时、重启恢复和接管 |
-| P0 | [#2 实现只读取证、规则校验与可复核诊断报告](https://github.com/neobinary997/OpsPilot/issues/2) | #1 | 结论可追溯，证据不足时拒绝归因 |
+| P0 | [#14 实现内嵌 Agent Runtime、执行预算与检查点恢复](https://github.com/neobinary997/OpsPilot/issues/14) | #1 | 可回放多轮调查，中断后沿用原预算恢复 |
+| P0 | [#2 实现只读取证、规则校验与可复核诊断报告](https://github.com/neobinary997/OpsPilot/issues/2) | #1、#14 | 结论可追溯，证据不足时拒绝归因 |
 | P0 | [#13 SQL 指纹、耗时直方图与退化判定](https://github.com/neobinary997/OpsPilot/issues/13) | #1 | 区分单次慢查询与相对基线退化 |
 | P0 | [#4 诊断安全边界、调用预算与降级验证](https://github.com/neobinary997/OpsPilot/issues/4) | #2 | 限制只读权限与调用预算，验证失败降级 |
 | P0 | [#12 飞书主动通知与最小授权 Web 报告页](https://github.com/neobinary997/OpsPilot/issues/12) | #2 | 启动即发卡片，原卡更新，报告逐次鉴权 |

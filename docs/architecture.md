@@ -28,7 +28,7 @@ flowchart LR
   F --> V[鉴权、服务映射、事件去重]
   V --> S[会话与诊断记录]
   S --> Z[PostgreSQL 持久化优先队列]
-  Z -->|取得并发额度| G[LangGraph 只读诊断]
+  Z -->|取得并发额度| G[自研 Agent Runtime 执行只读诊断]
   Z -->|关联告警全部恢复| E
   Z -->|排队超时| AA[结束排队并通知人工接手]
   G --> R[报告与证据快照]
@@ -152,6 +152,48 @@ flowchart TD
 | SQL 耗时先上升，随后出现连接等待 | 对比慢查询摘要和连接占用时间 | 区分慢 SQL 诱发的排队与单纯容量不足 |
 | 指标缺失或日志时间错位 | 报告采集缺口，给出最小补查步骤 | 查不到异常不能算作健康 |
 
+## 仓库与后端模块
+
+首版采用单仓库和模块化单体。Agent Runtime 内嵌在后端，按诊断需求实现执行循环，暂不拆成独立包。API 与 Worker 共用领域代码和数据模型，分进程启动。API 接收请求并提交任务，Worker 领取任务、恢复检查点并执行诊断。首版不依赖 LangChain 或 LangGraph。
+
+以下是目标布局，按需求逐步建立。根目录的 `pyproject.toml` 和 `uv.lock` 统一管理 Python 工作区，后端在自己的 `pyproject.toml` 声明依赖。
+
+```text
+apps/
+  backend/
+    src/opspilot/
+      main.py           FastAPI 入口
+      worker.py         诊断 Worker 入口
+      config.py         配置读取与校验
+      runtime/          执行循环、状态、上下文、工具并发、预算、检查点和事件
+      diagnosis/        诊断策略、假设、证据、规则校验、提示词和报告
+      llm/              模型 SDK 适配、消息格式、用量与成本
+      tools/            工具注册、参数约束、只读查询和 MCP 适配
+      knowledge/        手册与案例入库、向量化、检索
+      alerts/           告警接入、去重、聚合和冷却
+      jobs/             队列、优先调度、租约和故障接管
+      integrations/     Prometheus、Loki、飞书等外部接口
+      api/              告警、诊断、会话和报告路由
+      storage/          数据库连接、持久化模型和读写操作
+      observability/    Agent 自身的执行轨迹、指标和日志
+    migrations/         数据库迁移
+    tests/              单元、集成和端到端测试
+  web/                  React + TypeScript 报告页与工作台
+lab/                    order-service、inventory-service、scenarios、loadtest
+evals/                  datasets、cases、baselines、metrics、runners
+infra/                  PostgreSQL、Prometheus、Loki、Grafana 配置
+docs/                   产品、设计、评测和架构决策
+scripts/                开发辅助脚本
+.github/                持续集成
+```
+
+### 模块协作边界
+
+- **执行与诊断**。由 `diagnosis/` 根据证据缺口提出下一步调查，确定结论是否成立。`runtime/` 负责推进轮次、裁剪上下文、执行工具和强制停止。运行时无需理解连接池或 SQL 规则。
+- **恢复与调度**。`jobs/` 决定哪个 Worker 有权运行任务。`runtime/` 提供检查点内容，`storage/` 在同一事务中校验租约并保存进度。恢复沿用原任务的预算和截止时间。
+- **工具与外部服务**。`tools/` 向模型暴露有参数限制的只读操作，`integrations/` 处理协议、超时和响应解析。查询目标服务的指标走工具层，Agent 自身的调用成本、延迟和失败率由 `observability/` 记录。
+- **产品与实验**。根目录 `compose.yaml` 编排产品环境，`lab/compose.yaml` 独立启动实验环境。产品不导入实验或评分代码。回放时仅将脱敏现场快照提供给只读工具，注入控制和评测答案均不挂载到诊断进程。评分器在报告生成后比对答案。
+
 ## 组件和职责
 
 | 组件 | 计划职责 |
@@ -160,7 +202,9 @@ flowchart TD
 | PostgreSQL 任务队列 | 持久化诊断任务，支持优先调度、重启恢复和过期交接 |
 | Micrometer、Prometheus | 暴露、采集和查询 HTTP、连接池及下游调用指标 |
 | Loki | 按服务和时间窗检索结构化日志，核对异常事件 |
-| Python、FastAPI、LangGraph | 接收诊断请求，管理假设、证据、剩余预算和停止原因 |
+| Python、FastAPI、asyncio | 接收诊断请求，异步执行自研 Agent 循环和受限工具调用 |
+| Pydantic、模型 SDK | 校验工具参数与结构化输出，调用模型并采集用量 |
+| SQLAlchemy、PostgreSQL | 持久化会话、报告、证据引用和执行检查点 |
 | MCP 只读服务 | 将受限参数映射为预设查询，统一脱敏、截断和错误分类 |
 | PostgreSQL、pgvector | 独立存放手册与历史案例，按语义和错误码召回，不接触评测答案 |
 

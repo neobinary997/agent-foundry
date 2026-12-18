@@ -124,10 +124,16 @@
 ## 技术对照实验
 
 - **A 固定流程**。复用备用流程的固定取证顺序，使用与 B 组相同的模型总结。模型不可用时的模板报告单独验收，不混入 A 组。
-- **B 只读 Agent**。允许自主选择查询和提前停止，关闭案例检索。
+- **B 自研只读 Agent**。用内嵌 Runtime 执行诊断，允许自主选择查询和提前停止，关闭案例检索。
 - **C 加入 RAG**。在 B 的基础上开放案例检索，记录实际命中的文档。
 
 所有方案使用同一批快照、模型版本、采样设置、报告格式和预算上限。比较 A 与 B 判断动态选工具的价值，比较 B 与 C 判断检索的增益。记录多跑一次就发生结论变化的样本。
+
+### 后续框架对照
+
+首版稳定后，在 `evals/baselines/` 增加 LangGraph 实现，与固定流程 A、自研循环 B 一起回放。三组都关闭检索，保持样本、工具、模型、报告格式和预算一致。两种 Agent 复用相同的提示词、诊断策略、证据规则和停止条件，只替换执行机制。C 组继续单独衡量 RAG 增益。
+
+除下表指标外，在相同步骤模拟 Worker 中断，比较两种 Agent 沿用原任务和剩余预算完成诊断的比例，记录重复调用及恢复耗时。另记实现与维护工作量。框架对照不阻塞 P0 验收。
 
 ## 评分与交付
 
@@ -140,3 +146,59 @@
 | 代价 | 逐例记录工具次数、失败次数、总耗时、输入与输出 Token。缺少用量时标记未知 |
 
 逐例留下版本、判断、证据编号、评分和失败原因。汇总时同时展示分子和分母，附一例误判的复盘。若 C 增加耗时却没有改善判断，默认关闭检索并保留复现实验。
+
+## #1 开发环境复现
+
+在仓库根目录使用 JDK 21+、Maven、uv（Python 3.11+）和 Docker Compose。镜像版本见 `lab/compose.yaml`。仅在本机隔离开发环境运行，PostgreSQL 使用临时数据和免密信任认证。停止数据库会丢失合成数据。以下命令仅使用已备好的镜像。
+
+```sh
+mvn -f lab/order-service/pom.xml package
+uv run python -m lab.scenarios.control reset
+docker compose -f lab/compose.yaml up -d --pull never
+docker compose -f lab/compose.yaml ps
+curl -fsS http://127.0.0.1:18080/actuator/health
+curl -fsS http://127.0.0.1:13100/ready
+curl -fsS http://127.0.0.1:19090/-/ready
+curl -fsSG http://127.0.0.1:19090/api/v1/query --data-urlencode 'query=up{job="orders"}'
+```
+
+等待订单服务返回 UP、Loki 和 Prometheus 就绪、抓取结果为 1。Prometheus 默认每 15 秒抓取，可在启动命令前设置 `SCRAPE_INTERVAL=30s`。短时实验使用默认间隔。手动注入用 `uv run python -m lab.scenarios.control hold --seconds 8`，也可选 `sql` 或 `downstream`。到期自动停止注入新请求，立即复位用 `uv run python -m lab.scenarios.control reset`。在途请求仍需完成。
+
+```sh
+uv run python -m unittest discover -s lab/loadtest
+uv run python -m lab.loadtest.replay
+uv run python -m lab.loadtest.burst
+```
+
+串行执行，避免额外流量。每轮依次验证持有连接、慢 SQL、下游超时。每种故障前后各有一个正常窗，共两轮 18 窗。每窗以每秒 10 次发送 50 次请求，等待在途请求结束。时间为 UTC，P99 按最近秩计算，耗时单位为毫秒。三窗从 Actuator 读取累计量差值，池活跃和等待数取约每 300 毫秒观测到的峰值。短时实验单独比较相邻 Prometheus 样本、超过 250 毫秒的获取次数与 Loki 超时日志。
+
+`.lab/windows-*.jsonl` 每行保存一窗指标与一组关联事件。`.lab/bursts.jsonl` 保存短时实验。仅将脱敏开发样本放入 `evals/datasets/dev/`。禁止向诊断工具提供 `.lab/control/`、`.lab/truth.jsonl`、实验脚本或最终评测答案。离线复核开发样本可单独运行 `uv run python -m unittest lab.loadtest.test_orders.EvidenceTest`。
+
+### 仅验证订单服务与开发快照
+
+缺少观测组件时，可在空闲端口用下列方式启动同一订单服务。只在可信本机运行，此配置额外向回环地址开放开发数据库和下游服务。先完成打包和复位，避免与完整环境同时启动。
+
+```sh
+docker compose -p opspilot-local -f lab/compose.yaml -f lab/compose.local.yaml up -d --pull never --wait db inventory
+java -jar lab/order-service/target/orders-1.0.jar \
+  --server.address=127.0.0.1 --server.port=18080 \
+  --spring.datasource.url=jdbc:postgresql://127.0.0.1:15433/orders \
+  --lab.inventory=http://127.0.0.1:18081/ --lab.control=.lab/control/current \
+  --lab.loki= >>.lab/orders.log 2>&1
+```
+
+另开终端运行上述测试，两个回放命令末尾均加 `--local`。此模式从标准输出读取日志，短时实验用相隔 15 秒的两次 Actuator 读取，不能据此宣称 Prometheus 和 Loki 已联调。
+
+### 开发快照实测
+
+2026-12-18 UTC，使用完整 Compose 环境采集。[三窗快照](../evals/datasets/dev/orders.jsonl)共 900 次请求，12 个正常或恢复窗均无错误。每次注入后先用 `docker compose exec` 确认容器已读到新开关，再发起请求。三窗实验的开关有效期为 6 秒，包含 1 秒挂载同步余量，过期后再进入恢复窗。压测期间避免额外调用健康接口，数据库健康检查也会借用连接。
+
+| 注入方式 | 两轮错误率 | 两轮 P99（毫秒） | 两轮连接获取超时次数 | 区分依据 |
+| --- | --- | --- | --- | --- |
+| 查询后持有连接 | 76% / 76% | 1222.42 / 1223.61 | 38 / 38 | SQL 均值均为 0.65 毫秒，池等待峰值均为 3 |
+| 数据库内延迟 | 68% / 68% | 1014.21 / 1020.76 | 34 / 34 | SQL 均值 703.30 / 704.32 毫秒，有慢查询日志 |
+| 取连接前下游超时 | 100% / 100% | 425.80 / 410.35 | 0 / 0 | 下游均值 402.07 / 401.36 毫秒，均未尝试获取连接 |
+
+按服务、实例和时间窗回查 Loki，900 个请求均可通过 `request_id` 关联下游调用，244 个失败请求均有应用异常。另有 144 条连接池超时和 32 条慢 SQL 记录。快照每窗仅附一组关联样例。
+
+[短时快照](../evals/datasets/dev/burst.jsonl)中，Prometheus 相邻两次抓取相隔 14.997 秒，活跃连接均为 0，上限均为 2。获取耗时超过 250 毫秒的次数增加 65 次，超时增加 61 次，Loki 有对应异常。8 秒是注入设置，无法从采样还原精确满载时长。这些快照仅供开发，不能用于 #5 最终评分。

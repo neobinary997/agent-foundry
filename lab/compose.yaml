@@ -1,0 +1,44 @@
+name: opspilot-lab
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: orders
+      POSTGRES_HOST_AUTH_METHOD: trust
+    tmpfs: [/var/lib/postgresql/data]
+    networks: [database]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "orders"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  inventory:
+    image: python:3.12-slim
+    command: python /dependency.py
+    volumes: ["./inventory-service/dependency.py:/dependency.py:ro"]
+  orders:
+    image: eclipse-temurin:21-jre
+    command: java -jar /orders.jar
+    volumes:
+      - ./order-service/target/orders-1.0.jar:/orders.jar:ro
+      - ../.lab/control:/control:ro
+    ports: ["127.0.0.1:18080:8080"]
+    networks: [database, default]
+    depends_on:
+      db:
+        condition: service_healthy
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        sed 's/INTERVAL/${SCRAPE_INTERVAL:-15s}/' /lab.yml >/tmp/prom.yml
+        exec /bin/prometheus --config.file=/tmp/prom.yml --storage.tsdb.path=/prometheus
+    volumes: ["../infra/prometheus/lab.yml:/lab.yml:ro"]
+    ports: ["127.0.0.1:19090:9090"]
+  loki:
+    image: grafana/loki:3.5.3
+    ports: ["127.0.0.1:13100:3100"]
+networks:
+  database:
+    internal: true
