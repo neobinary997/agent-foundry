@@ -14,7 +14,7 @@ from opspilot.diagnosis.replay import Replay, Report, Window
 from opspilot.runtime.state import Value
 from opspilot.sessions.storage import Base, Diagnosis
 
-from .presentation import TITLES, comparisons, gaps, interruption, period, pool_facts, suggestions
+from .presentation import TITLES, facts, period
 
 
 class Notice(Value):
@@ -114,41 +114,6 @@ class Feishu:
         return sent
 
 
-def _facts(report: Report) -> list[str]:
-    lines: list[str] = [report.outcome]
-    for finding in report.findings:
-        # Never copy request identifiers, raw samples or free-form explanations to a group.
-        for signal in ("连接获取受阻", "连接获取超时", "下游调用超时", "绝对慢查询"):
-            if signal in finding.conclusion:
-                lines.append(f"{finding.status} · {signal}")
-                break
-    lines.append("\n【关键指标】基线 → 故障窗")
-    lines.extend(f"{label}：{before} → {after}" for label, before, after in comparisons(report))
-    if facts := pool_facts(report):
-        lines.append(" · ".join(facts))
-    missing = gaps(report)
-    if missing:
-        # Only allowlisted descriptions can enter a group chat.
-        checks = [
-            label
-            for prefix, label in (
-                ("慢查询缺少", "慢 SQL 未核实"),
-                ("SQL", "SQL 数据不足"),
-                ("连接池缺少", "连接池数据不足"),
-                ("下游调用缺少", "下游调用数据不足"),
-                ("需核对同窗 SQL", "SQL 与连接占用的关系待核实"),
-                ("存在非 200", "需复核异常请求日志"),
-                ("基线", "基线不足"),
-            )
-            if any(g.startswith(prefix) for g in missing)
-        ]
-        lines.append("\n【待核实】" + ("；".join(checks) or "请查看报告中的证据缺口"))
-    if warning := interruption(report):
-        lines.append(warning)
-    lines.extend("建议：" + x for x in suggestions(report))
-    return lines
-
-
 def _load_report(db: Session, event: Notice) -> Report:
     row = db.get(Diagnosis, event.diagnosis_id)
     if row is None or not row.report:
@@ -180,7 +145,7 @@ def _card(db: Session, row: Delivery, base_url: str) -> Card:
     elif row.phase == "finished":
         report = _load_report(db, event)
         title = TITLES[report.execution_status]
-        lines = ["【初诊结论】" + "\n".join(_facts(report)), "", lines[2], lines[0]]
+        lines = ["【初诊结论】" + "\n".join(facts(report)), "", lines[2], lines[0]]
         if event.affected_requests is not None:
             lines.append(f"影响范围：{scope}")
         url = f"{base_url}/reports/{event.diagnosis_id}"

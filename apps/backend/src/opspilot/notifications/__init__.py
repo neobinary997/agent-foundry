@@ -56,6 +56,7 @@ def _body(report: Report, incident: Window) -> str:
 {f"<aside>{warning}</aside>" if warning else ""}
 {"<aside>模型调查已降级为固定检查流程。</aside>" if any(e.kind == "fallback" for e in report.trace) else ""}
 {findings}
+{f"<p>{escape(report.check_summary)}</p>" if report.check_summary else ""}
 <p>{"　·　".join(pool_facts(report))}</p>
 <h2>关键指标</h2>
 <table><thead><tr><th>指标</th><th>基线窗</th><th>故障窗</th></tr></thead><tbody>{metrics}</tbody></table>

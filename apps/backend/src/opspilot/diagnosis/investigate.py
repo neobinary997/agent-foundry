@@ -26,7 +26,7 @@ from opspilot.runtime.loop import Model
 from .causes import analyze_causes
 from .pool import assess_pool
 from .readonly import QUERIES, PoolQuery, ReadOnlyTools, ToolEvidence
-from .replay import Phase, Replay, Report, Snapshot, Window, collect, render
+from .replay import CHECK_LABELS, Phase, Replay, Report, Snapshot, Window, collect, render
 from .report import Finding, LockedReport, Propose, VerifiedEvidence, render_report
 from .sql import sql_findings
 
@@ -234,15 +234,19 @@ async def finish(
     if live:
         for fact in facts:
             fact.source = "loki.orders.request"
-    report = render(task, facts, state.stop_reason)
-    report.gaps = [gap for gap in report.gaps if "上升，需补查连接池、SQL 与下游调用" not in gap]
     findings = evaluate(task, items)
+    confirmed = any(f.status == "已确认" for f in findings)
+    report = render(task, facts, state.stop_reason, confirmed=confirmed)
     report.findings = findings
-    if any(fact.truncated for fact in facts):
-        report.gaps.append("日志已截断，无法统计完整窗口的请求指标")
-    if report.outcome == "调查失败":
-        report.gaps.append("请人工接手，核对数据源可用性和采集时间窗")
-    if any(f.status == "已确认" for f in findings):
+    report.checked = tuple(
+        key for key in CHECK_LABELS if key in items and items[key].status in ("success", "empty")
+    )
+    for item in items.values():
+        status = item.values.get("request_status", item.status)
+        match status:
+            case "truncated" | "timeout" | "denied" | "error":
+                report.add_gap(status)
+    if confirmed:
         report.outcome = "已定位阻塞点"
         report.execution_status = "completed"
     if "pool" in items and assess_pool(task.diagnosis_id, [items["pool"]]).confirmed:
@@ -250,7 +254,7 @@ async def finish(
     for key, label in (("pool", "连接池"), ("slow_sql", "慢查询"), ("downstream", "下游调用")):
         if (
             key not in items
-            or items[key].status in ("denied", "timeout")
+            or items[key].status not in ("success", "empty")
             or (key == "pool" and items[key].status == "empty")
         ):
             report.gaps.append(f"{label}缺少可复核证据，请补查同窗指标与日志")
@@ -274,11 +278,10 @@ async def finish(
         findings=findings,
         gaps=tuple(report.gaps),
     )
-    comparisons = [line for line in report.summary.splitlines() if line.startswith("[baseline.")]
     if state.fallback or report.execution_status != "completed":
         propose = None
     rendered = await render_report(locked, propose, can_generate)
-    report.summary = "\n".join([rendered.summary, *comparisons])
+    report.update_summary(rendered.summary)
     if state.fallback:
         report.summary = "本次已降级为固定检查流程。\n" + report.summary
     report.trace = state.events

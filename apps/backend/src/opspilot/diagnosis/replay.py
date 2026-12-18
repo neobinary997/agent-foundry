@@ -19,7 +19,7 @@ from opspilot.runtime import (
     Verdict,
 )
 
-from .report import Finding
+from .report import ACTIONS, Action, Finding
 
 # Below 100 samples the nearest-rank P99 is the maximum.
 MIN_REQUESTS = 100
@@ -29,9 +29,24 @@ METRICS = {
     "p99_ms": "请求耗时 P99（最近秩，毫秒）",
 }
 type Phase = Literal["baseline", "incident"]
-
-
 type SourceFailure = Literal["empty", "timeout", "denied", "error", "truncated"]
+CHECK_LABELS = {
+    "baseline": "基线指标",
+    "incident": "故障窗指标",
+    "pool": "连接池",
+    "pool_logs": "连接获取日志",
+    "slow_sql": "慢查询日志",
+    "downstream": "下游调用日志",
+}
+type GapKind = Literal["slow_request", "truncated", "timeout", "denied", "error", "missing"]
+GAP_DETAILS: dict[GapKind, tuple[str, Action]] = {
+    "slow_request": ("P99 上升，缺少慢请求在各环节的耗时明细", "check_logs"),
+    "truncated": ("日志已截断，无法统计完整窗口的请求指标", "narrow_window"),
+    "timeout": ("部分现场证据采集超时", "check_source"),
+    "denied": ("数据源拒绝访问，部分现场证据不可用", "check_source"),
+    "error": ("数据源查询或解析失败，部分现场证据不可用", "check_source"),
+    "missing": ("双窗请求指标均不可用", "check_metrics"),
+}
 
 
 class Window(BaseModel):
@@ -161,6 +176,37 @@ class Report(BaseModel):
     evidence: list[Evidence]
     gaps: list[str]
     summary: str
+    checked: tuple[str, ...] = ()
+    gap_kinds: list[GapKind] = Field(default_factory=list)
+
+    def add_gap(self, kind: GapKind) -> None:
+        if kind not in self.gap_kinds:
+            self.gap_kinds.append(kind)
+            self.gaps.append(GAP_DETAILS[kind][0])
+
+    @property
+    def check_summary(self) -> str:
+        labels = [CHECK_LABELS[key] for key in self.checked if key in CHECK_LABELS]
+        return "已查：" + "、".join(labels) if labels else ""
+
+    @property
+    def follow_up(self) -> list[str]:
+        actions = list(dict.fromkeys(ACTIONS[GAP_DETAILS[kind][1]] for kind in self.gap_kinds))
+        if self.gaps and not self.findings and not actions:
+            return [ACTIONS["check_metrics"]]
+        return actions
+
+    def update_summary(self, conclusion: str) -> None:
+        lines = [conclusion]
+        if self.check_summary:
+            lines.append(self.check_summary)
+        lines.extend(f"建议：{action}" for action in self.follow_up)
+        values = {item.evidence_id: item.value for item in self.evidence}
+        for metric in METRICS:
+            before, after = values[f"baseline.{metric}"], values[f"incident.{metric}"]
+            if before is not None and after is not None:
+                lines.append(f"[baseline.{metric}] {before} → [incident.{metric}] {after}")
+        self.summary = "\n".join(lines)
 
     @model_validator(mode="after")
     def classify_interruption(self) -> Self:
@@ -201,7 +247,9 @@ def collect(
     return items
 
 
-def render(task: Task, evidence: list[Evidence], reason: str | None) -> Report:
+def render(
+    task: Task, evidence: list[Evidence], reason: str | None, *, confirmed: bool = False
+) -> Report:
     gaps = [f"{item.evidence_id} 不可用" for item in evidence if item.status != "success"]
     if any(item.captured != item.window for item in evidence):
         gaps.append("基线采集窗与回放窗不一致，仅展示原始统计值，请补采相邻等长基线")
@@ -210,29 +258,30 @@ def render(task: Task, evidence: list[Evidence], reason: str | None) -> Report:
         count = values[f"{phase}.requests"]
         if count is None or count < MIN_REQUESTS:
             gaps.append(f"{phase} 样本不足或未知，P99 不稳定")
-    changes = []
-    for metric in METRICS:
-        before, after = values[f"baseline.{metric}"], values[f"incident.{metric}"]
-        if before is not None and after is not None:
-            changes.append(f"[baseline.{metric}] {before} → [incident.{metric}] {after}")
-            if metric != "requests" and after > before:
-                gaps.append(f"{metric} 上升，需补查连接池、SQL 与下游调用")
+    before, after = values["baseline.p99_ms"], values["incident.p99_ms"]
+    slow_request = before is not None and after is not None and after > before and not confirmed
     if values["incident.error_rate"]:
         gaps.append("存在非 200 响应，需核对请求日志")
     failed = all(item.value is None for item in evidence)
     outcome: Literal["已定位阻塞点", "未发现显著异常", "证据不足", "调查失败"]
-    outcome = "调查失败" if failed else "证据不足" if gaps else "未发现显著异常"
-    if failed:
-        gaps.append("请检查快照采集并重新回放")
-    return Report(
+    outcome = "调查失败" if failed else "证据不足" if gaps or slow_request else "未发现显著异常"
+    report = Report(
         diagnosis_id=task.diagnosis_id,
         execution_status="failed" if failed else "completed",
         stop_reason=reason,
         outcome=outcome,
         evidence=evidence,
         gaps=gaps,
-        summary="\n".join([f"订单服务双窗回放：{outcome}", *changes, *gaps]),
+        summary="",
+        checked=tuple(dict.fromkeys(item.phase for item in evidence if item.status == "success")),
     )
+    if slow_request:
+        report.add_gap("slow_request")
+    if failed:
+        report.add_gap("missing")
+        if not confirmed:
+            report.gaps.append("请人工接手，核对数据源可用性和采集时间窗")
+    return report
 
 
 async def replay(
@@ -283,4 +332,6 @@ async def replay(
             evidence.extend(collect(getattr(pair, phase), phase, window))
         else:
             evidence.extend(collect(getattr(pair, phase), phase, window, failed=True))
-    return render(task, evidence, state.stop_reason)
+    report = render(task, evidence, state.stop_reason)
+    report.update_summary("\n".join([f"订单服务双窗回放：{report.outcome}", *report.gaps]))
+    return report
