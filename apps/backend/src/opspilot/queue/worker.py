@@ -1,13 +1,15 @@
 """Lease-fenced Runtime execution for one claimed diagnosis."""
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, timedelta
 
-from opspilot.diagnosis.models import Report
+from opspilot.diagnosis.investigate import finish, investigate
+from opspilot.diagnosis.models import Phase, Replay, Report, Snapshot, Window
 from opspilot.runtime import CheckpointStore, State
+from opspilot.runtime.loop import Model
 
-from . import BudgetExhausted, DiagnosisQueue, Job, Lease, LeaseLost, Progress
+from .scheduler import DiagnosisQueue, Job, Lease, LeaseLost
 
 
 class WorkerStore:
@@ -21,34 +23,11 @@ class WorkerStore:
             return operation()
         return await asyncio.to_thread(operation)
 
-    @staticmethod
-    def _bound(state: State, job: Job, now: datetime) -> None:
-        assert job.deadline is not None
-        state.deadline = min(state.deadline, datetime.now(UTC) + (job.deadline - now))
-        state.elapsed = max(state.elapsed, 60 - job.remaining.total_seconds())
-        state.limits = state.limits.model_copy(
-            update={
-                "seconds": min(60.0, state.limits.seconds),
-                "calls": min(state.calls_used + job.calls_left, state.limits.calls),
-            }
-        )
-
     async def load(self, diagnosis_id: str) -> State | None:
         if diagnosis_id != self.lease.diagnosis_id:
             raise ValueError("Wrong diagnosis")
 
-        def read() -> State | None:
-            with self.queue._write(self.lease) as (job, now):
-                if job.runtime_checkpoint is None:
-                    return None
-                state = State.model_validate_json(job.runtime_checkpoint)
-                # Heartbeat accounting already excludes recovery wait. Preserve all
-                # call and token reservations, but don't charge the expired lease twice.
-                state.active_since = None
-                self._bound(state, job, now)
-                return state
-
-        return await self.transact(read)
+        return await self.transact(lambda: self.queue.load_checkpoint(self.lease))
 
     async def save(self, state: State) -> None:
         if state.task.diagnosis_id != self.lease.diagnosis_id:
@@ -57,33 +36,7 @@ class WorkerStore:
             # Process shutdown must leave the last committed step resumable.
             return
 
-        def write() -> None:
-            with self.queue._write(self.lease) as (job, now):
-                previous = (
-                    State.model_validate_json(job.runtime_checkpoint)
-                    if job.runtime_checkpoint
-                    else None
-                )
-                extra = state.calls_used - (previous.calls_used if previous else 0)
-                if extra < 0 or extra > job.calls_left:
-                    raise BudgetExhausted(self.lease.diagnosis_id)
-                job.calls_left -= extra
-                if previous is None:
-                    self._bound(state, job, now)
-                job.remaining = min(job.remaining, timedelta(seconds=max(0, 60 - state.elapsed)))
-                job.runtime_checkpoint = state.model_dump_json()
-                job.progress = Progress(
-                    completed=tuple(r.id for r in state.history if r.status == "success"),
-                    evidence=tuple(state.evidence_refs),
-                    validation={
-                        "phase": state.phase,
-                        "reason": state.stop_reason,
-                        "round": state.round,
-                    },
-                    pending=state.pending_checks,
-                )
-
-        await self.transact(write)
+        await self.transact(lambda: self.queue.save_checkpoint(self.lease, state))
 
 
 async def execute(
@@ -122,3 +75,53 @@ async def execute(
         work.cancel()
         heartbeat.cancel()
         await asyncio.gather(work, heartbeat, return_exceptions=True)
+
+
+async def run_diagnosis(
+    queue: DiagnosisQueue,
+    claimed: Job,
+    pair: Replay,
+    model: Model,
+    loader: Callable[[Window], Awaitable[Snapshot]],
+    on_collect: Callable[[], None],
+) -> None:
+    key = claimed.diagnosis_id
+    first = True
+
+    async def source(phase: Phase) -> Snapshot:
+        nonlocal first
+        if first:
+            first = False
+            on_collect()
+        row = pair.baseline if phase == "baseline" else pair.incident
+        return await loader(Window(start=row.start, end=row.end))
+
+    async def diagnose(store: CheckpointStore) -> Report:
+        return await investigate(pair, diagnosis_id=key, store=store, loader=source, model=model)
+
+    try:
+        await execute(queue, claimed, diagnose)
+    except LeaseLost:
+        logging.getLogger(__name__).warning("Lease lost for %s", key)
+
+
+async def recover_report(item: Job, pair: Replay) -> Report:
+    if item.report:
+        return Report.model_validate(item.report)
+    reason = item.handoff_reason or "unavailable"
+    if item.runtime_checkpoint:
+        state = State.model_validate_json(item.runtime_checkpoint)
+        state.stop_reason = (
+            "deadline_exceeded" if reason in ("deadline", "time_exhausted") else reason
+        )
+        return await finish(pair, state, live=True)
+    return Report(
+        diagnosis_id=item.diagnosis_id,
+        execution_status="timeout" if reason in ("deadline", "time_exhausted") else "failed",
+        stop_reason=reason,
+        outcome="调查失败",
+        evidence=[],
+        gaps=["调查中断，请人工复核检查点"],
+        gap_codes=["interrupted"],
+        summary="调查中断，请人工复核已保存证据。",
+    )

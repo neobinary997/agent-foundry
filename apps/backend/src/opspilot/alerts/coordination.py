@@ -1,0 +1,149 @@
+"""Apply lifecycle decisions and commit each coordinator transition."""
+
+from datetime import timedelta
+
+from sqlalchemy.orm import Session
+
+from opspilot.diagnosis.models import Replay, Report, Snapshot, Window
+from opspilot.notifications.dispatch import Notice
+from opspilot.queue import DiagnosisQueue, Job
+
+from .lifecycle import Alert, Investigation
+from .storage import Journal, Saved, event_id
+
+
+class Coordination:
+    def __init__(self, journal: Journal, queue: DiagnosisQueue):
+        self.journal = journal
+        self.engine = journal.engine
+        self.life = journal.life
+        self.clock = journal.clock
+        self.queue = queue
+
+    @property
+    def saved(self) -> Saved:
+        return self.journal.saved
+
+    def _notice(self, job: Investigation, phase: str) -> None:
+        incident = self.saved.windows[job.id].incident
+        self.saved.notices.append(
+            Notice.model_validate(
+                {
+                    "diagnosis_id": job.id,
+                    "phase": phase,
+                    "severity": job.severity,
+                    "window": Window(start=incident.start, end=incident.end),
+                }
+            )
+        )
+
+    def accept(self, alerts: list[Alert]) -> None:
+        now = self.clock()
+        known = set(self.life.investigations)
+        active_before = self.life.active_diagnoses() if alerts else set()
+        decisions = self.life.receive(alerts, now)
+        if not alerts and not decisions:
+            return
+        with Session(self.engine) as db, db.begin():
+            for key, job in self.life.investigations.items():
+                if key in known:
+                    continue
+                # Fix the window at first receipt, never at delayed queue admission.
+                end = now
+                start = min(now - timedelta(seconds=30), max(job.anchor, now - timedelta(hours=1)))
+                self.saved.windows[key] = Replay(
+                    baseline=Snapshot.model_validate(
+                        {"start": start - (end - start), "end": start}
+                    ),
+                    incident=Snapshot.model_validate({"start": start, "end": end}),
+                )
+                self.journal.mark(db, key, "firing")
+            affected = {}
+            for d in decisions:
+                key = d.diagnosis_id
+                job = self.life.investigations[key]
+                self.journal.mark(db, key, d.action)
+                if d.action in ("enqueue", "update", "cancel") and key not in self.saved.dirty:
+                    self.saved.dirty.append(key)
+                if d.action in ("recover", "reuse", "supplement"):
+                    affected[key] = job
+            if affected:
+                # Resolve the entire batch before updating cards, including out-of-order events.
+                active_after = self.life.active_diagnoses()
+                changed = active_before ^ active_after
+                for key, job in affected.items():
+                    if key in changed and job.phase in ("running", "completed"):
+                        self._notice(job, "reactivated" if key in active_after else "recovered")
+            self.journal.save(db)
+
+    def sync_queue(self) -> None:
+        if not self.saved.dirty:
+            return
+        for key in self.saved.dirty:
+            job = self.life.investigations[key]
+            active = [event_id(k) for k in job.events if k not in self.life.resolutions]
+            severe = job.severity == "critical"
+            if active:
+                self.queue.enqueue(key, active, severe=severe)
+            try:
+                self.queue.update_queued(key, active, severe=severe)
+            except KeyError:
+                if job.phase != "cancelled":
+                    raise
+        self.saved.dirty.clear()
+        with Session(self.engine) as db, db.begin():
+            self.journal.save(db)
+
+    def _started(self, job: Investigation, db: Session) -> None:
+        pair = self.saved.windows[job.id]
+        self.life.started(job.id, pair.incident.start, pair.incident.end)
+        self.journal.start(db, job, pair)
+        self._notice(job, "started")
+
+    def reconcile(self, item: Job, report: Report | None) -> None:
+        key = item.diagnosis_id
+        job = self.life.investigations[key]
+        with Session(self.engine) as db, db.begin():
+            if item.handoff_reason == "queue_timeout":
+                job.phase = "cancelled"
+                self._notice(job, "queue_timeout")
+                self.journal.mark(db, key, "queue_timeout")
+            else:
+                if job.phase == "queued":
+                    self._started(job, db)
+                    db.flush()
+                if item.status == "running":
+                    self.journal.save(db)
+                    return
+                assert report is not None
+                self.journal.archive(db, key, report)
+                self.life.completed(key, self.clock())
+                self._notice(job, "finished")
+            if item.status == "handoff":
+                self.journal.mark(db, key, "handoff")
+            self.saved.archived.add(key)
+            self.journal.save(db)
+
+    def claim(self, worker: str) -> Job | None:
+        item = self.queue.claim(worker)
+        if item is None:
+            return None
+        job = self.life.investigations[item.diagnosis_id]
+        with Session(self.engine) as db, db.begin():
+            if job.phase == "queued":
+                self._started(job, db)
+            else:
+                self.journal.mark(db, job.id, "takeover")
+            self.journal.save(db)
+
+        return item
+
+    def delivered(self, notice: Notice, sent: bool) -> None:
+        self.saved.notices.pop(0)
+        with Session(self.engine) as db, db.begin():
+            self.journal.mark(
+                db,
+                notice.diagnosis_id,
+                "notification:" + notice.phase if sent else "pending:" + notice.phase,
+            )
+            self.journal.save(db)

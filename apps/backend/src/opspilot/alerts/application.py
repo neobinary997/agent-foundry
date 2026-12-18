@@ -1,0 +1,49 @@
+"""Compose webhook routes and the background service lifespan."""
+
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
+from typing import Protocol
+
+from fastapi import FastAPI
+from sqlalchemy import Engine
+
+from opspilot.api import diagnostic_app
+from opspilot.diagnosis.models import Snapshot, Window
+from opspilot.runtime.loop import Model
+from opspilot.sessions import Identity
+
+from .lifecycle import Alert
+from .webhook import install
+
+
+class AlertService(Protocol):
+    engine: Engine
+    model: Model
+    loader: Callable[[Window], Awaitable[Snapshot]]
+
+    async def receive(self, alerts: list[Alert]) -> None: ...
+    async def serve(self) -> None: ...
+
+
+def create_app(pipeline: AlertService, token: str, identities: Mapping[str, Identity]) -> FastAPI:
+    app = diagnostic_app(
+        pipeline.engine, identities, live_lab=True, model=pipeline.model, loader=pipeline.loader
+    )
+    install(
+        app,
+        source="lab-alertmanager",
+        token=token,
+        routes={"orders": "orders-oncall"},
+        receive=pipeline.receive,
+    )
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        async with asyncio.TaskGroup() as group:
+            service = group.create_task(pipeline.serve())
+            yield
+            service.cancel()
+
+    app.router.lifespan_context = lifespan
+    return app

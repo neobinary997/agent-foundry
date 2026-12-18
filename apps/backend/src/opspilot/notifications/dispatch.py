@@ -159,6 +159,10 @@ class Notifications:
         self.transport = transport
         self.base_url = base_url.rstrip("/")
 
+    def pending(self) -> list[str]:
+        with Session(self.engine) as db:
+            return list(db.scalars(select(Delivery.diagnosis_id).where(Delivery.pending)))
+
     def publish(self, event: Notice) -> bool:
         if event.phase in ("aggregating", "queued"):
             return False

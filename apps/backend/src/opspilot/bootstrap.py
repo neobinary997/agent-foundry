@@ -11,7 +11,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.schema import CreateSchema
 
 from . import queue
-from .alerts.pipeline import Pipeline, create_app
+from .alerts.application import create_app
+from .alerts.pipeline import Pipeline
 from .config import Settings
 from .diagnosis.investigate import offline
 from .diagnosis.lab import load

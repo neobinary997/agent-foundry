@@ -111,7 +111,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             llm_timeout=8,
         )
         async with AsyncExitStack() as stack:
-            api = stack.enter_context(patch("opspilot.alerts.pipeline.diagnostic_app"))
+            api = stack.enter_context(patch("opspilot.alerts.application.diagnostic_app"))
             await build_app(settings, stack)
             model = api.call_args.kwargs["model"]
             self.assertEqual(model.model, "test-model")
@@ -167,7 +167,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         rows = (await asyncio.to_thread(ORDERS.read_text)).splitlines()
         pair = Replay(baseline=json.loads(rows[0]), incident=json.loads(rows[1]))
         async with AsyncExitStack() as stack:
-            api = stack.enter_context(patch("opspilot.alerts.pipeline.diagnostic_app"))
+            api = stack.enter_context(patch("opspilot.alerts.application.diagnostic_app"))
             client = httpx.AsyncClient(transport=httpx.MockTransport(provider))
             with patch("opspilot.bootstrap.httpx") as http:
                 http.AsyncClient.return_value = client

@@ -14,8 +14,6 @@ SDK = {"openai", "mcp", "httpx", "requests", "aiohttp"}
 
 # Counts are exact: removing a violation requires deleting its allowance in the same change.
 DEBT = {
-    # G11
-    ("queue.worker", "private", "self.queue._write"): 2,
     # G16
     ("api", "execution", "investigate"): 1,
     ("sessions.service", "execution", "diagnose"): 1,
@@ -45,7 +43,11 @@ def within(module, prefixes):
 
 def import_rule(name, imported):
     kind = None
-    if within(imported, {"lab", "evals"}):
+    if within(
+        name, {"alerts.lifecycle", "alerts.coordination", "alerts.storage", "alerts.pipeline"}
+    ) and within(imported, {"fastapi", "starlette", "opspilot.api"}):
+        kind = "alert-http"
+    elif within(imported, {"lab", "evals"}):
         kind = "experiment"
     elif within(name, {"runtime"}) and (
         (imported.startswith("opspilot.") and not within(imported, {"opspilot.runtime"}))
@@ -148,6 +150,7 @@ class ArchitectureTests(unittest.TestCase):
         for path, code, rule in (
             ("runtime/new.py", "from ..diagnosis import report", "runtime"),
             ("runtime/new.py", "import openai as ai", "runtime"),
+            ("alerts/lifecycle.py", "import fastapi", "alert-http"),
             ("diagnosis/rules/net.py", "from urllib import request", "rule"),
             ("diagnosis/sql.py", "import sqlalchemy", "rule"),
             ("storage/new.py", "from fastapi import HTTPException", "storage"),
