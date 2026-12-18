@@ -148,6 +148,7 @@ class Pipeline:
     def _accept(self, alerts: list[Alert]) -> None:
         now = self.clock()
         known = set(self.life.investigations)
+        active_before = self.life.active_diagnoses() if alerts else set()
         decisions = self.life.receive(alerts, now)
         if not alerts and not decisions:
             return
@@ -165,18 +166,22 @@ class Pipeline:
                     incident=Snapshot.model_validate({"start": start, "end": end}),
                 )
                 self._mark(db, key, "firing")
+            affected = {}
             for d in decisions:
                 key = d.diagnosis_id
                 job = self.life.investigations[key]
                 self._mark(db, key, d.action)
                 if d.action in ("enqueue", "update", "cancel") and key not in self.saved.dirty:
                     self.saved.dirty.append(key)
-                if d.action == "recover" and all(
-                    k in self.life.resolutions
-                    for k, owner in self.life.owners.items()
-                    if owner == key
-                ):
-                    self._notice(job, "recovered")
+                if d.action in ("recover", "reuse", "supplement"):
+                    affected[key] = job
+            if affected:
+                # Resolve the entire batch before updating cards, including out-of-order events.
+                active_after = self.life.active_diagnoses()
+                changed = active_before ^ active_after
+                for key, job in affected.items():
+                    if key in changed and job.phase in ("running", "completed"):
+                        self._notice(job, "reactivated" if key in active_after else "recovered")
             self._save(db)
 
     def _sync_queue(self) -> None:

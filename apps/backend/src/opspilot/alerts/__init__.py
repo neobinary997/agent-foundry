@@ -94,6 +94,10 @@ class Lifecycle:
     def _active(self, job: Investigation) -> tuple[Key, ...]:
         return tuple(key for key in job.events if key not in self.resolutions)
 
+    def active_diagnoses(self) -> set[str]:
+        # Reused events belong to a report without changing its original investigation window.
+        return {owner for key, owner in self.owners.items() if key not in self.resolutions}
+
     def _match(self, alert: Alert, rule: Rule, now: datetime) -> Investigation | None:
         for job in reversed(self.investigations.values()):
             if (job.service, job.family) != (alert.service, rule.family):

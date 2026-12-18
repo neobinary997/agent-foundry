@@ -4,6 +4,7 @@ import asyncio
 import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import httpx
 from opspilot import queue
@@ -231,6 +232,63 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
         await self.pipe.receive([self.resolve(alert("c", "pool", "critical"))])
         await self.pipe.deliver()
         self.assertIn("已恢复", self.sent[-1][2].title)
+
+    async def test_reused_report_reopens_recovered_card(self):
+        model = AsyncMock(wraps=self.pipe.model)
+        self.pipe.model = model
+        first = alert(level="critical")
+        await self.pipe.receive([first])
+        await self.pipe.tick()
+        await self.finish()
+        original = self.sent[-1]
+        calls = model.await_count
+        self.assertGreater(calls, 0)
+
+        self.advance(5)
+        await self.pipe.receive([self.resolve(first)])
+        await self.pipe.deliver()
+        self.assertEqual(self.sent[-1][2].title, "已恢复 · 诊断完成")
+
+        second = alert("second")
+        late = alert("late")
+        await self.pipe.receive([self.resolve(late), late, second, second, self.resolve(first)])
+        self.fail_send = True
+        await self.pipe.deliver()
+        self.restart()
+        self.pipe.model = model
+        self.fail_send = False
+        await self.pipe.tick()
+        await self.pipe.deliver()
+        self.assertEqual(self.sent[-1], original)
+        self.assertEqual(self.actions().count("reuse"), 1)
+        self.assertEqual(model.await_count, calls)
+        self.assertEqual(len(self.queue.jobs()), 1)
+
+        await self.pipe.receive([self.resolve(second), first, second])
+        await self.pipe.deliver()
+        self.assertEqual(self.sent[-1][2].title, "已恢复 · 诊断完成")
+        self.assertEqual(len(self.sent), 5)
+
+    async def test_supplement_reopens_running_card(self):
+        resume = asyncio.Event()
+
+        async def paused(window):
+            await resume.wait()
+            return await self.load(window)
+
+        self.pipe.loader = paused
+        first = alert(level="critical")
+        await self.pipe.receive([first])
+        await self.pipe.tick()
+        await self.pipe.receive([self.resolve(first)])
+        await self.pipe.deliver()
+        self.assertEqual(self.sent[-1][2].title, "已恢复 · 正在排查")
+        await self.pipe.receive([alert("second")])
+        await self.pipe.deliver()
+        self.assertEqual(self.sent[-1][2].title, "正在排查")
+        resume.set()
+        await self.finish()
+        self.assertEqual(self.sent[-1][2].title, "诊断完成")
 
     async def test_worker_restart(self):
         a = alert(level="critical")

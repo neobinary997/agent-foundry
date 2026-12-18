@@ -19,7 +19,9 @@ from .presentation import TITLES, facts, period
 
 class Notice(Value):
     diagnosis_id: str = Field(pattern="^[a-zA-Z0-9_-]{1,128}$")
-    phase: Literal["aggregating", "queued", "started", "recovered", "finished", "queue_timeout"]
+    phase: Literal[
+        "aggregating", "queued", "started", "recovered", "reactivated", "finished", "queue_timeout"
+    ]
     severity: Literal["critical", "warning"]
     window: Window
     affected_requests: NonNegativeInt | None = None
@@ -166,6 +168,8 @@ class Notifications:
         with Session(self.engine) as db, db.begin():
             row = db.get(Delivery, event.diagnosis_id, with_for_update=True)
             if row is None:
+                if event.phase == "reactivated":
+                    return False
                 if event.phase == "finished":
                     _load_report(db, event)
                 row = Delivery(
@@ -182,6 +186,8 @@ class Notifications:
                 raise ValueError("changed incident window")
             elif event.phase == "recovered" and not row.recovered:
                 row.recovered = True
+            elif event.phase == "reactivated" and row.recovered:
+                row.recovered = False
             elif event.phase == "finished" and row.phase in ("started", "recovered"):
                 _load_report(db, event)
                 row.phase = "finished"
