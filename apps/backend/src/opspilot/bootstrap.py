@@ -8,20 +8,19 @@ from fastapi import FastAPI, HTTPException
 from openai import AsyncOpenAI
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.schema import CreateSchema
 
-from . import queue
 from .alerts.application import create_app
 from .alerts.pipeline import Pipeline
 from .config import Settings
 from .diagnosis.investigate import offline
 from .diagnosis.lab import load
 from .llm import OpenAIModel
+from .migrate import require_current
 from .notifications.dispatch import Card, DeliveryError, Transport
 from .notifications.feishu import DevelopmentBot
 from .operations import run_sync
 from .runtime.loop import Model
-from .sessions import Identity, metadata
+from .sessions import Identity
 
 
 class LocalOnly:
@@ -42,11 +41,9 @@ def database(settings: Settings, stack: AsyncExitStack) -> Engine:
     stack.push_async_callback(run_sync, engine.dispose)
     try:
         with engine.begin() as connection:
-            connection.execute(CreateSchema(schema, if_not_exists=True))
-            metadata.create_all(connection)
-            queue.metadata.create_all(connection)
+            require_current(connection)
     except SQLAlchemyError:
-        raise RuntimeError("DATABASE_URL: cannot initialize development database") from None
+        raise RuntimeError("DATABASE_URL: cannot verify database revision") from None
     return engine
 
 

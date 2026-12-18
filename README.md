@@ -39,6 +39,10 @@ cp -n .env.example .env
 | `LLM_MODE` | 默认 offline，执行固定检查。切换为 openai 时必须填 `LLM_API_KEY`、`LLM_BASE_URL`（如 https://example.org/v1）和 `LLM_MODEL`。模型须支持 Chat Completions 工具调用及用量统计。仅本机可用 HTTP。单次请求超时 `LLM_TIMEOUT` 默认 30 秒，仍受诊断总预算限制。 |
 | `FEISHU_ENABLED` | 默认 false，仅本地记录通知。开启需填 `FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`FEISHU_CHAT_ID`。仅使用已授权、已添加机器人的开发测试群，应用须有发消息和更新卡片权限。 |
 
+**初始化与升级**。空开发库首次启动前，使用有建表权限的开发账号执行 `uv run --package opspilot python -m opspilot.migrate`。启动只检查 Alembic 版本，运行账号需要读写业务表、使用序列及读取版本表。飞书启用与禁用分别对应 `opspilot_dev`、`opspilot_local`，需分别初始化。
+
+已有库须单独批准。先停写、备份目标 schema 并在隔离副本恢复，记录诊断、报告、检查点和队列行数及剩余预算。版本 0001 接管符合基线的表，0002 增加索引。缺少 `format_version` 的旧 JSON 按 v1 解析，新记录显式写 v1。未知检查点须人工核对，禁止清除预算后重跑。升级后核对行数、历史报告引用和未完成任务预算，再恢复服务。失败保持停写，检查版本与表结构，禁止强行标记版本。仅 0002 回退到 0001 时，可在隔离演练中调用 `migrate(conn, "0001")` 移除索引。跨基线恢复使用升级前备份及匹配的旧程序。
+
 确认模型供应方可接收脱敏开发证据后再开启真实调用。每个开发库只运行一个服务进程。
 
 ```bash

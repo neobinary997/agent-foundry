@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, JsonValue, PositiveInt, model_validator
+from pydantic import BaseModel, ConfigDict, JsonValue, PositiveInt, ValidationError, model_validator
 from sqlalchemy import JSON, Engine, func, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
@@ -51,6 +51,7 @@ class Progress(BaseModel):
 
 
 class Job(BaseModel):
+    format_version: Literal[1] = 1
     diagnosis_id: str
     events: dict[str, datetime | None]
     severe: bool
@@ -91,6 +92,16 @@ class Job(BaseModel):
                 self.handoff_reason = "time_exhausted"
             elif now >= self.lease_until:
                 # A lost worker's lease wait is recovery time, not new investigation time.
+                if self.runtime_checkpoint:
+                    try:
+                        state = State.model_validate_json(self.runtime_checkpoint)
+                        if state.task.diagnosis_id != self.diagnosis_id:
+                            self.handoff_reason = "incompatible_checkpoint"
+                    except ValidationError:
+                        self.handoff_reason = "incompatible_checkpoint"
+                if self.handoff_reason:
+                    self.status = "handoff"
+                    return
                 if self.takeovers >= 2:
                     self.handoff_reason = "takeover_limit"
                 elif self.calls_left == 0:

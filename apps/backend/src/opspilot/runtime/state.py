@@ -31,6 +31,7 @@ class Value(BaseModel):
 
 
 class Task(Value):
+    format_version: Literal[1] = 1
     diagnosis_id: str = Field(min_length=1)
     service: str = Field(min_length=1)
     objective: str
@@ -83,6 +84,7 @@ MAX_LOG_SAMPLES = 20
 
 
 class Limits(Value):
+    format_version: Literal[1] = 1
     model_config = ConfigDict(allow_inf_nan=False)
     log_samples: PositiveInt = Field(default=MAX_LOG_SAMPLES, le=MAX_LOG_SAMPLES)
     calls: PositiveInt = 8
@@ -126,6 +128,7 @@ class Event(Value):
 
 
 class State(BaseModel):
+    format_version: Literal[1] = 1
     task: Task
     limits: Limits
     deadline: datetime

@@ -112,7 +112,7 @@ async def recover_report(item: Job, pair: Replay) -> Report:
     if item.report:
         return Report.model_validate(item.report)
     reason = item.handoff_reason or "unavailable"
-    if item.runtime_checkpoint:
+    if item.runtime_checkpoint and reason != "incompatible_checkpoint":
         state = State.model_validate_json(item.runtime_checkpoint)
         state.stop_reason = (
             "deadline_exceeded" if reason in ("deadline", "time_exhausted") else reason

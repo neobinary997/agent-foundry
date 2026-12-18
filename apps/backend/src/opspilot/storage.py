@@ -1,14 +1,15 @@
 import asyncio
-import json
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from uuid import uuid4
 
+from pydantic import ValidationError
 from sqlalchemy import Engine, ForeignKey, UniqueConstraint, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
+from opspilot.diagnosis.models import Replay
 from opspilot.operations import run_sync
 from opspilot.runtime import Limits, State
 from opspilot.runtime.state import DEFAULT_LIMITS
@@ -80,7 +81,10 @@ class DatabaseStore:
     def _load(self, diagnosis_id: str) -> State | None:
         with Session(self.engine) as db:
             row = db.get(Checkpoint, diagnosis_id)
-            return State.model_validate_json(row.state) if row else None
+            try:
+                return State.model_validate_json(row.state) if row else None
+            except ValidationError:
+                raise Conflict("Incompatible checkpoint. Manual review required") from None
 
     async def load(self, diagnosis_id: str) -> State | None:
         return await run_sync(self._load, diagnosis_id)
@@ -143,10 +147,14 @@ def reserve(
             if original is None:
                 raise
             authorized(db, original.id, subject, frozenset({service}))
-            if (original.parent_id, original.event_id, json.loads(original.pair)) != (
+            if (
+                original.parent_id,
+                original.event_id,
+                Replay.model_validate_json(original.pair),
+            ) != (
                 parent_id,
                 event_id,
-                json.loads(pair),
+                Replay.model_validate_json(pair),
             ):
                 raise Conflict("Request ID already used for different inputs") from None
             return original.id

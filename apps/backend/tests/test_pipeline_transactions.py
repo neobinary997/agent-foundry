@@ -228,6 +228,130 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
             await pending
         self.assertNotIn(threading.get_ident(), threads)
 
+    async def test_migration_preserves_legacy_records_and_budget(self):
+        import json
+
+        import sqlalchemy as sa
+        from opspilot.diagnosis.models import Replay, Report
+        from opspilot.diagnosis.replay import replay
+        from opspilot.migrate import migrate, require_current
+        from opspilot.runtime import Limits, State, Task
+        from opspilot.storage import Checkpoint, Conversation, DatabaseStore
+
+        empty = sa.create_engine("sqlite://")
+        self.addCleanup(empty.dispose)
+        with empty.begin() as conn:
+            migrate(conn)
+            require_current(conn)
+            self.assertTrue(
+                (set(metadata.tables) | set(queue.metadata.tables))
+                <= set(sa.inspect(conn).get_table_names())
+            )
+        pair = Replay.model_validate(
+            {
+                "baseline": {
+                    "start": self.now - timedelta(minutes=2),
+                    "end": self.now - timedelta(minutes=1),
+                },
+                "incident": {"start": self.now - timedelta(minutes=1), "end": self.now},
+            }
+        )
+        report = await replay(pair, diagnosis_id="old")
+
+        def legacy(data):
+            if isinstance(data, dict):
+                return {k: legacy(v) for k, v in data.items() if k != "format_version"}
+            if isinstance(data, list):
+                return [legacy(v) for v in data]
+            return data
+
+        state = State(
+            task=Task(
+                diagnosis_id="old",
+                objective="test",
+                service="orders",
+                start=pair.incident.start,
+                end=self.now,
+            ),
+            limits=Limits(calls=5),
+            calls_used=3,
+            deadline=self.now + timedelta(minutes=1),
+        )
+        with Session(self.engine) as db, db.begin():
+            db.add(Conversation(id="old", subject="a", service="orders"))
+            db.flush()
+            db.add(
+                Diagnosis(
+                    id="old",
+                    subject="a",
+                    session_id="old",
+                    request_id="a",
+                    entry="web",
+                    event_id="old",
+                    pair=json.dumps(legacy(pair.model_dump(mode="json"))),
+                    report=json.dumps(legacy(report.model_dump(mode="json"))),
+                )
+            )
+            db.add(
+                Checkpoint(
+                    diagnosis_id="old", state=json.dumps(legacy(state.model_dump(mode="json")))
+                )
+            )
+        for target in ("head", "0001", "head"):
+            with self.engine.begin() as conn:
+                migrate(conn, target)
+                if target == "head":
+                    require_current(conn)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        require_current(conn)
+            with Session(self.engine) as db:
+                self.assertEqual(
+                    Report.model_validate_json(db.get(Diagnosis, "old").report), report
+                )
+            self.assertEqual(await DatabaseStore(self.engine).load("old"), state)
+
+    async def test_incompatible_checkpoint_handoff(self):
+        self.queue.enqueue("bad", ["a"])
+        self.queue.claim("old")
+        with Session(self.engine) as db, db.begin():
+            row = db.scalar(select(queue.Entry))
+            row.payload = {**row.payload, "runtime_checkpoint": '{"format_version":99}'}
+        self.now += timedelta(seconds=31)
+        self.assertIsNone(self.queue.claim("new"))
+        self.assertEqual(self.queue.get("bad").handoff_reason, "incompatible_checkpoint")
+
+    async def test_empty_schema_and_baseline_drift(self):
+        import sqlalchemy as sa
+        from opspilot.migrate import migrate, require_current
+
+        def isolated():
+            if PORT:
+                schema = f"migration_{uuid4().hex}"
+                with self.engine.begin() as conn:
+                    conn.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
+                return self.engine.execution_options(schema_translate_map={None: schema})
+            engine = sa.create_engine("sqlite://")
+            self.addCleanup(engine.dispose)
+            return engine
+
+        empty = isolated()
+        with empty.begin() as conn:
+            migrate(conn)
+            migrate(conn)
+            require_current(conn)
+            for table in (*metadata.sorted_tables, *queue.metadata.sorted_tables):
+                self.assertIsNone(conn.execute(table.select().limit(1)).first())
+        drift = isolated()
+        with drift.begin() as conn:
+            sa.Table(
+                "diagnoses", sa.MetaData(), sa.Column("id", sa.String, primary_key=True)
+            ).create(conn)
+        with self.assertRaisesRegex(RuntimeError, "baseline"), drift.begin() as conn:
+            migrate(conn)
+        with self.assertRaises(RuntimeError), drift.begin() as conn:
+            require_current(conn)
+
 
 if __name__ == "__main__":
     unittest.main()

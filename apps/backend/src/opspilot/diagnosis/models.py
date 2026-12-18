@@ -182,6 +182,7 @@ class Snapshot(Window):
 
 
 class DiagnosisTarget(BaseModel):
+    format_version: Literal[1] = 1
     baseline: Snapshot
     incident: Snapshot
 
@@ -200,6 +201,7 @@ Replay = DiagnosisTarget
 
 
 class Evidence(BaseModel):
+    format_version: Literal[1] = 1
     evidence_id: str
     source: str = "orders.snapshot"
     phase: Phase
@@ -233,6 +235,7 @@ type GapCode = (
 
 
 class Report(BaseModel):
+    format_version: Literal[1] = 1
     findings: tuple[Finding, ...] = ()
     trace: list[Event] = Field(default_factory=list)
     observations: list[dict[str, JsonValue]] = Field(default_factory=list)
