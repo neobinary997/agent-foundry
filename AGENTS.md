@@ -17,6 +17,7 @@ uv run --locked --no-env-file -m scripts.check
 
 默认依次执行 `static`（Ruff 格式、lint、mypy strict）和 `offline`（后端、评分、告警及开发快照测试），也可追加级别名单独执行。
 
+- `offline` 包含 [架构测试](apps/backend/tests/test_architecture.py)。Runtime 不依赖业务或外部 SDK，规则只接收证据，HTTP 映射留在入口。禁止产品导入实验与评分包、跨模块调用私有方法、绕过任务调度、添加循环依赖。历史违规随对应任务清除，不增加豁免。动态导入、调用别名及间接转发仍需评审和行为测试。
 - `postgres` 使用本机已有的 `postgres:17-alpine`，以临时容器、内存数据和随机回环端口运行并发与恢复专项。SQLite 测试通过不代表此项已运行。
 - `live --allow-dev` 只检查已确认的本机 orders 实验服务（18080）。真实模型和飞书仍须按 README 单独授权并显式启用，统一入口不会调用这些服务。
 
