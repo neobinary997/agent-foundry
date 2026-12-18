@@ -4,8 +4,9 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from time import monotonic
 
+from opspilot.catalog import DEFAULT_CATALOG, Catalog
 from opspilot.diagnosis.investigate import finish, investigate
-from opspilot.diagnosis.models import Phase, Replay, Report, Snapshot, Window
+from opspilot.diagnosis.models import Phase, Replay, Report, ScopedWindow, Snapshot, Window
 from opspilot.operations import log_event, run_sync
 from opspilot.runtime import CheckpointStore, State
 from opspilot.runtime.loop import Model
@@ -82,6 +83,7 @@ async def run_diagnosis(
     model: Model,
     loader: Callable[[Window], Awaitable[Snapshot]],
     on_collect: Callable[[], None],
+    catalog: Catalog = DEFAULT_CATALOG,
 ) -> None:
     key = claimed.diagnosis_id
     first = True
@@ -92,23 +94,29 @@ async def run_diagnosis(
             first = False
             await run_sync(on_collect)
         row = pair.baseline if phase == "baseline" else pair.incident
-        return await loader(Window(start=row.start, end=row.end))
+        return await loader(ScopedWindow(target=pair.target, start=row.start, end=row.end))
 
     async def diagnose(store: CheckpointStore) -> Report:
         return await investigate(
-            pair, diagnosis_id=key, store=store, loader=source, model=model, limits=claimed.limits
+            pair,
+            diagnosis_id=key,
+            store=store,
+            loader=source,
+            model=model,
+            catalog=catalog,
+            limits=claimed.limits,
         )
 
     started = monotonic()
     try:
         await execute(queue, claimed, diagnose)
     except LeaseLost:
-        log_event(key, "worker", since=started, error="lease_lost")
+        log_event(key, "worker", service=pair.target.service, since=started, error="lease_lost")
     else:
-        log_event(key, "worker", since=started)
+        log_event(key, "worker", service=pair.target.service, since=started)
 
 
-async def recover_report(item: Job, pair: Replay) -> Report:
+async def recover_report(item: Job, pair: Replay, catalog: Catalog = DEFAULT_CATALOG) -> Report:
     if item.report:
         return Report.model_validate(item.report)
     reason = item.handoff_reason or "unavailable"
@@ -117,9 +125,10 @@ async def recover_report(item: Job, pair: Replay) -> Report:
         state.stop_reason = (
             "deadline_exceeded" if reason in ("deadline", "time_exhausted") else reason
         )
-        return await finish(pair, state, live=True)
+        return await finish(pair, state, live=True, catalog=catalog)
     return Report(
         diagnosis_id=item.diagnosis_id,
+        target=pair.target,
         execution_status="timeout" if reason in ("deadline", "time_exhausted") else "failed",
         stop_reason=reason,
         outcome="调查失败",

@@ -1,6 +1,7 @@
-"""One durable card per orders diagnosis. No provider credentials in notification state."""
+"""One durable card per diagnosis. No provider credentials in notification state."""
 
 import json
+from collections.abc import Mapping
 from time import monotonic
 from typing import Literal, Protocol
 from urllib.parse import quote
@@ -11,6 +12,7 @@ from pydantic import Field, NonNegativeInt
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
+from opspilot.catalog import DEFAULT_CATALOG, ORDERS, Catalog, Target
 from opspilot.diagnosis.models import Replay, Report, Window
 from opspilot.operations import log_event
 from opspilot.presentation import TITLES, facts, period
@@ -19,6 +21,7 @@ from opspilot.storage import Base, report_data
 
 
 class Notice(Value):
+    target: Target = ORDERS
     diagnosis_id: str = Field(pattern="^[a-zA-Z0-9_-]{1,128}$")
     phase: Literal[
         "aggregating", "queued", "started", "recovered", "reactivated", "finished", "queue_timeout"
@@ -120,7 +123,10 @@ class Feishu:
 def _load_report(db: Session, event: Notice) -> Report:
     raw, pair = report_data(db, event.diagnosis_id)
     report = Report.model_validate_json(raw)
-    incident = Replay.model_validate_json(pair).incident
+    saved = Replay.model_validate_json(pair)
+    if saved.target != event.target or report.target != event.target:
+        raise ValueError("foreign target")
+    incident = saved.incident
     if (report.diagnosis_id, incident.start, incident.end) != (
         event.diagnosis_id,
         event.window.start,
@@ -134,7 +140,7 @@ def _card(db: Session, row: Delivery, base_url: str) -> Card:
     event = Notice.model_validate_json(row.initial)
     scope = "待核实" if event.affected_requests is None else f"{event.affected_requests} 个请求"
     lines = [
-        f"orders · {event.severity} · {row.diagnosis_id}",
+        f"{event.target.key} · {event.severity} · {row.diagnosis_id}",
         f"影响范围：{scope}",
         f"北京时间 · {period(event.window)}",
     ]
@@ -156,7 +162,15 @@ def _card(db: Session, row: Delivery, base_url: str) -> Card:
 
 
 class Notifications:
-    def __init__(self, engine: Engine, transport: Transport, base_url: str):
+    def __init__(
+        self,
+        engine: Engine,
+        transport: Transport | Mapping[str, Transport],
+        base_url: str,
+        *,
+        catalog: Catalog = DEFAULT_CATALOG,
+    ):
+        self.catalog = catalog
         self.engine = engine
         self.transport = transport
         self.base_url = base_url.rstrip("/")
@@ -185,7 +199,10 @@ class Notifications:
                 db.add(row)
                 if row.recovered:
                     return False
-            elif Notice.model_validate_json(row.initial).window != event.window:
+            elif (
+                Notice.model_validate_json(row.initial).window != event.window
+                or Notice.model_validate_json(row.initial).target != event.target
+            ):
                 raise ValueError("changed incident window")
             elif event.phase == "recovered" and not row.recovered:
                 row.recovered = True
@@ -210,10 +227,22 @@ class Notifications:
             card = _card(db, row, self.base_url)
             started = monotonic()
             try:
-                row.message_id = self.transport.send(key, row.message_id, card)
+                target = Notice.model_validate_json(row.initial).target
+                receiver = self.catalog.lookup(target).receiver
+                if isinstance(self.transport, Mapping):
+                    if receiver not in self.transport:
+                        raise DeliveryError("missing receiver")
+                    sender = self.transport[receiver]
+                else:
+                    if target != ORDERS:
+                        raise DeliveryError("unrouted target")
+                    sender = self.transport
+                row.message_id = sender.send(key, row.message_id, card)
             except (DeliveryError, httpx.HTTPError):
-                log_event(key, "delivery", since=started, error="dependency")
+                log_event(
+                    key, "delivery", service=target.service, since=started, error="dependency"
+                )
                 return False
-            log_event(key, "delivery", since=started)
+            log_event(key, "delivery", service=target.service, since=started)
             row.pending = False
             return True

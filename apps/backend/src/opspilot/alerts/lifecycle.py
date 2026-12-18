@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from pydantic import AwareDatetime, Field, model_validator
 
+from opspilot.catalog import DEFAULT_CATALOG, ORDERS, Catalog, Target
 from opspilot.runtime.state import Value
 
 type Severity = Literal["warning", "critical"]
@@ -22,6 +23,7 @@ class Alert(Value):
     service: str
     kind: str
     severity: Severity
+    target: Target | None = None
     resolved: AwareDatetime | None = None
 
     @model_validator(mode="after")
@@ -32,7 +34,9 @@ class Alert(Value):
 
     @property
     def key(self) -> Key:
-        return self.source, self.fingerprint, self.start.astimezone(UTC)
+        scope = self.target.key if self.target else self.service
+        source = self.source if scope == ORDERS.key else f"{self.source}:{scope}"
+        return source, self.fingerprint, self.start.astimezone(UTC)
 
 
 @dataclass(frozen=True)
@@ -58,6 +62,7 @@ class Investigation:
     anchor: datetime
     deadline: datetime
     parent_id: str | None
+    target: Target | None = None
     id: str = field(default_factory=lambda: uuid4().hex)
     phase: Literal["aggregating", "queued", "running", "completed", "cancelled"] = "aggregating"
     events: dict[Key, Alert] = field(default_factory=dict)
@@ -100,6 +105,8 @@ class Lifecycle:
 
     def _match(self, alert: Alert, rule: Rule, now: datetime) -> Investigation | None:
         for job in reversed(self.investigations.values()):
+            if (job.target or ORDERS) != (alert.target or ORDERS):
+                continue
             if (job.service, job.family) != (alert.service, rule.family):
                 continue
             if job.phase == "cancelled" or abs(alert.start - job.anchor) > self.proximity:
@@ -133,7 +140,9 @@ class Lifecycle:
 
     def _fire(self, alert: Alert, now: datetime) -> list[Decision]:
         key = alert.key
-        rule = self.rules.get((alert.service, alert.kind, alert.severity))
+        rule = self.rules.get(
+            (alert.target.key if alert.target else alert.service, alert.kind, alert.severity)
+        )
         if not rule or key in self.resolutions:
             return []
         previous = self.received.get(key)
@@ -159,7 +168,14 @@ class Lifecycle:
             parent = job.id
             job = None
         if not job:
-            job = Investigation(alert.service, rule.family, alert.start, now + self.wait, parent)
+            job = Investigation(
+                alert.service,
+                rule.family,
+                alert.start,
+                now + self.wait,
+                parent,
+                target=alert.target,
+            )
             self.investigations[job.id] = job
         job.events[key] = alert
         self.owners[key] = job.id
@@ -208,8 +224,13 @@ class Lifecycle:
         job.finished = now
 
 
-RULES: dict[tuple[str, str, Severity], Rule] = {
-    ("orders", kind, level): Rule("latency", kind in ("pool", "sql"))
-    for kind in ("latency", "pool", "sql", "downstream")
-    for level in ("warning", "critical")
-}
+def rules_for(catalog: Catalog) -> dict[tuple[str, str, Severity], Rule]:
+    return {
+        (entry.target.key, kind, level): Rule(entry.alert_family, kind in entry.critical_signals)
+        for entry in catalog.entries
+        for kind in ("latency", "pool", "sql", "downstream")
+        for level in ("warning", "critical")
+    }
+
+
+RULES = rules_for(DEFAULT_CATALOG)

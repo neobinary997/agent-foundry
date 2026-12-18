@@ -6,6 +6,7 @@ from functools import partial
 from mcp import ClientSession
 from pydantic import JsonValue
 
+from opspilot.catalog import DEFAULT_CATALOG, DEFAULT_SERVICE, ORDERS, Catalog, Service, Target
 from opspilot.runtime import (
     Call,
     CheckpointStore,
@@ -24,7 +25,7 @@ from opspilot.runtime import (
 from opspilot.runtime.loop import Model
 from opspilot.runtime.state import DEFAULT_LIMITS, MAX_LOG_SAMPLES
 
-from .causes import analyze_causes
+from .causes import Thresholds, analyze_causes
 from .evidence import collect, render
 from .models import (
     CHECK_LABELS,
@@ -37,14 +38,18 @@ from .models import (
     VerifiedEvidence,
     Window,
 )
-from .pool import assess_pool
+from .pool import PoolThresholds, assess_pool
 from .readonly import QUERIES, PoolQuery, ReadOnlyTools, ToolEvidence
 from .report import Propose, render_report
 from .sql import sql_findings
 
 
-def query(key: str, log_samples: int = DEFAULT_LIMITS.log_samples) -> Call:
-    args: dict[str, JsonValue] = {"service": "orders", "instance": "orders-1", "window": "incident"}
+def query(key: str, log_samples: int = DEFAULT_LIMITS.log_samples, target: Target = ORDERS) -> Call:
+    args: dict[str, JsonValue] = {
+        "service": target.service,
+        "instance": target.instance,
+        "window": "incident",
+    }
     if key in ("baseline", "incident"):
         name = "query_metrics"
         args.update(window=key, metric_set="basic")
@@ -106,10 +111,18 @@ def observations(results: tuple[Result, ...]) -> dict[str, ToolEvidence]:
     return items
 
 
-def evaluate(task: Task, items: dict[str, ToolEvidence]) -> tuple[Finding, ...]:
+def pool_thresholds(config: Service) -> PoolThresholds:
+    return PoolThresholds(wait_ms=config.wait_ms, acquire_ms=config.acquire_ms)
+
+
+def evaluate(
+    task: Task, items: dict[str, ToolEvidence], config: Service = DEFAULT_SERVICE
+) -> tuple[Finding, ...]:
+    if any(item.target != config.target for item in items.values()):
+        raise ValueError("foreign evidence")
     window = Window(start=task.start, end=task.end)
     evidence = [v for v in items.values() if v.phase == "incident" and v.window == window]
-    pool = assess_pool(task.diagnosis_id, evidence)
+    pool = assess_pool(task.diagnosis_id, evidence, pool_thresholds(config))
     finding = None
     if pool.evidence_refs:
         finding = Finding(
@@ -125,21 +138,28 @@ def evaluate(task: Task, items: dict[str, ToolEvidence]) -> tuple[Finding, ...]:
             ),
             actions=("check_sql", "check_pool"),
         )
-    return sql_findings(task.diagnosis_id, window, items) + analyze_causes(
-        task.diagnosis_id, window, evidence, finding
+    thresholds = Thresholds(
+        slow_ms=config.slow_ms, ratio=config.ratio, increase_ms=config.increase_ms
+    )
+    return sql_findings(task.diagnosis_id, window, items, thresholds) + analyze_causes(
+        task.diagnosis_id, window, evidence, finding, thresholds=thresholds
     )
 
 
-def policy(ctx: Context, results: tuple[Result, ...]) -> Verdict:
+def policy(
+    ctx: Context, results: tuple[Result, ...], *, config: Service = DEFAULT_SERVICE
+) -> Verdict:
     old = observations(ctx.results)
     items = observations(ctx.results + results)
     pool = items.get("pool")
     pending = tuple(
         k
-        for k in CHECKS
+        for k in config.checks
         if k not in items
         and (
-            k != "pool_logs" or not pool or not assess_pool(ctx.task.diagnosis_id, [pool]).confirmed
+            k != "pool_logs"
+            or not pool
+            or not assess_pool(ctx.task.diagnosis_id, [pool], pool_thresholds(config)).confirmed
         )
     )
     if (
@@ -148,7 +168,7 @@ def policy(ctx: Context, results: tuple[Result, ...]) -> Verdict:
         and "downstream" in pending
     ):
         pending = ("downstream", *(k for k in pending if k != "downstream"))
-    findings = evaluate(ctx.task, items)
+    findings = evaluate(ctx.task, items, config)
     confirmed = any(f.status == "已确认" for f in findings)
     new = [k for k in items if old.get(k) != items[k] and items[k].status == "success"]
     details = "；".join(f.conclusion for f in findings) or "未确认阻塞点"
@@ -161,13 +181,17 @@ def policy(ctx: Context, results: tuple[Result, ...]) -> Verdict:
     )
 
 
-def fallback(ctx: Context) -> tuple[Call, ...]:
-    return tuple(query(k, ctx.log_samples) for k in CHECKS if k in ctx.pending_checks)[:1]
+def fallback(ctx: Context, *, config: Service = DEFAULT_SERVICE) -> tuple[Call, ...]:
+    return tuple(
+        query(k, ctx.log_samples, config.target) for k in config.checks if k in ctx.pending_checks
+    )[:1]
 
 
-async def offline(ctx: Context, tokens: int) -> Decision:
+async def offline(ctx: Context, tokens: int, *, target: Target = ORDERS) -> Decision:
     return Decision(
-        calls=(query(ctx.pending_checks[0], ctx.log_samples),), input_tokens=0, output_tokens=0
+        calls=(query(ctx.pending_checks[0], ctx.log_samples, target),),
+        input_tokens=0,
+        output_tokens=0,
     )
 
 
@@ -182,6 +206,7 @@ async def investigate(
     pair: Replay,
     *,
     diagnosis_id: str,
+    catalog: Catalog = DEFAULT_CATALOG,
     store: CheckpointStore | None = None,
     model: Model = offline,
     propose: Propose | None = None,
@@ -189,14 +214,18 @@ async def investigate(
     limits: Limits | None = None,
     loader: Callable[[Phase], Awaitable[Snapshot]] | None = None,
 ) -> Report:
+    config = catalog.lookup(pair.target)
+
     def objective(samples: int) -> str:
-        return (
-            f"核实 orders-1 的连接等待、慢 SQL 和下游超时。使用 incident 窗，日志 limit={samples}。"
-        )
+        if pair.target == ORDERS and config.capabilities == DEFAULT_SERVICE.capabilities:
+            return f"核实 {pair.target.instance} 的连接等待、慢 SQL 和下游超时。使用 incident 窗，日志 limit={samples}。"
+        checks = ", ".join(config.checks)
+        return f"核实 {pair.target.key} 的 {checks}。使用 incident 窗，日志 limit={samples}。"
 
     task = Task(
         diagnosis_id=diagnosis_id,
-        service="orders",
+        service=pair.target.service,
+        scope="" if pair.target == ORDERS else pair.target.key,
         start=pair.incident.start,
         end=pair.incident.end,
         # Keep the original checkpoint identity stable across configuration changes.
@@ -206,9 +235,16 @@ async def investigate(
     async def plan(ctx: Context, tokens: int) -> Decision:
         if not ctx.pending_checks:
             return Decision(
-                calls=(query("baseline"), query("incident")), input_tokens=0, output_tokens=0
+                calls=(
+                    query("baseline", target=pair.target),
+                    query("incident", target=pair.target),
+                ),
+                input_tokens=0,
+                output_tokens=0,
             )
         prompt_task = ctx.task.model_copy(update={"objective": objective(ctx.log_samples)})
+        if model is offline:
+            return await offline(ctx, tokens, target=pair.target)
         decision = await model(ctx.model_copy(update={"task": prompt_task}), tokens)
         # Only basic metrics populate the two windows. Single metrics cannot
         # satisfy any remaining L2 check and can consume the entire tool budget.
@@ -219,16 +255,28 @@ async def investigate(
         )
         return decision.model_copy(update={"calls": calls})
 
-    tools = ReadOnlyTools(diagnosis_id, pair.model_copy(deep=True), loader=loader)
+    tools = ReadOnlyTools(diagnosis_id, pair.model_copy(deep=True), loader=loader, catalog=catalog)
     async with tools.session() as client:
         registered = {
-            name: Tool(schema, partial(invoke, client, name)) for name, schema in QUERIES.items()
+            name: Tool(schema, partial(invoke, client, name))
+            for name, schema in QUERIES.items()
+            if name != "inspect_pool" or "pool" in config.capabilities
         }
         state = await Runtime(
-            plan, registered, policy, limits=limits, store=store, fallback=fallback
+            plan,
+            registered,
+            partial(policy, config=config),
+            limits=limits,
+            store=store,
+            fallback=partial(fallback, config=config),
         ).run(task)
     return await finish(
-        pair, state, live=loader is not None, propose=propose, can_generate=can_generate
+        pair,
+        state,
+        catalog=catalog,
+        live=loader is not None,
+        propose=propose,
+        can_generate=can_generate,
     )
 
 
@@ -236,12 +284,20 @@ async def finish(
     pair: Replay,
     state: State,
     *,
+    catalog: Catalog = DEFAULT_CATALOG,
     live: bool = False,
     propose: Propose | None = None,
     can_generate: Callable[[], bool] | None = None,
 ) -> Report:
+    config = catalog.lookup(pair.target)
     task = state.task
+    if task.service != pair.target.service or task.scope != (
+        "" if pair.target == ORDERS else pair.target.key
+    ):
+        raise ValueError("checkpoint target mismatch")
     items = observations(tuple(state.history) + tuple(state.results.values()))
+    if any(item.target != pair.target for item in items.values()):
+        raise ValueError("foreign evidence")
     facts = []
     for phase, src in (("baseline", pair.baseline), ("incident", pair.incident)):
         item = items.get(phase)
@@ -260,12 +316,15 @@ async def finish(
         for sample in samples:
             sample.truncated = status == "truncated"
         facts.extend(samples)
-    if live:
-        for fact in facts:
-            fact.source = "loki.orders.request"
-    findings = evaluate(task, items)
+    for fact in facts:
+        fact.target = pair.target
+        fact.source = (
+            f"loki.{pair.target.service}.request" if live else f"{pair.target.service}.snapshot"
+        )
+    findings = evaluate(task, items, config)
     confirmed = any(f.status == "已确认" for f in findings)
     report = render(task, facts, state.stop_reason, confirmed=confirmed)
+    report.target = pair.target
     report.findings = findings
     report.checked = tuple(
         key for key in CHECK_LABELS if key in items and items[key].status in ("success", "empty")
@@ -278,9 +337,14 @@ async def finish(
     if confirmed:
         report.outcome = "已定位阻塞点"
         report.execution_status = "completed"
-    if "pool" in items and assess_pool(task.diagnosis_id, [items["pool"]]).confirmed:
+    if (
+        "pool" in items
+        and assess_pool(task.diagnosis_id, [items["pool"]], pool_thresholds(config)).confirmed
+    ):
         report.record_gap("occupancy", "需核对同窗 SQL 耗时和连接占用时间")
     for key in ("pool", "slow_sql", "downstream"):
+        if key not in config.capabilities:
+            continue
         label = {"pool": "连接池", "slow_sql": "慢查询", "downstream": "下游调用"}[key]
         if (
             key not in items

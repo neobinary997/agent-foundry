@@ -83,14 +83,14 @@ class Journal:
     def mark(self, db: Session, key: str, action: str) -> None:
         stamp = self.clock().isoformat()
         db.add(Timeline(at=stamp, diagnosis_id=key, action=action))
-        log_event(key, action.split(":")[0])
+        log_event(key, action.split(":")[0], service=self.saved.windows[key].target.service)
 
     def record(self, key: str, action: str) -> None:
         with Session(self.engine) as db, db.begin():
             self.mark(db, key, action)
 
     def start(self, db: Session, job: Investigation, pair: Replay) -> None:
-        db.add(Conversation(id=job.id, subject=self.subject, service=job.service))
+        db.add(Conversation(id=job.id, subject=self.subject, service=pair.target.key))
         db.flush()
         db.add(
             Diagnosis(

@@ -46,7 +46,7 @@ async def replay(
     incident = pair.incident
     task = Task(
         diagnosis_id=diagnosis_id or uuid4().hex,
-        service="orders",
+        service=pair.target.key,
         objective="双窗基础指标回放",
         start=incident.start,
         end=incident.end,
@@ -89,5 +89,11 @@ async def replay(
         else:
             evidence.extend(collect(getattr(pair, phase), phase, window, failed=True))
     report = render(task, evidence, state.stop_reason)
-    report.update_summary("\n".join([f"订单服务双窗回放：{report.outcome}", *report.gaps]))
+    report.target = pair.target
+    for fact in report.evidence:
+        fact.target = pair.target
+        fact.source = f"{pair.target.service}.snapshot"
+    report.update_summary(
+        "\n".join([f"{pair.target.title.split(' · ')[0]}双窗回放：{report.outcome}", *report.gaps])
+    )
     return report

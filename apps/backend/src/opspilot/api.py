@@ -6,9 +6,10 @@ from sqlalchemy import Engine
 
 from opspilot.diagnosis.replay import replay
 
+from .catalog import DEFAULT_CATALOG, Catalog
 from .diagnosis.investigate import investigate, offline
 from .diagnosis.lab import load
-from .diagnosis.models import Phase, Replay, Report, Snapshot, Window
+from .diagnosis.models import Phase, Replay, Report, ScopedWindow, Snapshot, Window
 from .diagnosis.report import Propose
 from .runtime import Limits
 from .runtime.loop import Model
@@ -24,6 +25,8 @@ install_errors(app)
 @app.post("/diagnoses/replay")
 async def replay_orders(pair: Replay) -> Report:
     """提交 orders.jsonl 的基线和故障两行。回放窗等长，captured 保留实际采集时间。"""
+    if not any(entry.target == pair.target for entry in DEFAULT_CATALOG.entries):
+        raise HTTPException(403, "Service unavailable")
     return await replay(pair)
 
 
@@ -31,6 +34,7 @@ def diagnostic_app(
     engine: Engine,
     identities: Mapping[str, Identity],
     *,
+    catalog: Catalog = DEFAULT_CATALOG,
     live_lab: bool = False,
     limits: Limits = DEFAULT_LIMITS,
     loader: Callable[[Window], Awaitable[Snapshot]] = load,
@@ -56,12 +60,13 @@ def diagnostic_app(
     async def run(pair: Replay, *, diagnosis_id: str, store: DatabaseStore) -> Report:
         async def source(phase: Phase) -> Snapshot:
             row = pair.baseline if phase == "baseline" else pair.incident
-            return await loader(Window(start=row.start, end=row.end))
+            return await loader(ScopedWindow(target=pair.target, start=row.start, end=row.end))
 
         return await investigate(
             pair,
             diagnosis_id=diagnosis_id,
             store=store,
+            catalog=catalog,
             limits=store.limits,
             loader=source if live_lab else None,
             model=model,
@@ -69,4 +74,6 @@ def diagnostic_app(
             can_generate=can_generate,
         )
 
-    return create_app(engine, identities, diagnose=run, validate=validate, limits=limits)
+    return create_app(
+        engine, identities, diagnose=run, validate=validate, limits=limits, catalog=catalog
+    )

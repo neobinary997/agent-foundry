@@ -11,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .alerts.application import create_app
 from .alerts.pipeline import Pipeline
+from .catalog import DEFAULT_SERVICE
 from .config import Settings
 from .diagnosis.investigate import offline
 from .diagnosis.lab import load
@@ -61,34 +62,52 @@ async def build_app(settings: Settings, stack: AsyncExitStack) -> FastAPI:
         )
         model = OpenAIModel(client, settings.llm_model)
 
-    transport: Transport = LocalOnly()
+    transports: dict[str, Transport] = {
+        entry.receiver: LocalOnly() for entry in settings.catalog.entries
+    }
     if settings.feishu_enabled:
-        session = stack.enter_context(
-            httpx.Client(base_url="https://open.feishu.cn", trust_env=False)
-        )
-        bot = DevelopmentBot(session, settings.feishu_chat_id.get_secret_value())
-        try:
-            await run_sync(
-                bot.authorize,
-                settings.feishu_app_id.get_secret_value(),
-                settings.feishu_app_secret.get_secret_value(),
+        for receiver in transports:
+            chat_id = settings.feishu_receivers.get(
+                receiver, settings.feishu_chat_id if receiver == DEFAULT_SERVICE.receiver else None
             )
-        except (httpx.HTTPError, DeliveryError):
-            raise RuntimeError("FEISHU_APP_ID / FEISHU_APP_SECRET: authorization failed") from None
-        transport = bot
+            if not chat_id or not chat_id.get_secret_value().strip():
+                raise ValueError("missing configured receiver")
+            session = stack.enter_context(
+                httpx.Client(base_url="https://open.feishu.cn", trust_env=False)
+            )
+            bot = DevelopmentBot(session, chat_id.get_secret_value())
+            try:
+                await run_sync(
+                    bot.authorize,
+                    settings.feishu_app_id.get_secret_value(),
+                    settings.feishu_app_secret.get_secret_value(),
+                )
+            except (httpx.HTTPError, DeliveryError):
+                raise RuntimeError(
+                    "FEISHU_APP_ID / FEISHU_APP_SECRET: authorization failed"
+                ) from None
+            transports[receiver] = bot
     pipeline = await run_sync(
         Pipeline,
         engine,
-        transport,
+        transports,
+        catalog=settings.catalog,
         subject="developer",
         limits=settings.diagnosis_limits,
         base_url=settings.app_base_url,
         model=model,
-        loader=partial(load, prometheus_url=settings.prometheus_url, loki_url=settings.loki_url),
+        loader=partial(
+            load,
+            catalog=settings.catalog,
+            prometheus_url=settings.prometheus_url,
+            loki_url=settings.loki_url,
+        ),
     )
     identities = {
         settings.report_access_token.get_secret_value(): Identity(
-            "developer", "local", frozenset({"orders"})
+            "developer",
+            "local",
+            frozenset(entry.target.service for entry in settings.catalog.entries),
         )
     }
     app = create_app(pipeline, settings.alert_webhook_secret.get_secret_value(), identities)

@@ -12,11 +12,16 @@ type Category = Literal["dependency", "conflict", "lease_lost", "validation", "b
 
 
 def log_event(
-    key: str, stage: str, *, since: float | None = None, error: Category | None = None
+    key: str,
+    stage: str,
+    *,
+    service: str = "unassigned",
+    since: float | None = None,
+    error: Category | None = None,
 ) -> None:
     fields = {
         "diagnosis_id": key if re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", key) else "unassigned",
-        "service": "orders",
+        "service": service if re.fullmatch(r"[a-zA-Z0-9_-]{1,96}", service) else "unassigned",
         "stage": stage,
         "duration_ms": int((monotonic() - since) * 1000) if since is not None else 0,
         "error_category": error,

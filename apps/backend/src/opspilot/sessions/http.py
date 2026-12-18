@@ -13,6 +13,7 @@ from fastapi.security import (
 from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
+from opspilot.catalog import DEFAULT_CATALOG, Catalog
 from opspilot.diagnosis.models import Replay
 from opspilot.diagnosis.replay import replay
 from opspilot.operations import log_event
@@ -51,11 +52,12 @@ def create_app(
     identities: Mapping[str, Identity],
     diagnose: Diagnose = replay,
     *,
+    catalog: Catalog = DEFAULT_CATALOG,
     limits: Limits = DEFAULT_LIMITS,
     validate: Callable[[Replay], None] | None = None,
 ) -> FastAPI:
     app = FastAPI(title="OpsPilot")
-    service = SessionService(engine, diagnose, limits)
+    service = SessionService(engine, diagnose, limits, catalog)
 
     install_errors(app)
 
@@ -74,7 +76,7 @@ def create_app(
         return service.get_record(key, user)
 
     async def start(data: Start, user: Identity, parent: str | None = None) -> Record:
-        data.authorize(user)
+        data.authorize(user, catalog)
         if validate:
             validate(data.pair)
         return await service.start(data, user, parent)

@@ -10,6 +10,7 @@ from mcp.server import Server
 from mcp.shared.memory import create_connected_server_and_client_session
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
+from opspilot.catalog import DEFAULT_CATALOG, ORDERS, Catalog, Target
 from opspilot.runtime.state import MAX_LOG_SAMPLES
 
 from .models import Phase, Replay, Snapshot, SourceFailure, Window, safe_event
@@ -19,7 +20,7 @@ type EvidenceStatus = Literal["success"] | SourceFailure
 
 class PoolQuery(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    service: Literal["orders"]
+    service: str
     window: Phase
     instance: str | None = None
 
@@ -51,7 +52,8 @@ class ToolEvidence(BaseModel):
     diagnosis_id: str
     evidence_id: str
     source: str
-    origin: str = "orders.snapshot"
+    target: Target = ORDERS
+    origin: str = f"{ORDERS.service}.snapshot"
     phase: Phase
     window: Window
     instance: str | None
@@ -61,10 +63,17 @@ class ToolEvidence(BaseModel):
     truncated: bool = False
 
 
-def log_samples(snapshot: Snapshot, query: LogsQuery) -> tuple[dict[str, JsonValue], bool]:
+def log_samples(
+    snapshot: Snapshot, query: LogsQuery, target: Target = ORDERS
+) -> tuple[dict[str, JsonValue], bool]:
     samples: list[JsonValue] = []
     for event in snapshot.events:
         if event.get("service") != query.service or event.get("event") != query.event_type:
+            continue
+        if (
+            event.get("environment", target.environment if target == ORDERS else None)
+            != target.environment
+        ):
             continue
         if query.instance and event.get("instance") != query.instance:
             continue
@@ -95,19 +104,23 @@ class ReadOnlyTools:
         self,
         diagnosis_id: str,
         pair: Replay,
-        instance: str = "orders-1",
+        instance: str | None = None,
         loader: Callable[[Phase], Awaitable[Snapshot]] | None = None,
+        catalog: Catalog = DEFAULT_CATALOG,
     ) -> None:
+        self.config = catalog.lookup(pair.target)
+        if instance is not None and instance != pair.target.instance:
+            raise ValueError("instance outside target")
         self.diagnosis_id = diagnosis_id
         self.pair = pair
         self.loader = loader
         self.loaded: set[Phase] = set()
         self.lock = Lock()
-        self.instance = instance
+        self.instance = pair.target.instance
         self.evidence: dict[str, ToolEvidence] = {}
 
     def session(self) -> AbstractAsyncContextManager[ClientSession]:
-        server: Server[None] = Server("orders-snapshot")
+        server: Server[None] = Server("diagnostic-snapshot")
         register: Callable[[], Callable[[Callable[[], Awaitable[list[types.Tool]]]], object]] = (
             server.list_tools
         )
@@ -129,6 +142,21 @@ class ReadOnlyTools:
         if name not in QUERIES:
             raise ValueError("unknown template")
         query = QUERIES[name].model_validate(arguments)
+        if query.service != self.pair.target.service:
+            raise ValueError("service outside diagnosis")
+        if isinstance(query, LogsQuery):
+            capability: str = query.event_type
+        elif isinstance(query, MetricsQuery):
+            capability = {"sql": "slow_sql", "acquire": "pool"}.get(
+                query.metric_set, query.metric_set
+            )
+        else:
+            capability = "pool"
+        if (
+            capability in ("pool", "slow_sql", "downstream")
+            and capability not in self.config.capabilities
+        ):
+            raise ValueError("unsupported capability")
         if query.instance is not None and query.instance != self.instance:
             raise ValueError("instance outside diagnosis")
         snapshot = self.pair.incident if query.window == "incident" else self.pair.baseline
@@ -152,7 +180,7 @@ class ReadOnlyTools:
         truncated = error == "truncated"
         if isinstance(query, LogsQuery) and (not error or truncated):
             values, sample_capped = log_samples(
-                snapshot, query.model_copy(update={"instance": self.instance})
+                snapshot, query.model_copy(update={"instance": self.instance}), self.pair.target
             )
             truncated = truncated or sample_capped
             if values:
@@ -177,6 +205,7 @@ class ReadOnlyTools:
         if (
             isinstance(query, MetricsQuery)
             and query.metric_set == "basic"
+            and "slow_sql" in self.config.capabilities
             and snapshot.sql_p95
             and (not error or self.loader)
         ):
@@ -202,10 +231,11 @@ class ReadOnlyTools:
                 else "loki"
             )
             if self.loader
-            else "orders.snapshot",
+            else f"{self.pair.target.service}.snapshot",
+            target=self.pair.target,
             phase=query.window,
             window=Window(start=snapshot.start, end=snapshot.end),
-            instance=query.instance,
+            instance=self.instance,
             status=status,
             values=values,
             truncated=truncated,

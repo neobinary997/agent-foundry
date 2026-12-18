@@ -4,6 +4,7 @@ from typing import Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, Field, JsonValue, field_validator, model_validator
 
+from opspilot.catalog import ORDERS, Target
 from opspilot.runtime import Event
 from opspilot.runtime.state import Value
 
@@ -126,6 +127,7 @@ def safe_event(event: dict[str, JsonValue]) -> dict[str, JsonValue]:
         "request_id",
         "instance",
         "target",
+        "environment",
         "fingerprint",
         "status",
     }
@@ -181,8 +183,13 @@ class Snapshot(Window):
         return {k: v for k, v in stats.items() if k in ("count", "mean_ms")}
 
 
+class ScopedWindow(Window):
+    target: Target
+
+
 class DiagnosisTarget(BaseModel):
     format_version: Literal[1] = 1
+    target: Target = ORDERS
     baseline: Snapshot
     incident: Snapshot
 
@@ -202,8 +209,9 @@ Replay = DiagnosisTarget
 
 class Evidence(BaseModel):
     format_version: Literal[1] = 1
+    target: Target = ORDERS
     evidence_id: str
-    source: str = "orders.snapshot"
+    source: str = f"{ORDERS.service}.snapshot"
     phase: Phase
     window: Window
     captured: Window
@@ -236,6 +244,7 @@ type GapCode = (
 
 class Report(BaseModel):
     format_version: Literal[1] = 1
+    target: Target = ORDERS
     findings: tuple[Finding, ...] = ()
     trace: list[Event] = Field(default_factory=list)
     observations: list[dict[str, JsonValue]] = Field(default_factory=list)

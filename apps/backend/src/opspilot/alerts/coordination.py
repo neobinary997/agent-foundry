@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from sqlalchemy.orm import Session
 
+from opspilot.catalog import ORDERS
 from opspilot.diagnosis.models import Replay, Report, Snapshot, Window
 from opspilot.notifications.dispatch import Notice
 from opspilot.queue import DiagnosisQueue, Job
@@ -32,6 +33,7 @@ class Coordination:
                 {
                     "diagnosis_id": job.id,
                     "phase": phase,
+                    "target": self.saved.windows[job.id].target,
                     "severity": job.severity,
                     "window": Window(start=incident.start, end=incident.end),
                 }
@@ -54,6 +56,7 @@ class Coordination:
                 start = min(now - timedelta(seconds=30), max(job.anchor, now - timedelta(hours=1)))
                 self.saved.budgets[key] = self.queue.settings.limits
                 self.saved.windows[key] = Replay(
+                    target=job.target or ORDERS,
                     baseline=Snapshot.model_validate(
                         {"start": start - (end - start), "end": start}
                     ),

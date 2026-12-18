@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from sqlalchemy import Engine
 
 from opspilot.api import diagnostic_app
+from opspilot.catalog import Catalog
 from opspilot.diagnosis.models import Snapshot, Window
 from opspilot.runtime import Limits
 from opspilot.runtime.loop import Model
@@ -19,6 +20,7 @@ from .webhook import install
 
 
 class AlertService(Protocol):
+    catalog: Catalog
     engine: Engine
     model: Model
     limits: Limits
@@ -33,6 +35,7 @@ def create_app(pipeline: AlertService, token: str, identities: Mapping[str, Iden
         pipeline.engine,
         identities,
         live_lab=True,
+        catalog=pipeline.catalog,
         model=pipeline.model,
         limits=pipeline.limits,
         loader=pipeline.loader,
@@ -41,7 +44,8 @@ def create_app(pipeline: AlertService, token: str, identities: Mapping[str, Iden
         app,
         source="lab-alertmanager",
         token=token,
-        routes={"orders": "orders-oncall"},
+        routes={entry.target.key: entry.receiver for entry in pipeline.catalog.entries},
+        catalog=pipeline.catalog,
         receive=pipeline.receive,
     )
 

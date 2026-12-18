@@ -32,6 +32,7 @@ class Value(BaseModel):
 
 class Task(Value):
     format_version: Literal[1] = 1
+    scope: str = ""
     diagnosis_id: str = Field(min_length=1)
     service: str = Field(min_length=1)
     objective: str

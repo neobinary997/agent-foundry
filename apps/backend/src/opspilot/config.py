@@ -1,4 +1,4 @@
-"""Settings for the local orders development service."""
+"""Settings for the local development service."""
 
 from typing import Literal
 from urllib.parse import urlsplit
@@ -8,11 +8,14 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
+from .catalog import DEFAULT_CATALOG, DEFAULT_SERVICE, Catalog
 from .runtime import Limits
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(extra="ignore", hide_input_in_errors=True)
+    catalog: Catalog = DEFAULT_CATALOG
+    feishu_receivers: dict[str, SecretStr] = Field(default_factory=dict)
     diagnosis_limits: Limits = Field(default_factory=Limits)
     database_url: SecretStr
     alert_webhook_secret: SecretStr
@@ -98,8 +101,19 @@ class Settings(BaseSettings):
             required.update(
                 FEISHU_APP_ID=self.feishu_app_id.get_secret_value(),
                 FEISHU_APP_SECRET=self.feishu_app_secret.get_secret_value(),
-                FEISHU_CHAT_ID=self.feishu_chat_id.get_secret_value(),
             )
+            for entry in self.catalog.entries:
+                chat = self.feishu_receivers.get(
+                    entry.receiver,
+                    self.feishu_chat_id if entry.receiver == DEFAULT_SERVICE.receiver else None,
+                )
+                if not chat:
+                    raise ValueError("missing FEISHU_RECEIVERS")
+                required[
+                    "FEISHU_CHAT_ID"
+                    if entry.receiver == DEFAULT_SERVICE.receiver
+                    else f"FEISHU_RECEIVERS.{entry.receiver}"
+                ] = chat.get_secret_value()
         for name, value in required.items():
             if not value or not all("!" <= c <= "~" for c in value):
                 raise ValueError(f"invalid {name}")

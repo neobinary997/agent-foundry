@@ -49,7 +49,7 @@ def _body(report: Report, incident: Window) -> str:
     missing = gaps(report)
     actions = suggestions(report)
     return f"""
-<header>订单服务 · orders　<span>{TITLES[report.execution_status]}</span>
+<header>{escape(report.target.title)}　<span>{TITLES[report.execution_status]}</span>
 <h1>{report.outcome}</h1>
 故障窗 · 北京时间 {period(incident)}
 <div class="meta">诊断编号　{escape(report.diagnosis_id)}</div></header>
@@ -82,7 +82,7 @@ def install(app: FastAPI, get_record: Callable[..., _Record]) -> None:
         return HTMLResponse(
             f"""<!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>订单服务 · 诊断报告</title>
+<title>{escape(report.target.title)} · 诊断报告</title>
 <style>
 body{{max-width:68rem;margin:3rem auto;padding:0 1rem;color:#1a3040;font:1rem/1.7 system-ui}}
 h1{{color:#006c64}} header{{border-bottom:2px solid #006c64;padding-bottom:1rem}}

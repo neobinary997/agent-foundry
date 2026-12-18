@@ -8,6 +8,8 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import AwareDatetime, BaseModel, Field, ValidationError
 
+from opspilot.catalog import Catalog
+
 from .lifecycle import Alert
 
 
@@ -31,6 +33,7 @@ def install(
     *,
     source: str,
     token: str,
+    catalog: Catalog | None = None,
     routes: Mapping[str, str],
     receive: Callable[[list[Alert]], Awaitable[None]],
 ) -> None:
@@ -57,8 +60,16 @@ def install(
             service = labels.get("service", "")
             severity = labels.get("severity")
             kind = labels.get("alertname")
+            target = None
+            if catalog:
+                try:
+                    target = catalog.resolve(
+                        service, labels.get("environment"), labels.get("instance")
+                    ).target
+                except ValueError:
+                    continue
             if (
-                trusted.get(service) != group.receiver
+                trusted.get(target.key if target else service) != group.receiver
                 or not kind
                 or severity not in ("critical", "warning")
             ):
@@ -69,6 +80,7 @@ def install(
                 alerts.append(
                     Alert(
                         source=source,
+                        target=target,
                         fingerprint=item.fingerprint,
                         start=item.startsAt,
                         service=service,

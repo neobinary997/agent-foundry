@@ -1,7 +1,7 @@
 """One durable alert coordinator and independently leased diagnosis workers per lab."""
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from functools import partial
@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from sqlalchemy import Engine
 
+from opspilot.catalog import DEFAULT_CATALOG, Catalog
 from opspilot.diagnosis.investigate import offline
 from opspilot.diagnosis.lab import load
 from opspilot.diagnosis.models import Snapshot, Window
@@ -22,7 +23,7 @@ from opspilot.runtime.loop import Model
 from .application import create_app as create_app
 from .coordination import Coordination
 from .lifecycle import RULES as RULES
-from .lifecycle import Alert, Lifecycle
+from .lifecycle import Alert, Lifecycle, rules_for
 from .storage import Coordinator as Coordinator
 from .storage import Journal
 from .storage import Saved as Saved
@@ -38,10 +39,11 @@ class Pipeline:
     def __init__(
         self,
         engine: Engine,
-        transport: Transport,
+        transport: Transport | Mapping[str, Transport],
         *,
         base_url: str,
         subject: str,
+        catalog: Catalog = DEFAULT_CATALOG,
         lifecycle: Lifecycle | None = None,
         queue: DiagnosisQueue | None = None,
         clock: Callable[[], datetime] = utc,
@@ -56,8 +58,9 @@ class Pipeline:
         self.model = model
         self.queue = queue or DiagnosisQueue(engine, Settings(limits=limits or Limits()))
         self.limits = self.queue.settings.limits
-        self.life = lifecycle or Lifecycle(RULES)
-        self.notify = Notifications(engine, transport, base_url)
+        self.catalog = catalog
+        self.life = lifecycle or Lifecycle(rules_for(catalog))
+        self.notify = Notifications(engine, transport, base_url, catalog=catalog)
         self.worker = uuid4().hex
         self.lock = asyncio.Lock()
         self.ready = asyncio.Event()
@@ -84,9 +87,19 @@ class Pipeline:
                 self.ready.set()
 
     async def receive(self, alerts: list[Alert]) -> None:
+        scoped = []
+        for alert in alerts:
+            target = (
+                self.catalog.lookup(alert.target).target
+                if alert.target
+                else self.catalog.resolve(alert.service).target
+            )
+            if target.service != alert.service:
+                raise ValueError("alert outside target")
+            scoped.append(alert.model_copy(update={"target": target}))
         async with self._coordinating():
             await self._reconcile()
-            await run_sync(self.coordinator.accept, alerts)
+            await run_sync(self.coordinator.accept, scoped)
             await run_sync(self.coordinator.sync_queue)
 
     async def _reconcile(self) -> None:
@@ -104,7 +117,7 @@ class Pipeline:
 
             report = None
             if item.status != "running" and item.handoff_reason != "queue_timeout":
-                report = await recover_report(item, self.saved.windows[key])
+                report = await recover_report(item, self.saved.windows[key], catalog=self.catalog)
             await run_sync(self.coordinator.reconcile, item, report)
 
     async def tick(self) -> None:
@@ -126,6 +139,7 @@ class Pipeline:
                             self.model,
                             self.loader,
                             partial(self.journal.record, key, "collect"),
+                            catalog=self.catalog,
                         )
                     )
                 )
