@@ -20,6 +20,40 @@ def decision(*keys):
 
 
 class InvestigationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_restored_investigation_keeps_sample_limit(self):
+        store = MemoryStore()
+        pair = sample()
+        first = await investigate(
+            pair, diagnosis_id="resume", store=store, limits=Limits(log_samples=3)
+        )
+        second = await investigate(
+            pair, diagnosis_id="resume", store=store, limits=Limits(log_samples=6)
+        )
+        self.assertEqual(first, second)
+        self.assertEqual((await store.load("resume")).limits.log_samples, 3)
+
+    async def test_sample_limit_for_model_and_fallback(self):
+        from opspilot.diagnosis.investigate import CHECKS
+
+        for model in (
+            AsyncMock(return_value=decision(*CHECKS)),
+            AsyncMock(side_effect=ModelError("offline")),
+        ):
+            with (
+                self.subTest(model=model),
+                patch("opspilot.diagnosis.investigate.invoke", wraps=invoke) as calls,
+            ):
+                await investigate(
+                    sample(), diagnosis_id="bounded", model=model, limits=Limits(log_samples=3)
+                )
+                sizes = [
+                    call.args[2].limit
+                    for call in calls.await_args_list
+                    if call.args[1] == "search_logs"
+                ]
+                self.assertTrue(sizes)
+                self.assertEqual(set(sizes), {3})
+
     async def test_reserve_budget_for_slow_sql(self):
         extras = [
             query("incident").model_copy(

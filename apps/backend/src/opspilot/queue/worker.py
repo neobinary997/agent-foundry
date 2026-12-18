@@ -1,11 +1,12 @@
 """Lease-fenced Runtime execution for one claimed diagnosis."""
 
 import asyncio
-import logging
 from collections.abc import Awaitable, Callable
+from time import monotonic
 
 from opspilot.diagnosis.investigate import finish, investigate
 from opspilot.diagnosis.models import Phase, Replay, Report, Snapshot, Window
+from opspilot.operations import log_event, run_sync
 from opspilot.runtime import CheckpointStore, State
 from opspilot.runtime.loop import Model
 
@@ -18,10 +19,7 @@ class WorkerStore:
         self.lease = lease
 
     async def transact[T](self, operation: Callable[[], T]) -> T:
-        # In-memory SQLite tests use the thread that owns the connection.
-        if self.queue.engine.dialect.name == "sqlite":
-            return operation()
-        return await asyncio.to_thread(operation)
+        return await run_sync(operation)
 
     async def load(self, diagnosis_id: str) -> State | None:
         if diagnosis_id != self.lease.diagnosis_id:
@@ -92,17 +90,22 @@ async def run_diagnosis(
         nonlocal first
         if first:
             first = False
-            on_collect()
+            await run_sync(on_collect)
         row = pair.baseline if phase == "baseline" else pair.incident
         return await loader(Window(start=row.start, end=row.end))
 
     async def diagnose(store: CheckpointStore) -> Report:
-        return await investigate(pair, diagnosis_id=key, store=store, loader=source, model=model)
+        return await investigate(
+            pair, diagnosis_id=key, store=store, loader=source, model=model, limits=claimed.limits
+        )
 
+    started = monotonic()
     try:
         await execute(queue, claimed, diagnose)
     except LeaseLost:
-        logging.getLogger(__name__).warning("Lease lost for %s", key)
+        log_event(key, "worker", since=started, error="lease_lost")
+    else:
+        log_event(key, "worker", since=started)
 
 
 async def recover_report(item: Job, pair: Replay) -> Report:

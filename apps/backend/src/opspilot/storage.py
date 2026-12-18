@@ -1,13 +1,17 @@
+import asyncio
 import json
-from asyncio import to_thread
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from uuid import uuid4
 
 from sqlalchemy import Engine, ForeignKey, UniqueConstraint, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
-from opspilot.runtime import State
+from opspilot.operations import run_sync
+from opspilot.runtime import Limits, State
+from opspilot.runtime.state import DEFAULT_LIMITS
 
 
 class Conflict(Exception):
@@ -62,9 +66,16 @@ class Checkpoint(Base):
     state: Mapped[str]
 
 
+class BudgetSnapshot(Base):
+    __tablename__ = "diagnosis_budgets"
+    diagnosis_id: Mapped[str] = mapped_column(primary_key=True)
+    limits: Mapped[str]
+
+
 class DatabaseStore:
-    def __init__(self, engine: Engine):
+    def __init__(self, engine: Engine, limits: Limits = DEFAULT_LIMITS):
         self.engine = engine
+        self.limits = limits
 
     def _load(self, diagnosis_id: str) -> State | None:
         with Session(self.engine) as db:
@@ -72,7 +83,7 @@ class DatabaseStore:
             return State.model_validate_json(row.state) if row else None
 
     async def load(self, diagnosis_id: str) -> State | None:
-        return await to_thread(self._load, diagnosis_id)
+        return await run_sync(self._load, diagnosis_id)
 
     def _save(self, state: State) -> None:
         with Session(self.engine) as db, db.begin():
@@ -81,7 +92,9 @@ class DatabaseStore:
             )
 
     async def save(self, state: State) -> None:
-        await to_thread(self._save, state)
+        # A disconnected client can retry the request with its existing reservations.
+        if state.stop_reason != "cancelled":
+            await run_sync(self._save, state)
 
 
 def reserve(
@@ -93,6 +106,7 @@ def reserve(
     request_id: str,
     event_id: str,
     pair: str,
+    limits: Limits = DEFAULT_LIMITS,
 ) -> str:
     with Session(engine) as db:
         if parent_id:
@@ -106,6 +120,7 @@ def reserve(
             db.flush()
 
         key = uuid4().hex
+        db.add(BudgetSnapshot(diagnosis_id=key, limits=limits.model_dump_json()))
         db.add(
             Diagnosis(
                 id=key,
@@ -189,13 +204,38 @@ def add_question(
                 raise Conflict("Conflicting question") from None
 
 
-def ensure_report(engine: Engine, key: str, generate: Callable[[], str]) -> None:
-    # Hold the row lock until publication. Independent checkpoints survive a crash.
-    with Session(engine) as db, db.begin():
+async def ensure_report(
+    engine: Engine, key: str, generate: Callable[[Limits], Awaitable[str]]
+) -> None:
+    # The row lock spans async diagnosis, but only this dedicated thread touches
+    # its Session. Checkpoint writes use separate, short-lived transactions.
+    loop = asyncio.get_running_loop()
+    stack = ExitStack()
+
+    def acquire() -> tuple[Limits, Callable[[str], None]] | None:
+        db = stack.enter_context(Session(engine))
         row = db.scalar(
             select(Diagnosis).where(Diagnosis.id == key).with_for_update(skip_locked=True)
         )
         if row is None:
             raise Conflict("Diagnosis in progress")
-        if row.report is None:
-            row.report = generate()
+        if row.report is not None:
+            return None
+        budget = db.get(BudgetSnapshot, key)
+        limits = Limits.model_validate_json(budget.limits) if budget else DEFAULT_LIMITS
+
+        def publish(report: str) -> None:
+            row.report = report
+            db.commit()
+
+        return limits, publish
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="report") as worker:
+        try:
+            reservation = await loop.run_in_executor(worker, acquire)
+            if reservation:
+                limits, publish = reservation
+                report = await generate(limits)
+                await loop.run_in_executor(worker, publish, report)
+        finally:
+            await loop.run_in_executor(worker, stack.close)

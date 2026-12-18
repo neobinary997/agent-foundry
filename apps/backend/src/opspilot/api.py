@@ -10,12 +10,15 @@ from .diagnosis.investigate import investigate, offline
 from .diagnosis.lab import load
 from .diagnosis.models import Phase, Replay, Report, Snapshot, Window
 from .diagnosis.report import Propose
-from .runtime import CheckpointStore
+from .runtime import Limits
 from .runtime.loop import Model
-from .sessions.http import create_app
+from .runtime.state import DEFAULT_LIMITS
+from .sessions.http import create_app, install_errors
 from .sessions.service import Identity
+from .storage import DatabaseStore
 
 app = FastAPI(title="OpsPilot")
+install_errors(app)
 
 
 @app.post("/diagnoses/replay")
@@ -29,6 +32,7 @@ def diagnostic_app(
     identities: Mapping[str, Identity],
     *,
     live_lab: bool = False,
+    limits: Limits = DEFAULT_LIMITS,
     loader: Callable[[Window], Awaitable[Snapshot]] = load,
     model: Model = offline,
     propose: Propose | None = None,
@@ -49,7 +53,7 @@ def diagnostic_app(
             if before.end != after.start or before.end - before.start != after.end - after.start:
                 raise HTTPException(422, "live windows must be adjacent and equal in length")
 
-    async def run(pair: Replay, *, diagnosis_id: str, store: CheckpointStore) -> Report:
+    async def run(pair: Replay, *, diagnosis_id: str, store: DatabaseStore) -> Report:
         async def source(phase: Phase) -> Snapshot:
             row = pair.baseline if phase == "baseline" else pair.incident
             return await loader(Window(start=row.start, end=row.end))
@@ -58,10 +62,11 @@ def diagnostic_app(
             pair,
             diagnosis_id=diagnosis_id,
             store=store,
+            limits=store.limits,
             loader=source if live_lab else None,
             model=model,
             propose=propose,
             can_generate=can_generate,
         )
 
-    return create_app(engine, identities, diagnose=run, validate=validate)
+    return create_app(engine, identities, diagnose=run, validate=validate, limits=limits)

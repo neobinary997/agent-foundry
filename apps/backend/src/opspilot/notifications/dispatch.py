@@ -1,6 +1,7 @@
 """One durable card per orders diagnosis. No provider credentials in notification state."""
 
 import json
+from time import monotonic
 from typing import Literal, Protocol
 from urllib.parse import quote
 from uuid import NAMESPACE_URL, uuid5
@@ -11,6 +12,7 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from opspilot.diagnosis.models import Replay, Report, Window
+from opspilot.operations import log_event
 from opspilot.presentation import TITLES, facts, period
 from opspilot.runtime.state import Value
 from opspilot.storage import Base, report_data
@@ -206,9 +208,12 @@ class Notifications:
             if not row or not row.pending:
                 return False
             card = _card(db, row, self.base_url)
+            started = monotonic()
             try:
                 row.message_id = self.transport.send(key, row.message_id, card)
             except (DeliveryError, httpx.HTTPError):
+                log_event(key, "delivery", since=started, error="dependency")
                 return False
+            log_event(key, "delivery", since=started)
             row.pending = False
             return True

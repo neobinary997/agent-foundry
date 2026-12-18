@@ -10,6 +10,8 @@ from mcp.server import Server
 from mcp.shared.memory import create_connected_server_and_client_session
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
+from opspilot.runtime.state import MAX_LOG_SAMPLES
+
 from .models import Phase, Replay, Snapshot, SourceFailure, Window, safe_event
 
 type EvidenceStatus = Literal["success"] | SourceFailure
@@ -28,7 +30,7 @@ class MetricsQuery(PoolQuery):
 
 class LogsQuery(PoolQuery):
     event_type: Literal["pool", "request", "slow_sql", "downstream", "exception"]
-    limit: int = Field(ge=1, le=20)
+    limit: int = Field(ge=1, le=MAX_LOG_SAMPLES)
     request_id: str | None = Field(None, pattern=r"^[a-zA-Z0-9_-]{1,128}$")
 
     @model_validator(mode="after")

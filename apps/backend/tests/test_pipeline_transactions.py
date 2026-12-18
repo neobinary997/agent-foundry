@@ -19,6 +19,7 @@ from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
 
 PORT = None
+
 if __name__ == "__main__" and "--postgres-port" in sys.argv:
     index = sys.argv.index("--postgres-port")
     sys.argv.pop(index)
@@ -178,6 +179,54 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
         self.restart()
         await self.pipe.deliver()
         self.assertEqual([card.title for card in self.sent], ["正在排查"])
+
+    async def test_slow_query_leaves_event_loop_free(self):
+        import threading
+
+        import httpx
+        from opspilot.queue.worker import WorkerStore
+        from opspilot.sessions import Identity, create_app
+
+        self.queue.enqueue("heartbeat", ["other"])
+        job = self.queue.claim("worker")
+        self.now += timedelta(seconds=1)
+        app = create_app(self.engine, {"test": Identity("alice", "web", frozenset({"orders"}))})
+        store = WorkerStore(self.queue, job.owner)
+
+        loop = asyncio.get_running_loop()
+        entered = asyncio.Event()
+        release = threading.Event()
+        threads = []
+
+        def slow(conn, cursor, statement, params, context, many):
+            threads.append(threading.get_ident())
+            if len(threads) == 1:
+                loop.call_soon_threadsafe(entered.set)
+                release.wait(4)
+
+        event.listen(self.engine, "before_cursor_execute", slow)
+        self.addCleanup(event.remove, self.engine, "before_cursor_execute", slow)
+        pending = asyncio.create_task(self.pipe.receive([self.alert]))
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            async with (
+                httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app), base_url="https://test"
+                ) as client,
+                asyncio.timeout(2),
+            ):
+                response, renewed = await asyncio.gather(
+                    client.get("/diagnoses/missing", headers={"Authorization": "Bearer test"}),
+                    store.transact(lambda: self.queue.heartbeat(job.owner)),
+                )
+            self.assertEqual(response.status_code, 404)
+            self.assertGreater(renewed.lease_until, job.lease_until)
+            self.assertFalse(pending.done())
+            self.assertNotIn(threading.get_ident(), threads)
+        finally:
+            release.set()
+            await pending
+        self.assertNotIn(threading.get_ident(), threads)
 
 
 if __name__ == "__main__":

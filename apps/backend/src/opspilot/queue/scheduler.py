@@ -9,11 +9,13 @@ from pydantic import BaseModel, ConfigDict, JsonValue, PositiveInt, model_valida
 from sqlalchemy import JSON, Engine, func, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
-from opspilot.runtime import State
+from opspilot.runtime import Limits, State
+from opspilot.runtime.state import DEFAULT_LIMITS
 
 
 class Settings(BaseModel):
     model_config = ConfigDict(frozen=True)
+    limits: Limits = DEFAULT_LIMITS
     concurrency: PositiveInt = 3
     queue_seconds: PositiveInt = 120
     lease_seconds: PositiveInt = 30
@@ -60,8 +62,9 @@ class Job(BaseModel):
     lease_until: datetime | None = None
     heartbeat_at: datetime | None = None
     accounted_at: datetime | None = None
-    remaining: timedelta = timedelta(seconds=60)
-    calls_left: int = 8
+    limits: Limits = DEFAULT_LIMITS
+    remaining: timedelta = timedelta(seconds=DEFAULT_LIMITS.seconds)
+    calls_left: int = DEFAULT_LIMITS.calls
     takeovers: int = 0
     progress: Progress | None = None
     runtime_checkpoint: str | None = None
@@ -152,7 +155,9 @@ class DiagnosisQueue:
             raise KeyError(key)
         return row
 
-    def enqueue(self, key: str, events: list[str], *, severe: bool = False) -> Job:
+    def enqueue(
+        self, key: str, events: list[str], *, severe: bool = False, limits: Limits | None = None
+    ) -> Job:
         if not events or not key:
             raise ValueError("Diagnosis and events are required")
         with self._transaction() as (db, now):
@@ -163,7 +168,11 @@ class DiagnosisQueue:
                 if current.status == "handoff":
                     existing.save(db, current)
                 return current
+            budget = limits or self.settings.limits
             job = Job(
+                limits=budget,
+                calls_left=budget.calls,
+                remaining=timedelta(seconds=budget.seconds),
                 diagnosis_id=key,
                 events=dict.fromkeys(events),
                 severe=severe,
@@ -226,7 +235,7 @@ class DiagnosisQueue:
                     if len(running) >= cap or (not job.severe and ordinary >= cap - 1):
                         continue
                     job.status = "running"
-                    job.deadline = now + timedelta(seconds=120)
+                    job.deadline = now + timedelta(seconds=job.limits.deadline_seconds)
                 job.owner = Lease(
                     diagnosis_id=job.diagnosis_id, worker=worker, version=job.takeovers + 1
                 )
@@ -322,12 +331,9 @@ class DiagnosisQueue:
     def _bound(state: State, job: Job, now: datetime) -> None:
         assert job.deadline is not None
         state.deadline = min(state.deadline, datetime.now(UTC) + (job.deadline - now))
-        state.elapsed = max(state.elapsed, 60 - job.remaining.total_seconds())
-        state.limits = state.limits.model_copy(
-            update={
-                "seconds": min(60.0, state.limits.seconds),
-                "calls": min(state.calls_used + job.calls_left, state.limits.calls),
-            }
+        state.elapsed = max(state.elapsed, job.limits.seconds - job.remaining.total_seconds())
+        state.limits = job.limits.model_copy(
+            update={"calls": min(state.calls_used + job.calls_left, job.limits.calls)}
         )
 
     def load_checkpoint(self, lease: Lease) -> State | None:
@@ -351,12 +357,16 @@ class DiagnosisQueue:
                 else None
             )
             extra = state.calls_used - (previous.calls_used if previous else 0)
+            if previous and state.tokens_used < previous.tokens_used:
+                raise BudgetExhausted(lease.diagnosis_id)
             if extra < 0 or extra > job.calls_left:
                 raise BudgetExhausted(lease.diagnosis_id)
             job.calls_left -= extra
             if previous is None:
                 self._bound(state, job, now)
-            job.remaining = min(job.remaining, timedelta(seconds=max(0, 60 - state.elapsed)))
+            job.remaining = min(
+                job.remaining, timedelta(seconds=max(0, job.limits.seconds - state.elapsed))
+            )
             job.runtime_checkpoint = state.model_dump_json()
             job.progress = Progress(
                 completed=tuple(r.id for r in state.history if r.status == "success"),

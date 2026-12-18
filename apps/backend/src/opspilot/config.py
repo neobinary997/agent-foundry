@@ -8,9 +8,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
+from .runtime import Limits
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(extra="ignore", hide_input_in_errors=True)
+    diagnosis_limits: Limits = Field(default_factory=Limits)
     database_url: SecretStr
     alert_webhook_secret: SecretStr
     report_access_token: SecretStr

@@ -10,6 +10,7 @@ from opspilot.queue.worker import WorkerStore, execute
 from sqlalchemy import create_engine
 
 PORT = None
+
 if __name__ == "__main__" and "--postgres-port" in sys.argv:
     index = sys.argv.index("--postgres-port")
     sys.argv.pop(index)
@@ -28,7 +29,10 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
                 conn.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
             self.engine = self.engine.execution_options(schema_translate_map={None: schema})
         else:
-            self.engine = create_engine("sqlite://")
+            from tempfile import TemporaryDirectory
+
+            directory = self.enterContext(TemporaryDirectory())
+            self.engine = create_engine(f"sqlite:///{directory}/queue.db")
         self.addCleanup(self.engine.dispose)
         metadata.create_all(self.engine)
         self.queue = DiagnosisQueue(self.engine, clock=lambda: self.now)
@@ -142,6 +146,59 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             return await self.diagnose(store)
 
         self.assertEqual((await execute(queue, first, wait)).status, "completed")
+
+    async def test_lost_lease_is_logged_without_worker_or_payload(self):
+        from opspilot.diagnosis.investigate import offline
+        from opspilot.queue.worker import run_diagnosis
+
+        old = self.queue.claim("private-marker")
+        self.now += timedelta(seconds=30)
+        self.queue.claim("new")
+
+        async def unexpected(window):
+            self.fail("stale worker must not read")
+
+        with self.assertLogs("uvicorn.error.opspilot") as logs:
+            await run_diagnosis(self.queue, old, self.pair, offline, unexpected, lambda: None)
+        record = logs.records[-1]
+        self.assertEqual(
+            (record.service, record.diagnosis_id, record.stage, record.error_category),
+            ("orders", "d", "worker", "lease_lost"),
+        )
+        self.assertGreaterEqual(record.duration_ms, 0)
+        self.assertNotIn("private-marker", str(logs.output))
+
+    async def test_budget_is_frozen_at_admission(self):
+        from opspilot.runtime import Limits
+
+        snapshot = Limits(
+            calls=5, seconds=45, deadline_seconds=90, tokens=1200, tool_timeout=2, log_samples=3
+        )
+        first = DiagnosisQueue(self.engine, Settings(limits=snapshot), clock=lambda: self.now)
+        first.enqueue("limited", ["a"], severe=True)
+        claimed = self.queue.claim("worker")
+        self.assertEqual(claimed.limits, snapshot)
+        self.assertEqual(claimed.deadline, self.now + timedelta(seconds=90))
+        self.assertEqual(claimed.calls_left, 5)
+        self.now += timedelta(seconds=4)
+        store = WorkerStore(self.queue, claimed.owner)
+        await replay(self.pair, diagnosis_id="limited", store=store)
+        saved = await store.load("limited")
+        self.assertEqual(saved.limits, snapshot)
+        self.assertEqual(saved.calls_used, 2)
+        saved.tokens_used = 220
+        saved.reserved_tokens = 980
+        await store.save(saved)
+        self.now += timedelta(seconds=30)
+        takeover = self.queue.claim("new")
+        self.assertAlmostEqual(takeover.remaining.total_seconds(), 41, delta=1)
+        self.assertEqual(takeover.calls_left, 3)
+        self.assertEqual(takeover.deadline, claimed.deadline)
+        restored = await WorkerStore(self.queue, takeover.owner).load("limited")
+        self.assertEqual(restored.limits, snapshot)
+        self.assertEqual(restored.calls_used, 2)
+        self.assertEqual((restored.tokens_used, restored.reserved_tokens), (220, 980))
+        self.assertEqual(self.queue.enqueue("new", ["b"]).limits, Limits())
 
 
 if __name__ == "__main__":

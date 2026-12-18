@@ -13,8 +13,10 @@ from opspilot.diagnosis.investigate import offline
 from opspilot.diagnosis.lab import load
 from opspilot.diagnosis.models import Snapshot, Window
 from opspilot.notifications.dispatch import Notifications, Transport
-from opspilot.queue import DiagnosisQueue
+from opspilot.operations import run_sync
+from opspilot.queue import DiagnosisQueue, Settings
 from opspilot.queue.worker import recover_report, run_diagnosis
+from opspilot.runtime import Limits
 from opspilot.runtime.loop import Model
 
 from .application import create_app as create_app
@@ -45,13 +47,15 @@ class Pipeline:
         clock: Callable[[], datetime] = utc,
         loader: Callable[[Window], Awaitable[Snapshot]] = load,
         model: Model = offline,
+        limits: Limits | None = None,
     ):
         self.engine = engine
         self.clock = clock
         self.subject = subject
         self.loader = loader
         self.model = model
-        self.queue = queue or DiagnosisQueue(engine)
+        self.queue = queue or DiagnosisQueue(engine, Settings(limits=limits or Limits()))
+        self.limits = self.queue.settings.limits
         self.life = lifecycle or Lifecycle(RULES)
         self.notify = Notifications(engine, transport, base_url)
         self.worker = uuid4().hex
@@ -72,7 +76,7 @@ class Pipeline:
             # An operation can commit several transactions. If interrupted, resume from
             # the last successful commit, even when the database was down at failure.
             if self._reload_required:
-                self.journal.restore()
+                await run_sync(self.journal.restore)
             self._reload_required = True
             yield
             self._reload_required = False
@@ -82,15 +86,15 @@ class Pipeline:
     async def receive(self, alerts: list[Alert]) -> None:
         async with self._coordinating():
             await self._reconcile()
-            self.coordinator.accept(alerts)
-            self.coordinator.sync_queue()
+            await run_sync(self.coordinator.accept, alerts)
+            await run_sync(self.coordinator.sync_queue)
 
     async def _reconcile(self) -> None:
         for task in list(self.tasks):
             if task.done():
                 self.tasks.remove(task)
                 task.result()
-        for item in self.queue.jobs("running", "completed", "handoff"):
+        for item in await run_sync(self.queue.jobs, "running", "completed", "handoff"):
             key = item.diagnosis_id
             if key in self.saved.archived or key not in self.life.investigations:
                 continue
@@ -101,15 +105,15 @@ class Pipeline:
             report = None
             if item.status != "running" and item.handoff_reason != "queue_timeout":
                 report = await recover_report(item, self.saved.windows[key])
-            self.coordinator.reconcile(item, report)
+            await run_sync(self.coordinator.reconcile, item, report)
 
     async def tick(self) -> None:
         async with self._coordinating():
-            self.coordinator.accept([])
-            self.coordinator.sync_queue()
+            await run_sync(self.coordinator.accept, [])
+            await run_sync(self.coordinator.sync_queue)
             await self._reconcile()
             while len(self.tasks) < self.queue.settings.concurrency:
-                item = self.coordinator.claim(self.worker)
+                item = await run_sync(self.coordinator.claim, self.worker)
                 if item is None:
                     break
                 key = item.diagnosis_id
@@ -127,17 +131,17 @@ class Pipeline:
                 )
 
     async def deliver(self) -> None:
-        for key in self.notify.pending():
-            if await asyncio.to_thread(self.notify.retry, key):
-                self.journal.record(key, "notification:retry")
+        for key in await run_sync(self.notify.pending):
+            if await run_sync(self.notify.retry, key):
+                await run_sync(self.journal.record, key, "notification:retry")
         while True:
             async with self._coordinating():
                 if not self.saved.notices:
                     return
                 notice = self.saved.notices[0]
-            sent = await asyncio.to_thread(self.notify.publish, notice)
+            sent = await run_sync(self.notify.publish, notice)
             async with self._coordinating():
-                self.coordinator.delivered(notice, sent)
+                await run_sync(self.coordinator.delivered, notice, sent)
 
     async def serve(self) -> None:
         async def poll(operation: Callable[[], Awaitable[None]], delay: float) -> None:

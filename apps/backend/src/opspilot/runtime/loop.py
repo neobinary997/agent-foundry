@@ -157,6 +157,7 @@ class _Run:
             recent.append(result)
         return Context(
             task=s.task,
+            log_samples=s.limits.log_samples,
             tools={n: t.schema() for n, t in self.runtime.tools.items()},
             results=tuple(s.history) if policy else tuple(reversed(recent)),
             evidence_refs=tuple(s.evidence_refs),

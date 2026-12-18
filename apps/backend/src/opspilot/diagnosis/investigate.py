@@ -22,6 +22,7 @@ from opspilot.runtime import (
     Verdict,
 )
 from opspilot.runtime.loop import Model
+from opspilot.runtime.state import DEFAULT_LIMITS, MAX_LOG_SAMPLES
 
 from .causes import analyze_causes
 from .evidence import collect, render
@@ -42,7 +43,7 @@ from .report import Propose, render_report
 from .sql import sql_findings
 
 
-def query(key: str) -> Call:
+def query(key: str, log_samples: int = DEFAULT_LIMITS.log_samples) -> Call:
     args: dict[str, JsonValue] = {"service": "orders", "instance": "orders-1", "window": "incident"}
     if key in ("baseline", "incident"):
         name = "query_metrics"
@@ -51,7 +52,7 @@ def query(key: str) -> Call:
         name = "inspect_pool"
     else:
         name = "search_logs"
-        args.update(event_type="pool" if key == "pool_logs" else key, limit=20)
+        args.update(event_type="pool" if key == "pool_logs" else key, limit=log_samples)
     return Call(id=key, name=name, arguments=args)
 
 
@@ -161,11 +162,20 @@ def policy(ctx: Context, results: tuple[Result, ...]) -> Verdict:
 
 
 def fallback(ctx: Context) -> tuple[Call, ...]:
-    return tuple(query(k) for k in CHECKS if k in ctx.pending_checks)[:1]
+    return tuple(query(k, ctx.log_samples) for k in CHECKS if k in ctx.pending_checks)[:1]
 
 
 async def offline(ctx: Context, tokens: int) -> Decision:
-    return Decision(calls=(query(ctx.pending_checks[0]),), input_tokens=0, output_tokens=0)
+    return Decision(
+        calls=(query(ctx.pending_checks[0], ctx.log_samples),), input_tokens=0, output_tokens=0
+    )
+
+
+def bound_logs(call: Call, cap: int) -> Call:
+    limit = call.arguments.get("limit")
+    if call.name == "search_logs" and isinstance(limit, int) and cap < limit <= MAX_LOG_SAMPLES:
+        return call.model_copy(update={"arguments": {**call.arguments, "limit": cap}})
+    return call
 
 
 async def investigate(
@@ -179,12 +189,18 @@ async def investigate(
     limits: Limits | None = None,
     loader: Callable[[Phase], Awaitable[Snapshot]] | None = None,
 ) -> Report:
+    def objective(samples: int) -> str:
+        return (
+            f"核实 orders-1 的连接等待、慢 SQL 和下游超时。使用 incident 窗，日志 limit={samples}。"
+        )
+
     task = Task(
         diagnosis_id=diagnosis_id,
         service="orders",
         start=pair.incident.start,
         end=pair.incident.end,
-        objective="核实 orders-1 的连接等待、慢 SQL 和下游超时。使用 incident 窗，日志 limit=20。",
+        # Keep the original checkpoint identity stable across configuration changes.
+        objective=objective(MAX_LOG_SAMPLES),
     )
 
     async def plan(ctx: Context, tokens: int) -> Decision:
@@ -192,11 +208,12 @@ async def investigate(
             return Decision(
                 calls=(query("baseline"), query("incident")), input_tokens=0, output_tokens=0
             )
-        decision = await model(ctx, tokens)
+        prompt_task = ctx.task.model_copy(update={"objective": objective(ctx.log_samples)})
+        decision = await model(ctx.model_copy(update={"task": prompt_task}), tokens)
         # Only basic metrics populate the two windows. Single metrics cannot
         # satisfy any remaining L2 check and can consume the entire tool budget.
         calls = tuple(
-            c
+            bound_logs(c, ctx.log_samples)
             for c in decision.calls
             if c.name != "query_metrics" or c.arguments.get("metric_set") == "basic"
         )

@@ -1,5 +1,6 @@
 import asyncio
 from dataclasses import dataclass
+from time import monotonic
 from typing import Protocol
 
 from pydantic import BaseModel, Field
@@ -7,7 +8,9 @@ from sqlalchemy import Engine
 from sqlalchemy.pool import QueuePool
 
 from opspilot.diagnosis.models import Replay, Report
-from opspilot.runtime import CheckpointStore
+from opspilot.operations import log_event, run_sync
+from opspilot.runtime import Limits
+from opspilot.runtime.state import DEFAULT_LIMITS
 from opspilot.storage import Conflict, DatabaseStore, add_question, ensure_report, history, reserve
 
 
@@ -24,7 +27,7 @@ class Identity:
 
 class Diagnose(Protocol):
     async def __call__(
-        self, pair: Replay, *, diagnosis_id: str, store: CheckpointStore
+        self, pair: Replay, *, diagnosis_id: str, store: DatabaseStore
     ) -> Report: ...
 
 
@@ -56,10 +59,10 @@ class Record(BaseModel):
 
 
 class SessionService:
-    def __init__(self, engine: Engine, diagnose: Diagnose):
+    def __init__(self, engine: Engine, diagnose: Diagnose, limits: Limits = DEFAULT_LIMITS):
         self.engine = engine
         self.diagnose = diagnose
-        self.store = DatabaseStore(engine)
+        self.limits = limits
         self.active: set[str] = set()
         # Reserve capacity for independently committed checkpoints.
         self.slots = asyncio.Semaphore(
@@ -85,7 +88,7 @@ class SessionService:
 
     async def start(self, data: Start, user: Identity, parent: str | None = None) -> Record:
         data.authorize(user)
-        key = await asyncio.to_thread(
+        key = await run_sync(
             reserve,
             self.engine,
             user.subject,
@@ -95,24 +98,25 @@ class SessionService:
             data.request_id,
             data.event_id,
             data.pair.model_dump_json(),
+            self.limits,
         )
         if key in self.active:
             raise Conflict("Diagnosis in progress")
         self.active.add(key)
+        started = monotonic()
         try:
             async with self.slots:
-                loop = asyncio.get_running_loop()
 
-                def generate() -> str:
-                    # SQL stays on the transaction thread, async tools on the caller's loop.
-                    result = asyncio.run_coroutine_threadsafe(
-                        self.diagnose(data.pair, diagnosis_id=key, store=self.store), loop
-                    ).result()
+                async def generate(limits: Limits) -> str:
+                    result = await self.diagnose(
+                        data.pair, diagnosis_id=key, store=DatabaseStore(self.engine, limits)
+                    )
                     if result.diagnosis_id != key:
                         raise ValueError("Report belongs to another diagnosis")
                     return result.model_dump_json()
 
-                await asyncio.to_thread(ensure_report, self.engine, key, generate)
+                await ensure_report(self.engine, key, generate)
         finally:
             self.active.remove(key)
-        return await asyncio.to_thread(self.get_record, key, user)
+        log_event(key, "session", since=started)
+        return await run_sync(self.get_record, key, user)

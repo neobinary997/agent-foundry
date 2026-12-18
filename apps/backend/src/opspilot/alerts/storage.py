@@ -10,6 +10,8 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from opspilot.diagnosis.models import Replay, Report
 from opspilot.notifications.dispatch import Notice
+from opspilot.operations import log_event
+from opspilot.runtime import Limits
 from opspilot.storage import Base, Conversation, Diagnosis
 
 from .lifecycle import Alert, Investigation, Key, Lifecycle
@@ -34,6 +36,7 @@ class Saved(BaseModel):
     members: dict[str, list[Alert]] = Field(default_factory=dict)
     alerts: list[tuple[Alert, str]] = Field(default_factory=list)
     resolved: list[tuple[Key, datetime]] = Field(default_factory=list)
+    budgets: dict[str, Limits] = Field(default_factory=dict)
     windows: dict[str, Replay] = Field(default_factory=dict)
     notices: list[Notice] = Field(default_factory=list)
     dirty: list[str] = Field(default_factory=list)
@@ -80,7 +83,7 @@ class Journal:
     def mark(self, db: Session, key: str, action: str) -> None:
         stamp = self.clock().isoformat()
         db.add(Timeline(at=stamp, diagnosis_id=key, action=action))
-        print(stamp, key[:8], action, flush=True)
+        log_event(key, action.split(":")[0])
 
     def record(self, key: str, action: str) -> None:
         with Session(self.engine) as db, db.begin():

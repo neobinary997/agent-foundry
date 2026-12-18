@@ -2,6 +2,7 @@ from collections.abc import Callable, Mapping
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import (
     HTTPAuthorizationCredentials,
@@ -10,13 +11,39 @@ from fastapi.security import (
     HTTPBearer,
 )
 from sqlalchemy import Engine
+from sqlalchemy.exc import SQLAlchemyError
 
 from opspilot.diagnosis.models import Replay
 from opspilot.diagnosis.replay import replay
+from opspilot.operations import log_event
 from opspilot.report_api import install
+from opspilot.runtime import Limits
+from opspilot.runtime.state import DEFAULT_LIMITS
 from opspilot.storage import Conflict, Unavailable
 
 from .service import Ask, Diagnose, Forbidden, Identity, Record, SessionService, Start
+
+
+def install_errors(app: FastAPI) -> None:
+    async def handle_error(request: Request, error: Exception) -> JSONResponse:
+        if isinstance(error, RequestValidationError):
+            log_event("unassigned", "request", error="validation")
+            return JSONResponse({"detail": "Invalid request"}, status_code=422)
+        if isinstance(error, SQLAlchemyError):
+            log_event("unassigned", "database", error="dependency")
+            return JSONResponse({"detail": "database unavailable"}, status_code=503)
+        log_event(
+            "unassigned",
+            "session",
+            error="conflict" if isinstance(error, Conflict) else "validation",
+        )
+        status = (
+            403 if isinstance(error, Forbidden) else 404 if isinstance(error, Unavailable) else 409
+        )
+        return JSONResponse({"detail": str(error)}, status_code=status)
+
+    for problem in (Conflict, Unavailable, Forbidden, RequestValidationError, SQLAlchemyError):
+        app.add_exception_handler(problem, handle_error)
 
 
 def create_app(
@@ -24,19 +51,13 @@ def create_app(
     identities: Mapping[str, Identity],
     diagnose: Diagnose = replay,
     *,
+    limits: Limits = DEFAULT_LIMITS,
     validate: Callable[[Replay], None] | None = None,
 ) -> FastAPI:
     app = FastAPI(title="OpsPilot")
-    service = SessionService(engine, diagnose)
+    service = SessionService(engine, diagnose, limits)
 
-    async def handle_error(request: Request, error: Exception) -> JSONResponse:
-        status = (
-            403 if isinstance(error, Forbidden) else 404 if isinstance(error, Unavailable) else 409
-        )
-        return JSONResponse({"detail": str(error)}, status_code=status)
-
-    for problem in (Conflict, Unavailable, Forbidden):
-        app.add_exception_handler(problem, handle_error)
+    install_errors(app)
 
     def authenticate(
         auth: Annotated[HTTPAuthorizationCredentials, Depends(HTTPBearer())],

@@ -10,6 +10,7 @@ from sqlalchemy import Engine
 
 from opspilot.api import diagnostic_app
 from opspilot.diagnosis.models import Snapshot, Window
+from opspilot.runtime import Limits
 from opspilot.runtime.loop import Model
 from opspilot.sessions import Identity
 
@@ -20,6 +21,7 @@ from .webhook import install
 class AlertService(Protocol):
     engine: Engine
     model: Model
+    limits: Limits
     loader: Callable[[Window], Awaitable[Snapshot]]
 
     async def receive(self, alerts: list[Alert]) -> None: ...
@@ -28,7 +30,12 @@ class AlertService(Protocol):
 
 def create_app(pipeline: AlertService, token: str, identities: Mapping[str, Identity]) -> FastAPI:
     app = diagnostic_app(
-        pipeline.engine, identities, live_lab=True, model=pipeline.model, loader=pipeline.loader
+        pipeline.engine,
+        identities,
+        live_lab=True,
+        model=pipeline.model,
+        limits=pipeline.limits,
+        loader=pipeline.loader,
     )
     install(
         app,

@@ -19,6 +19,7 @@ from .diagnosis.lab import load
 from .llm import OpenAIModel
 from .notifications.dispatch import Card, DeliveryError, Transport
 from .notifications.feishu import DevelopmentBot
+from .operations import run_sync
 from .runtime.loop import Model
 from .sessions import Identity, metadata
 
@@ -38,7 +39,7 @@ def database(settings: Settings, stack: AsyncExitStack) -> Engine:
         pool_pre_ping=True,
         connect_args={"connect_timeout": 5},
     )
-    stack.callback(engine.dispose)
+    stack.push_async_callback(run_sync, engine.dispose)
     try:
         with engine.begin() as connection:
             connection.execute(CreateSchema(schema, if_not_exists=True))
@@ -50,7 +51,7 @@ def database(settings: Settings, stack: AsyncExitStack) -> Engine:
 
 
 async def build_app(settings: Settings, stack: AsyncExitStack) -> FastAPI:
-    engine = database(settings, stack)
+    engine = await run_sync(database, settings, stack)
     model: Model = offline
     if settings.llm_mode == "openai":
         http = await stack.enter_async_context(httpx.AsyncClient(trust_env=False))
@@ -70,17 +71,20 @@ async def build_app(settings: Settings, stack: AsyncExitStack) -> FastAPI:
         )
         bot = DevelopmentBot(session, settings.feishu_chat_id.get_secret_value())
         try:
-            bot.authorize(
+            await run_sync(
+                bot.authorize,
                 settings.feishu_app_id.get_secret_value(),
                 settings.feishu_app_secret.get_secret_value(),
             )
         except (httpx.HTTPError, DeliveryError):
             raise RuntimeError("FEISHU_APP_ID / FEISHU_APP_SECRET: authorization failed") from None
         transport = bot
-    pipeline = Pipeline(
+    pipeline = await run_sync(
+        Pipeline,
         engine,
         transport,
         subject="developer",
+        limits=settings.diagnosis_limits,
         base_url=settings.app_base_url,
         model=model,
         loader=partial(load, prometheus_url=settings.prometheus_url, loki_url=settings.loki_url),

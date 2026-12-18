@@ -197,3 +197,83 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             service.ask(key, Ask(request_id="q", question="when"), user)
         with self.assertRaises(Unavailable):
             service.get_record(key, self.identities["other"])
+
+    async def test_one_thread_per_transaction(self):
+        import threading
+
+        from sqlalchemy import event
+
+        owners = {}
+
+        def track(conn, *args):
+            owners.setdefault(conn.get_transaction(), set()).add(threading.get_ident())
+
+        for name in ("before_cursor_execute", "commit", "rollback"):
+            event.listen(self.engine, name, track)
+            self.addCleanup(event.remove, self.engine, name, track)
+        async with self.client() as api:
+            first = (await api.post("/diagnoses", json=self.data)).raise_for_status()
+            with self.assertLogs("uvicorn.error.opspilot") as logs:
+                conflict = await api.post("/diagnoses", json={**self.data, "event_id": "other"})
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(conflict.status_code, 409)
+            self.assertEqual(logs.records[-1].error_category, "conflict")
+        self.assertGreater(len(owners), 2)
+        for threads in owners.values():
+            self.assertEqual(len(threads), 1)
+            self.assertNotIn(threading.get_ident(), threads)
+
+    async def test_validation_and_database_failure_are_redacted(self):
+        from unittest.mock import patch
+
+        from sqlalchemy.exc import OperationalError
+
+        async with self.client() as api:
+            data = {**self.data, "pair": "sensitive-marker"}
+            bad = await api.post("/diagnoses", json=data)
+            self.assertEqual(bad.status_code, 422)
+            self.assertNotIn("sensitive-marker", bad.text)
+            with (
+                patch(
+                    "opspilot.sessions.service.reserve",
+                    side_effect=OperationalError("sensitive-marker", {}, Exception()),
+                ),
+                self.assertLogs("uvicorn.error.opspilot") as logs,
+            ):
+                failed = await api.post("/diagnoses", json=self.data)
+            self.assertEqual(failed.status_code, 503)
+            self.assertNotIn("sensitive-marker", failed.text + str(logs.output))
+            self.assertEqual(logs.records[-1].error_category, "dependency")
+
+    async def test_cancelled_request_releases_lock_and_uses_original_budget(self):
+        from opspilot.runtime import Limits
+        from opspilot.sessions.service import SessionService, Start
+
+        entered = asyncio.Event()
+        resume = asyncio.Event()
+        seen = []
+
+        async def run(pair, *, diagnosis_id, store):
+            seen.append(store.limits)
+            entered.set()
+            await resume.wait()
+            return await self.run_report(pair, diagnosis_id=diagnosis_id, store=store)
+
+        limits = Limits(calls=4, log_samples=2)
+        service = SessionService(self.engine, run, limits)
+        data = Start.model_validate(self.data)
+        user = self.identities["web"]
+        task = asyncio.create_task(service.start(data, user))
+        await asyncio.wait_for(entered.wait(), 2)
+        task.cancel()
+        try:
+            done, _ = await asyncio.wait([task], timeout=1)
+            self.assertIn(task, done)
+        finally:
+            resume.set()
+            await asyncio.gather(task, return_exceptions=True)
+        self.assertTrue(task.cancelled())
+        fresh = SessionService(self.engine, run)
+        await fresh.start(data, user)
+        await fresh.start(data.model_copy(update={"request_id": "new"}), user)
+        self.assertEqual(seen, [limits, limits, Limits()])

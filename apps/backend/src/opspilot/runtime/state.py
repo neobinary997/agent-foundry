@@ -79,7 +79,12 @@ class Verdict(Value):
     assessment: str = ""
 
 
+MAX_LOG_SAMPLES = 20
+
+
 class Limits(Value):
+    model_config = ConfigDict(allow_inf_nan=False)
+    log_samples: PositiveInt = Field(default=MAX_LOG_SAMPLES, le=MAX_LOG_SAMPLES)
     calls: PositiveInt = 8
     tokens: PositiveInt = 16000
     seconds: PositiveFloat = 60
@@ -88,7 +93,11 @@ class Limits(Value):
     context_chars: PositiveInt = 8000
 
 
+DEFAULT_LIMITS = Limits()
+
+
 class Context(Value):
+    log_samples: PositiveInt = DEFAULT_LIMITS.log_samples
     task: Task
     tools: dict[str, dict[str, JsonValue]]
     results: tuple[Result, ...] = ()

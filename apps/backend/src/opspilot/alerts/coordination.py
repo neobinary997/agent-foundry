@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from opspilot.diagnosis.models import Replay, Report, Snapshot, Window
 from opspilot.notifications.dispatch import Notice
 from opspilot.queue import DiagnosisQueue, Job
+from opspilot.runtime.state import DEFAULT_LIMITS
 
 from .lifecycle import Alert, Investigation
 from .storage import Journal, Saved, event_id
@@ -51,6 +52,7 @@ class Coordination:
                 # Fix the window at first receipt, never at delayed queue admission.
                 end = now
                 start = min(now - timedelta(seconds=30), max(job.anchor, now - timedelta(hours=1)))
+                self.saved.budgets[key] = self.queue.settings.limits
                 self.saved.windows[key] = Replay(
                     baseline=Snapshot.model_validate(
                         {"start": start - (end - start), "end": start}
@@ -84,7 +86,9 @@ class Coordination:
             active = [event_id(k) for k in job.events if k not in self.life.resolutions]
             severe = job.severity == "critical"
             if active:
-                self.queue.enqueue(key, active, severe=severe)
+                self.queue.enqueue(
+                    key, active, severe=severe, limits=self.saved.budgets.get(key, DEFAULT_LIMITS)
+                )
             try:
                 self.queue.update_queued(key, active, severe=severe)
             except KeyError:
