@@ -17,13 +17,6 @@ DEBT = {
     # G16
     ("api", "execution", "investigate"): 1,
     ("sessions.service", "execution", "diagnose"): 1,
-    # G19
-    ("diagnosis.lab", "sdk", "httpx"): 1,
-    ("diagnosis.investigate", "sdk", "mcp"): 1,
-    ("diagnosis.readonly", "sdk", "mcp"): 2,
-    ("diagnosis.readonly", "sdk", "mcp.server"): 1,
-    ("diagnosis.readonly", "sdk", "mcp.shared.memory"): 1,
-    ("notifications.dispatch", "sdk", "httpx"): 1,
 }
 
 
@@ -54,7 +47,13 @@ def import_rule(name, imported):
         or within(imported, HTTP | DATABASE | SDK)
     ):
         kind = "runtime"
-    elif within(name, RULES) and within(imported, HTTP | DATABASE | SDK):
+    elif within(name, RULES) and within(
+        imported,
+        HTTP
+        | DATABASE
+        | SDK
+        | {"opspilot.integrations", "opspilot.diagnosis.readonly", "opspilot.diagnosis.lab"},
+    ):
         kind = "rule"
     elif within(name, {"storage", "sessions.storage"}) and within(
         imported, {"fastapi", "starlette"}
@@ -153,6 +152,8 @@ class ArchitectureTests(unittest.TestCase):
             ("alerts/lifecycle.py", "import fastapi", "alert-http"),
             ("diagnosis/rules/net.py", "from urllib import request", "rule"),
             ("diagnosis/sql.py", "import sqlalchemy", "rule"),
+            ("diagnosis/causes.py", "from .readonly import ToolEvidence", "rule"),
+            ("diagnosis/pool.py", "from opspilot.integrations.telemetry import collect", "rule"),
             ("storage/new.py", "from fastapi import HTTPException", "storage"),
             ("app.py", "import lab.loadtest", "experiment"),
             ("app.py", "from evals import scoring", "experiment"),

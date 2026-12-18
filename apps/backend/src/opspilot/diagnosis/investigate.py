@@ -3,10 +3,10 @@
 from collections.abc import Awaitable, Callable
 from functools import partial
 
-from mcp import ClientSession
 from pydantic import JsonValue
 
 from opspilot.catalog import DEFAULT_CATALOG, DEFAULT_SERVICE, ORDERS, Catalog, Service, Target
+from opspilot.integrations.tool_session import ClientSession, request
 from opspilot.runtime import (
     Call,
     CheckpointStore,
@@ -38,8 +38,9 @@ from .models import (
     VerifiedEvidence,
     Window,
 )
+from .observations import ToolEvidence
 from .pool import PoolThresholds, assess_pool
-from .readonly import QUERIES, PoolQuery, ReadOnlyTools, ToolEvidence
+from .readonly import QUERIES, PoolQuery, ReadOnlyTools
 from .report import Propose, render_report
 from .sql import sql_findings
 
@@ -66,10 +67,14 @@ CHECKS = ("pool", "pool_logs", "slow_sql", "downstream")
 
 async def invoke(client: ClientSession, name: str, args: PoolQuery) -> Observation:
     params = args.model_dump(mode="json", exclude_none=True)
-    response = await client.call_tool(name, params)
-    if response.isError or response.structuredContent is None:
-        raise ToolError("MCP rejected query")
-    item = ToolEvidence.model_validate(response.structuredContent)
+    item = await request(client, name, params, ToolEvidence)
+    if (
+        item.source != name
+        or item.phase != args.window
+        or item.target.service != args.service
+        or (args.instance is not None and args.instance != item.instance)
+    ):
+        raise ToolError("unexpected evidence scope")
     key: str | None = None
     if name == "query_metrics" and params.get("metric_set") == "basic":
         key = args.window

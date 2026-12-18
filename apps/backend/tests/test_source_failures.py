@@ -49,7 +49,7 @@ async def diagnose(prometheus, loki):
             return httpx.Response(200, json={"status": "success", "data": {"result": result}})
 
         client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-        with patch.object(lab.httpx, "AsyncClient", return_value=client):
+        with patch("opspilot.integrations.telemetry.httpx.AsyncClient", return_value=client):
             return await lab.load(getattr(pair, phase), prometheus_url="http://127.0.0.1:19090")
 
     return await investigate(pair, diagnosis_id="failure", loader=load)

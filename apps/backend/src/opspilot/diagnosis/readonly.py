@@ -5,17 +5,15 @@ from datetime import datetime
 from typing import Literal, Self
 from uuid import uuid4
 
-from mcp import ClientSession, types
-from mcp.server import Server
-from mcp.shared.memory import create_connected_server_and_client_session
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from opspilot.catalog import DEFAULT_CATALOG, ORDERS, Catalog, Target
+from opspilot.integrations.tool_session import ClientSession, ToolList, connect, describe
 from opspilot.runtime.state import MAX_LOG_SAMPLES
 
-from .models import Phase, Replay, Snapshot, SourceFailure, Window, safe_event
-
-type EvidenceStatus = Literal["success"] | SourceFailure
+from .models import Phase, Replay, Snapshot, Window, safe_event
+from .observations import EvidenceStatus as EvidenceStatus
+from .observations import ToolEvidence as ToolEvidence
 
 
 class PoolQuery(BaseModel):
@@ -46,21 +44,6 @@ QUERIES: dict[str, type[PoolQuery]] = {
     "query_metrics": MetricsQuery,
     "search_logs": LogsQuery,
 }
-
-
-class ToolEvidence(BaseModel):
-    diagnosis_id: str
-    evidence_id: str
-    source: str
-    target: Target = ORDERS
-    origin: str = f"{ORDERS.service}.snapshot"
-    phase: Phase
-    window: Window
-    instance: str | None
-    status: EvidenceStatus
-    summary: str
-    values: dict[str, JsonValue]
-    truncated: bool = False
 
 
 def log_samples(
@@ -120,23 +103,10 @@ class ReadOnlyTools:
         self.evidence: dict[str, ToolEvidence] = {}
 
     def session(self) -> AbstractAsyncContextManager[ClientSession]:
-        server: Server[None] = Server("diagnostic-snapshot")
-        register: Callable[[], Callable[[Callable[[], Awaitable[list[types.Tool]]]], object]] = (
-            server.list_tools
-        )
-        register()(self.list_tools)
-        server.call_tool()(self.call)
-        return create_connected_server_and_client_session(server)
+        return connect(self.list_tools, self.call)
 
-    async def list_tools(self) -> list[types.Tool]:
-        return [
-            types.Tool(
-                name=name,
-                inputSchema=model.model_json_schema(),
-                annotations=types.ToolAnnotations(readOnlyHint=True),
-            )
-            for name, model in QUERIES.items()
-        ]
+    async def list_tools(self) -> ToolList:
+        return describe(QUERIES)
 
     async def call(self, name: str, arguments: dict[str, JsonValue]) -> dict[str, JsonValue]:
         if name not in QUERIES:

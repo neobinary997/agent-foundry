@@ -233,7 +233,7 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(row.requests, 1)
         self.assertEqual(row.events[-1]["service"], "billing")
-        with patch("opspilot.diagnosis.lab.httpx.AsyncClient") as client:
+        with patch("opspilot.integrations.telemetry.httpx.AsyncClient") as client:
             with self.assertRaises(ValueError):
                 await load(
                     ScopedWindow(start=row.start, end=row.end, target=B),

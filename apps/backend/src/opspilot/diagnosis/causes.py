@@ -9,7 +9,7 @@ from pydantic import Field, JsonValue, NonNegativeInt
 from opspilot.runtime.state import Value
 
 from .models import Finding, VerifiedEvidence, Window
-from .readonly import ToolEvidence
+from .observations import ToolEvidence
 
 
 class Thresholds(Value):

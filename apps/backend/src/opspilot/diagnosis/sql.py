@@ -11,7 +11,7 @@ from opspilot.runtime.state import Value
 
 from .causes import DEFAULTS, Distribution, Thresholds, classify_sql, compare_sql, sql_label
 from .models import Finding, VerifiedEvidence, Window
-from .readonly import ToolEvidence
+from .observations import ToolEvidence
 
 
 class Histogram(Value):

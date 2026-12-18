@@ -62,7 +62,7 @@ class LabTests(unittest.IsolatedAsyncioTestCase):
             )
 
         client = httpx.AsyncClient(transport=httpx.MockTransport(read))
-        with patch.object(lab.httpx, "AsyncClient", return_value=client):
+        with patch("opspilot.integrations.telemetry.httpx.AsyncClient", return_value=client):
             row = await lab.load(window)
         self.assertEqual((row.requests, row.error_rate, row.p99_ms, row.timeouts), (2, 0.5, 200, 7))
         with self.assertRaises(ValueError):

@@ -1,6 +1,6 @@
 from pydantic import BaseModel, ConfigDict, PositiveFloat
 
-from .readonly import ToolEvidence
+from .observations import ToolEvidence
 
 
 class PoolThresholds(BaseModel):
