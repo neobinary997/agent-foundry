@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from opspilot.diagnosis.investigate import investigate, invoke, query
-from opspilot.diagnosis.replay import Replay
+from opspilot.diagnosis.models import Replay
 from opspilot.runtime import Decision, Limits, MemoryStore, ModelError, ToolError
 
 ORDERS = Path(__file__).resolve().parents[3] / "evals/datasets/dev/orders.jsonl"

@@ -7,8 +7,8 @@ from opspilot.diagnosis.causes import (
     analyze_causes,
     compare_sql,
 )
+from opspilot.diagnosis.models import Window
 from opspilot.diagnosis.readonly import ToolEvidence
-from opspilot.diagnosis.replay import Window
 from opspilot.diagnosis.report import Finding, VerifiedEvidence
 
 

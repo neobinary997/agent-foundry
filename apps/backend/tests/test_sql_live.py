@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 from opspilot.diagnosis.investigate import investigate
 from opspilot.diagnosis.lab import apply_series
-from opspilot.diagnosis.replay import Replay, Snapshot
+from opspilot.diagnosis.models import Replay, Snapshot
 
 
 def snapshot(n):

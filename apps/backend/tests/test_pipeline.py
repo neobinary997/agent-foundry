@@ -11,7 +11,7 @@ import httpx
 from opspilot import queue
 from opspilot.alerts import Alert
 from opspilot.alerts.pipeline import Pipeline, Timeline, create_app
-from opspilot.diagnosis.replay import Snapshot
+from opspilot.diagnosis.models import Snapshot
 from opspilot.notifications.contracts import PermanentDeliveryError
 from opspilot.notifications.dispatch import Delivery, DeliveryError
 from opspilot.sessions import Identity, metadata

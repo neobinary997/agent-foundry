@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import httpx
 from opspilot.diagnosis import lab
-from opspilot.diagnosis.replay import Window
+from opspilot.diagnosis.models import Window
 
 
 class LabTests(unittest.IsolatedAsyncioTestCase):

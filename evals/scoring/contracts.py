@@ -4,7 +4,7 @@ from collections import Counter
 from enum import StrEnum
 from typing import Annotated, Literal, Self
 
-from opspilot.diagnosis.replay import Replay, Snapshot
+from opspilot.diagnosis.models import Replay, Snapshot
 from opspilot.diagnosis.report import Action
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 

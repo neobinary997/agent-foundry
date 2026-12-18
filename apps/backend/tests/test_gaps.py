@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import httpx
 from opspilot.api import diagnostic_app
 from opspilot.diagnosis.investigate import investigate
-from opspilot.diagnosis.replay import Replay, Snapshot, Window
+from opspilot.diagnosis.models import Replay, Snapshot, Window
 from opspilot.notifications.dispatch import Notice, Notifications
 from opspilot.notifications.presentation import suggestions
 from opspilot.sessions import Identity, metadata
@@ -178,16 +178,43 @@ class GapTests(unittest.IsolatedAsyncioTestCase):
                         response.raise_for_status()
                         self.assertEqual(len(calls), 2)
 
+    async def test_unaligned_legacy_gaps_do_not_hide_new_entries(self):
+        from opspilot.presentation import visible_gaps
+
+        for codes in (["interrupted"], ["interrupted", "pool", "metric"]):
+            with self.subTest(codes=codes):
+                report = await investigate(snapshots(50), diagnosis_id="gap")
+                report.gaps = ["旧记录一", "旧记录二"]
+                report.gap_codes = codes
+                report.record_gap("pool", "调查中断样式的普通缺口")
+                report.record_gap("interrupted", "隐藏的新中断")
+                restored = type(report).model_validate_json(report.model_dump_json())
+                self.assertEqual(
+                    visible_gaps(restored),
+                    [
+                        ("legacy", "旧记录一"),
+                        ("legacy", "旧记录二"),
+                        ("pool", "调查中断样式的普通缺口"),
+                    ],
+                )
+
     async def test_gap_filtering_uses_codes_and_reads_old_snapshots(self):
+        from opspilot.diagnosis import replay as legacy
         from opspilot.diagnosis.models import DiagnosisTarget, Report
-        from opspilot.diagnosis.replay import Report as OldReport
         from opspilot.notifications.presentation import gaps
 
-        self.assertIs(OldReport, Report)
-        self.assertIs(Replay, DiagnosisTarget)
+        self.assertIs(legacy.Report, Report)
+        self.assertIs(legacy.Replay, DiagnosisTarget)
+        self.assertIs(legacy.Snapshot, Snapshot)
+        self.assertIs(legacy.Window, Window)
         report = await investigate(snapshots(50), diagnosis_id="gap")
         report.record_gap("interrupted", "新中断文案")
         report.record_gap("pool", "调查中断样式的普通缺口")
         self.assertEqual(gaps(report), ["调查中断样式的普通缺口"])
         old = report.model_dump_json(exclude={"gap_codes", "gap_kinds"})
-        self.assertEqual(OldReport.model_validate_json(old).gaps, report.gaps)
+        restored = legacy.Report.model_validate_json(old)
+        self.assertEqual(restored.gaps, report.gaps)
+        # Historical snapshots only carry display text, so they use the old prefixes.
+        restored.gaps = ["调查中断，请人工复核检查点", "连接池缺少可复核证据"]
+        self.assertEqual(gaps(restored), ["连接池缺少可复核证据"])
+        self.assertEqual(restored.gap_codes, [])

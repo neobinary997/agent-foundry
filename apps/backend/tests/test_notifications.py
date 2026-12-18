@@ -3,7 +3,8 @@ import tempfile
 import unittest
 
 import httpx
-from opspilot.diagnosis.replay import Window, replay
+from opspilot.diagnosis.models import Window
+from opspilot.diagnosis.replay import replay
 from opspilot.diagnosis.report import Finding, VerifiedEvidence
 from opspilot.notifications.dispatch import Feishu, Notice, Notifications
 from opspilot.sessions import Identity, create_app, metadata

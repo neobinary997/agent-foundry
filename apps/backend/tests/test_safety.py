@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 from opspilot.diagnosis.approval import Simulation
 from opspilot.diagnosis.investigate import investigate, query
-from opspilot.diagnosis.replay import Replay
+from opspilot.diagnosis.models import Replay
 from opspilot.runtime import Call, Decision, Limits, MemoryStore
 
 

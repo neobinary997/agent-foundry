@@ -5,7 +5,8 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from opspilot.diagnosis.investigate import investigate
-from opspilot.diagnosis.replay import Replay, Snapshot, replay
+from opspilot.diagnosis.models import Replay, Snapshot
+from opspilot.diagnosis.replay import replay
 from opspilot.queue import DiagnosisQueue, Entry, LeaseLost, Settings, metadata
 from opspilot.queue.worker import WorkerStore, execute, recover_report
 from opspilot.runtime import Call, Limits, Observation, Result, State, Task
@@ -49,6 +50,45 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
 
     async def diagnose(self, store):
         return await replay(self.pair, diagnosis_id="d", store=store)
+
+    async def test_live_sources_share_target_and_windows(self):
+        from opspilot.catalog import Catalog, Service, Target
+        from opspilot.diagnosis.investigate import offline
+        from opspilot.queue.worker import manual_runner, run_diagnosis, run_manual
+
+        target = Target(service="billing", environment="test", instance="billing-1")
+        catalog = Catalog(entries=(Service(target=target, receiver="finance"),))
+        pair = self.pair.model_copy(update={"target": target})
+        windows = []
+        collected = []
+
+        async def load(window):
+            windows.append((window.target, window.start, window.end))
+            return pair.baseline if window.start == pair.baseline.start else pair.incident
+
+        job = self.queue.claim("alerts")
+        await run_diagnosis(
+            self.queue,
+            job,
+            pair,
+            offline,
+            load,
+            lambda: collected.append("collect"),
+            catalog=catalog,
+        )
+        expected = [(pair.target, row.start, row.end) for row in (pair.baseline, pair.incident)]
+        self.assertEqual(self.queue.get(job.diagnosis_id).status, "completed")
+        self.assertCountEqual(windows, expected)
+        self.assertEqual(collected, ["collect"])
+        for live in (True, False):
+            windows.clear()
+            key = f"manual-{live}"
+            self.queue.enqueue(key, ["event"], manual=True)
+            job = self.queue.claim("manual", manual=True)
+            run = manual_runner(catalog, live, load, offline, None, None)
+            done = await run_manual(self.queue, job, pair, run)
+            self.assertEqual(done.status, "completed")
+            self.assertCountEqual(windows, expected if live else [])
 
     def snapshot(self, key="d"):
         return State(

@@ -261,8 +261,17 @@ class Report(BaseModel):
     # Older JSON contains only display strings and the subset of gaps with follow-up actions.
     gap_codes: list[GapCode] = Field(default_factory=list)
 
+    def _aligned_codes(self) -> list[GapCode]:
+        # A missing position cannot be inferred from historical display text.
+        if len(self.gap_codes) != len(self.gaps):
+            return ["legacy"] * len(self.gaps)
+        return self.gap_codes
+
+    def gap_entries(self) -> list[tuple[GapCode, str]]:
+        return list(zip(self._aligned_codes(), self.gaps, strict=True))
+
     def record_gap(self, code: GapCode, message: str) -> None:
-        self.gap_codes.extend(["legacy"] * (len(self.gaps) - len(self.gap_codes)))
+        self.gap_codes = self._aligned_codes()
         self.gap_codes.append(code)
         self.gaps.append(message)
 

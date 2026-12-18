@@ -6,7 +6,7 @@ from unittest.mock import patch
 import httpx
 from opspilot.diagnosis import lab
 from opspilot.diagnosis.investigate import investigate
-from opspilot.diagnosis.replay import Replay, Snapshot
+from opspilot.diagnosis.models import Replay, Snapshot
 
 START = datetime(2026, 12, 18, tzinfo=UTC)
 MINUTE = timedelta(minutes=1)

@@ -88,6 +88,22 @@ async def execute(
         await asyncio.gather(work, heartbeat, return_exceptions=True)
 
 
+def _live_source(
+    pair: Replay,
+    loader: Callable[[Window], Awaitable[Snapshot]],
+    on_collect: Callable[[], None] | None = None,
+) -> Callable[[Phase], Awaitable[Snapshot]]:
+    async def source(phase: Phase) -> Snapshot:
+        nonlocal on_collect
+        if on_collect is not None:
+            callback, on_collect = on_collect, None
+            await run_sync(callback)
+        row = pair.baseline if phase == "baseline" else pair.incident
+        return await loader(ScopedWindow(target=pair.target, start=row.start, end=row.end))
+
+    return source
+
+
 async def run_diagnosis(
     queue: DiagnosisQueue,
     claimed: Job,
@@ -98,22 +114,13 @@ async def run_diagnosis(
     catalog: Catalog = DEFAULT_CATALOG,
 ) -> None:
     key = claimed.diagnosis_id
-    first = True
-
-    async def source(phase: Phase) -> Snapshot:
-        nonlocal first
-        if first:
-            first = False
-            await run_sync(on_collect)
-        row = pair.baseline if phase == "baseline" else pair.incident
-        return await loader(ScopedWindow(target=pair.target, start=row.start, end=row.end))
 
     async def diagnose(store: CheckpointStore) -> Report:
         return await investigate(
             pair,
             diagnosis_id=key,
             store=store,
-            loader=source,
+            loader=_live_source(pair, loader, on_collect),
             model=model,
             catalog=catalog,
             limits=claimed.limits,
@@ -142,17 +149,18 @@ async def recover_report(item: Job, pair: Replay, catalog: Catalog = DEFAULT_CAT
                 return await finish(pair, state, live=True, catalog=catalog)
         except IncompatibleCheckpoint:
             reason = "incompatible_checkpoint"
-    return Report(
+    report = Report(
         diagnosis_id=item.diagnosis_id,
         target=pair.target,
         execution_status="timeout" if reason in ("deadline", "time_exhausted") else "failed",
         stop_reason=reason,
         outcome="调查失败",
         evidence=[],
-        gaps=["调查中断，请人工复核检查点"],
-        gap_codes=["interrupted"],
+        gaps=[],
         summary="调查中断，请人工复核已保存证据。",
     )
+    report.record_gap("interrupted", "调查中断，请人工复核检查点")
+    return report
 
 
 class Diagnose(Protocol):
@@ -168,17 +176,13 @@ def manual_runner(
     can_generate: Callable[[], bool] | None,
 ) -> Diagnose:
     async def run(pair: Replay, *, diagnosis_id: str, store: WorkerStore) -> Report:
-        async def source(phase: Phase) -> Snapshot:
-            row = pair.baseline if phase == "baseline" else pair.incident
-            return await loader(ScopedWindow(target=pair.target, start=row.start, end=row.end))
-
         return await investigate(
             pair,
             diagnosis_id=diagnosis_id,
             store=store,
             catalog=catalog,
             limits=store.limits,
-            loader=source if live_lab else None,
+            loader=_live_source(pair, loader) if live_lab else None,
             model=model,
             propose=propose,
             can_generate=can_generate,

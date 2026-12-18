@@ -11,7 +11,7 @@ from uuid import uuid4
 from opspilot import queue
 from opspilot.alerts import Alert
 from opspilot.alerts.pipeline import Coordinator, Pipeline, Timeline
-from opspilot.diagnosis.replay import Snapshot
+from opspilot.diagnosis.models import Snapshot
 from opspilot.notifications.dispatch import Delivery
 from opspilot.sessions import metadata
 from opspilot.sessions.storage import Diagnosis
@@ -100,7 +100,8 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
             return list(db.scalars(select(Timeline.action).order_by(Timeline.sequence)))
 
     async def test_manual_and_alerts_share_capacity_and_order(self):
-        from opspilot.diagnosis.replay import Replay, replay
+        from opspilot.diagnosis.models import Replay
+        from opspilot.diagnosis.replay import replay
         from opspilot.sessions import Identity, SessionService, Start
 
         entered, resume = asyncio.Event(), asyncio.Event()

@@ -1,9 +1,9 @@
 import unittest
 from pathlib import Path
 
+from opspilot.diagnosis.models import Replay, Snapshot
 from opspilot.diagnosis.pool import PoolThresholds, assess_pool
 from opspilot.diagnosis.readonly import ReadOnlyTools
-from opspilot.diagnosis.replay import Replay, Snapshot
 
 BASE = {"service": "orders", "window": "incident"}
 LOG = {**BASE, "event_type": "pool", "limit": 1}

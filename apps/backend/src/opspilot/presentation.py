@@ -87,8 +87,8 @@ GAP_LABELS = {
 
 def visible_gaps(report: Report) -> list[tuple[str, str]]:
     visible = []
-    for i, gap in enumerate(report.gaps):
-        code: str = report.gap_codes[i] if len(report.gap_codes) == len(report.gaps) else "legacy"
+    for kind, gap in report.gap_entries():
+        code: str = kind
         if code == "legacy":
             # Only untyped historical records need the old display conventions.
             if gap.startswith("调查中断") or (

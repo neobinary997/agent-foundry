@@ -13,7 +13,7 @@ from opspilot import queue
 from opspilot.bootstrap import build_app
 from opspilot.config import Settings, read_settings
 from opspilot.diagnosis.investigate import investigate, query
-from opspilot.diagnosis.replay import Replay
+from opspilot.diagnosis.models import Replay
 from opspilot.notifications.dispatch import Card
 from opspilot.notifications.feishu import DevelopmentBot
 from opspilot.sessions import metadata
