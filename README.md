@@ -14,7 +14,7 @@ OpsPilot 帮助缺乏排障经验的后端开发者回答第一个问题：“�
 
 **首版目标**是让新手找到正确排查方向的中位耗时比自行查看监控和日志降低至少 50%，同时准确率不下降。[评测方案](docs/evaluation.md)区分产品验收和技术对照实验，当前尚无实测结果。
 
-**当前阶段：方案设计中，尚无可运行版本。** 第一项工作是 [复现连接池耗尽](https://github.com/neobinary997/OpsPilot/issues/1)。
+**当前阶段：方案设计中，尚无可运行版本。** 可从 [复现三类故障](https://github.com/neobinary997/OpsPilot/issues/1) 开始，其他可并行任务见[开发路线图](#开发路线图)。
 
 [查看未完成任务](https://github.com/neobinary997/OpsPilot/issues?q=is%3Aissue%20is%3Aopen%20sort%3Acreated-asc) · [查看已完成任务](https://github.com/neobinary997/OpsPilot/issues?q=is%3Aissue%20is%3Aclosed) · [技术设计与流程图](docs/architecture.md) · [评测方案](docs/evaluation.md)
 
@@ -34,19 +34,25 @@ OpsPilot 帮助缺乏排障经验的后端开发者回答第一个问题：“�
 
 ## 开发路线图
 
-原有核心诊断计划估算 4～6 周。先跑通 01、02，随后打通 P0 告警接入、飞书推送和只读报告页，再交付 P1 群内交互和 P2 完整工作台。新增联调时间单独评估。03～05 按依赖推进，06 负责最终联合验收。
+**#1、#10、#11 可并行启动。** P0 先让告警自动触发诊断，再验证新手排查效率。P1 增加飞书交互并评估案例检索，P2 完成 Web 工作台和联合验收。
 
-| 阶段 | GitHub 任务 | 完成标志 |
-| --- | --- | --- |
-| 01 | [复现故障](https://github.com/neobinary997/OpsPilot/issues/1) | 能对比正常、故障、恢复三个时间窗 |
-| 02 | [只读工具与 Agent](https://github.com/neobinary997/OpsPilot/issues/2) | 能生成带证据的报告，缺数据时说明原因 |
-| P0 | [主动告警](https://github.com/neobinary997/OpsPilot/issues/9) | 无人提问也能诊断，飞书推送摘要和授权报告链接，恢复后仍可复核 |
-| P1 | [飞书机器人](https://github.com/neobinary997/OpsPilot/issues/8) | 群聊提问、卡片追问、重新诊断、网页接续 |
-| P2 | [完整 Web 工作台](https://github.com/neobinary997/OpsPilot/issues/7) | 可从历史会话复核和导出报告 |
-| 03 | [故障案例检索](https://github.com/neobinary997/OpsPilot/issues/3) | 可切换检索并检查引用，能识别相似反例 |
-| 04 | [调用限制与模拟审批](https://github.com/neobinary997/OpsPilot/issues/4) | 超时能停止，重复审批不产生重复动作 |
-| 05 | [对照评测](https://github.com/neobinary997/OpsPilot/issues/5) | 五类样本、三种方案，逐例保留结果和误判分析 |
-| 06 | [演示与复现](https://github.com/neobinary997/OpsPilot/issues/6) | 三条使用路径通过验收，网页可看报告和截图，新环境可复现 |
+| 优先级 | GitHub 任务 | 前置任务 | 完成标志 |
+| --- | --- | --- | --- |
+| P0 | [#1 搭建订单服务与三类可复现故障](https://github.com/neobinary997/OpsPilot/issues/1) | 无 | 复现三类故障，对比正常、故障和恢复窗口 |
+| P0 | [#10 告警事件去重、聚合与诊断冷却](https://github.com/neobinary997/OpsPilot/issues/10) | 无 | 重复告警不重复诊断，关联事件按策略合并 |
+| P0 | [#11 PostgreSQL 诊断队列、优先调度与故障接管](https://github.com/neobinary997/OpsPilot/issues/11) | 无 | 验证优先级、排队超时、重启恢复和接管 |
+| P0 | [#2 实现只读取证、规则校验与可复核诊断报告](https://github.com/neobinary997/OpsPilot/issues/2) | #1 | 结论可追溯，证据不足时拒绝归因 |
+| P0 | [#13 SQL 指纹、耗时直方图与退化判定](https://github.com/neobinary997/OpsPilot/issues/13) | #1 | 区分单次慢查询与相对基线退化 |
+| P0 | [#4 诊断安全边界、调用预算与降级验证](https://github.com/neobinary997/OpsPilot/issues/4) | #2 | 限制只读权限与调用预算，验证失败降级 |
+| P0 | [#12 飞书主动通知与最小授权 Web 报告页](https://github.com/neobinary997/OpsPilot/issues/12) | #2 | 启动即发卡片，原卡更新，报告逐次鉴权 |
+| P0 | [#9 告警触发只读诊断、飞书推送与恢复跟踪联调](https://github.com/neobinary997/OpsPilot/issues/9) | #1、#2、#4、#10、#11、#12、#13 | 无需提问即可收到报告，恢复后仍能复核 |
+| P0 | [#5 验证新手排查效率与诊断可靠性，分阶段完成技术对照](https://github.com/neobinary997/OpsPilot/issues/5) | #9 | 新手找到正确方向的中位耗时降低至少 50%，准确率不下降 |
+| P1 | [#3 可关闭的故障案例检索与增益验证](https://github.com/neobinary997/OpsPilot/issues/3) | #2 | 对照开启与关闭检索的收益和误导风险 |
+| P1 | [#8 飞书群提问、继续追问与重新诊断](https://github.com/neobinary997/OpsPilot/issues/8) | #9 | 追问沿用上下文，重新诊断保留原报告 |
+| P2 | [#7 完整 Web 工作台、跨端追问与报告导出](https://github.com/neobinary997/OpsPilot/issues/7) | #8 | 跨端复核同一会话，导出脱敏报告 |
+| P2 | [#6 三种入口联合验收与跨设备复现](https://github.com/neobinary997/OpsPilot/issues/6) | #5、#7、#8、#9、#3 | 在干净环境复现三条路径，附截图和失败案例 |
+
+#4 的模拟审批留待后续，不阻塞 P0。#5 在 P0 比较固定流程与只读 Agent，P1 随 #3 补充检索对照，P2 随 #7 验证三种入口。
 
 ## 换设备后如何接着做
 
