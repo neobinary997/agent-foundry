@@ -10,7 +10,9 @@ from pydantic import AwareDatetime, NonNegativeInt, model_validator
 from opspilot.runtime.state import Value
 
 from .causes import DEFAULTS, Distribution, Thresholds, compare_sql
+from .readonly import ToolEvidence
 from .replay import Window
+from .report import Finding, VerifiedEvidence
 
 
 class Histogram(Value):
@@ -88,3 +90,60 @@ def assess_sql(
         slow=slow,
         relative=compare_sql(baseline, incident, thresholds),
     )
+
+
+def sql_findings(
+    diagnosis_id: str,
+    window: Window,
+    items: dict[str, ToolEvidence],
+    thresholds: Thresholds = DEFAULTS,
+) -> tuple[Finding, ...]:
+    def samples(item: ToolEvidence | None, expected: Window) -> dict[str, Distribution]:
+        if (
+            not item
+            or item.status != "success"
+            or item.diagnosis_id != diagnosis_id
+            or item.source != "query_metrics"
+            or item.window != expected
+            or item.phase != ("incident" if expected == window else "baseline")
+        ):
+            return {}
+        values = item.values.get("sql_p95")
+        if not isinstance(values, list):
+            return {}
+        distributions = [Distribution.model_validate(v) for v in values]
+        return {d.fingerprint: d for d in distributions if d.fingerprint != "other"}
+
+    baseline = items.get("baseline")
+    incident = items.get("incident")
+    if not incident:
+        return ()
+    start = window.start - (window.end - window.start)
+    prior = samples(baseline, Window(start=start, end=window.start))
+    findings = []
+    for key, after in samples(incident, window).items():
+        before = prior.get(key, Distribution(fingerprint=key, count=0, p95_ms=0))
+        result = compare_sql(before, after, thresholds)
+        if result is None:
+            continue
+        refs = []
+        for source, sample in ((baseline, before), (incident, after)):
+            if source and sample.count:
+                refs.append(
+                    VerifiedEvidence(
+                        diagnosis_id=diagnosis_id,
+                        evidence_id=source.evidence_id,
+                        summary=source.summary,
+                    )
+                )
+        findings.append(
+            Finding(
+                conclusion=f"SQL {key} {result}（P95 桶上界 {before.p95_ms:g} → {after.p95_ms:g} ms）"
+                if before.count
+                else f"SQL {key} {result}",
+                status="已确认" if result == "SQL 性能退化" else "待核实",
+                evidence=tuple(refs),
+                actions=("check_sql",),
+            )
+        )
+    return tuple(findings)

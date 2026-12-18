@@ -161,6 +161,16 @@ class ReadOnlyTools:
         for metric in ("acquire", "sql", "downstream"):
             if isinstance(stats := values.get(metric), dict):
                 values[metric] = {k: v for k, v in stats.items() if k in ("count", "mean_ms")}
+        if (
+            isinstance(query, MetricsQuery)
+            and query.metric_set == "basic"
+            and snapshot.sql_p95
+            and (not error or self.loader)
+        ):
+            values["sql_p95"] = [p.model_dump(mode="json") for p in snapshot.sql_p95]
+            if error:
+                values["request_status"] = error
+                error = None
         status: Literal["success", "empty", "timeout", "denied"] = error or (
             "success" if values else "empty"
         )
@@ -169,7 +179,9 @@ class ReadOnlyTools:
             evidence_id=uuid4().hex,
             source=name,
             origin=(
-                "prometheus"
+                "loki+prometheus"
+                if "sql_p95" in values
+                else "prometheus"
                 if name == "inspect_pool"
                 or isinstance(query, MetricsQuery)
                 and query.metric_set in ("acquire", "sql", "downstream")

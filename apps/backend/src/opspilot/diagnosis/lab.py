@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import os
 from datetime import datetime, timedelta
 from itertools import pairwise
 from typing import Literal
@@ -10,12 +11,12 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, JsonValue
 
-from .replay import Snapshot, Window, safe_event
+from .replay import Snapshot, SqlPercentile, Window, safe_event
 
 LOG_LIMIT = 2000
 SELECTOR = (
     '{job="orders",node="orders-1",__name__=~"hikaricp_connections_(active|max|pending|timeout_total)'
-    '|orders_(acquire|sql|downstream)_seconds_(count|sum)"}'
+    '|orders_(acquire|sql|downstream)_seconds_(count|sum)|orders_sql_seconds_bucket"}'
 )
 type Failure = Literal["timeout", "denied", "empty"]
 
@@ -25,10 +26,27 @@ class Series(BaseModel):
     values: list[tuple[float, float]]
 
 
+def sql_percentile(fingerprint: str, buckets: dict[float, int]) -> SqlPercentile | None:
+    # Prometheus buckets are cumulative across le, even after differencing over time.
+    # Do not invent a percentile when the rank is in the unbounded tail.
+    count = buckets.get(math.inf, 0)
+    if not count:
+        return None
+    ordered = sorted(buckets.items())
+    if any(a[1] > b[1] for a, b in pairwise(ordered)):
+        return None
+    rank = math.ceil(count * 0.95)
+    upper = next(le for le, n in ordered if n >= rank)
+    if not math.isfinite(upper):
+        return None
+    return SqlPercentile(fingerprint=fingerprint, count=count, p95_ms=upper * 1000)
+
+
 def apply_series(row: Snapshot, data: object) -> None:
     if not isinstance(data, list):
         raise TypeError("expected Prometheus matrix")
     counters: dict[str, float] = {}
+    buckets: dict[str, dict[float, int]] = {}
     for raw in data:
         series = Series.model_validate(raw)
         name = series.metric["__name__"]
@@ -47,7 +65,15 @@ def apply_series(row: Snapshot, data: object) -> None:
         elif len(points) >= 2:
             # A restarted counter resumes at zero. Never extrapolate to window edges.
             delta = sum(b - a if b >= a else b for a, b in pairwise(points))
+            if name == "orders_sql_seconds_bucket":
+                fingerprint = series.metric["fingerprint"]
+                if fingerprint != "other" and delta.is_integer():
+                    bound = float(series.metric["le"])
+                    bins = buckets.setdefault(fingerprint, {})
+                    bins[bound] = bins.get(bound, 0) + int(delta)
+                continue
             counters[name] = counters.get(name, 0) + delta
+    row.sql_p95 = [p for key, bins in sorted(buckets.items()) if (p := sql_percentile(key, bins))]
     row.timeouts = counters.get("hikaricp_connections_timeout_total")
     for metric in ("acquire", "sql", "downstream"):
         prefix = f"orders_{metric}_seconds_"
@@ -109,12 +135,15 @@ async def load(window: Window) -> Snapshot:
     duration = window.end - window.start
     if duration > timedelta(hours=1):
         raise ValueError("lab window exceeds one hour")
+    port = os.environ.get("OPSPILOT_LAB_PROMETHEUS_PORT", "19090")
+    if port not in ("19090", "29090"):
+        raise ValueError("unsupported lab Prometheus port")
     row = Snapshot.model_validate(window.model_dump())
     async with httpx.AsyncClient(trust_env=False, timeout=4) as client:
         (matrix, prom_error), (streams, log_error) = await asyncio.gather(
             fetch(
                 client,
-                "http://127.0.0.1:19090/api/v1/query",
+                f"http://127.0.0.1:{port}/api/v1/query",
                 {
                     "query": f"{SELECTOR}[{math.ceil(duration.total_seconds())}s]",
                     "time": str(window.end.timestamp()),

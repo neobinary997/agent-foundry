@@ -141,6 +141,8 @@ class Lifecycle:
             return []
         self.received[key] = alert
         job = self.investigations[self.owners[key]] if previous else self._match(alert, rule, now)
+        if job and job.phase == "cancelled":
+            job = None
         parent = None
         if job and job.finished:
             upgraded = alert.severity == "critical" and job.severity != "critical"

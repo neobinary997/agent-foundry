@@ -28,6 +28,7 @@ from .pool import assess_pool
 from .readonly import QUERIES, PoolQuery, ReadOnlyTools, ToolEvidence
 from .replay import Phase, Replay, Report, Snapshot, Window, collect, render
 from .report import Finding, LockedReport, Propose, VerifiedEvidence, render_report
+from .sql import sql_findings
 
 
 def query(key: str) -> Call:
@@ -111,7 +112,9 @@ def evaluate(task: Task, items: dict[str, ToolEvidence]) -> tuple[Finding, ...]:
             ),
             actions=("check_sql", "check_pool"),
         )
-    return analyze_causes(task.diagnosis_id, window, evidence, finding)
+    return sql_findings(task.diagnosis_id, window, items) + analyze_causes(
+        task.diagnosis_id, window, evidence, finding
+    )
 
 
 def policy(ctx: Context, results: tuple[Result, ...]) -> Verdict:

@@ -62,6 +62,7 @@ class Job(BaseModel):
     calls_left: int = 8
     takeovers: int = 0
     progress: Progress | None = None
+    runtime_checkpoint: str | None = None
     report: dict[str, JsonValue] | None = None
     handoff_reason: str | None = None
 
@@ -153,6 +154,13 @@ class DiagnosisQueue:
         if not events or not key:
             raise ValueError("Diagnosis and events are required")
         with self._transaction() as (db, now):
+            existing = db.scalar(select(Entry).where(Entry.diagnosis_id == key))
+            if existing is not None:
+                current = Job.model_validate(existing.payload)
+                current.expire(now)
+                if current.status == "handoff":
+                    existing.save(db, current)
+                return current
             job = Job(
                 diagnosis_id=key,
                 events=dict.fromkeys(events),
@@ -242,16 +250,18 @@ class DiagnosisQueue:
                 active.append((entry, job))
         return active
 
-    def handoffs(self) -> list[Job]:
-        """Durable manual notification outbox, keyed by diagnosis ID."""
+    def jobs(self, *statuses: str) -> list[Job]:
+        """Reconcile expiry before returning jobs in original enqueue order."""
         with self._transaction() as (db, now):
             self._sweep(db, now)
-            return [
-                Job.model_validate(row.payload)
-                for row in db.scalars(
-                    select(Entry).where(Entry.status == "handoff").order_by(Entry.sequence)
-                )
-            ]
+            query = select(Entry).order_by(Entry.sequence)
+            if statuses:
+                query = query.where(Entry.status.in_(statuses))
+            return [Job.model_validate(row.payload) for row in db.scalars(query)]
+
+    def handoffs(self) -> list[Job]:
+        """Durable manual notification outbox, keyed by diagnosis ID."""
+        return self.jobs("handoff")
 
     def get(self, key: str) -> Job:
         with self._transaction() as (db, now):

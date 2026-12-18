@@ -47,7 +47,7 @@ class TestBot(Feishu):
         )
 
 
-def viewer(app: FastAPI, key: str, password: str) -> FastAPI:
+def viewer(app: FastAPI, key: str, password: str, base: str = BASE) -> FastAPI:
     # Only the report page is exposed to the local browser. The API remains in-process.
     local = FastAPI(openapi_url=None)
     login = HTTPBasic()
@@ -56,11 +56,11 @@ def viewer(app: FastAPI, key: str, password: str) -> FastAPI:
     async def show(
         diagnosis_id: str, request: Request, auth: Annotated[HTTPBasicCredentials, Depends(login)]
     ):
-        if request.headers.get("host") != urlsplit(BASE).netloc:
+        if request.headers.get("host") != urlsplit(base).netloc:
             raise HTTPException(403)
         if auth.username != "demo" or not secrets.compare_digest(auth.password, password):
             raise HTTPException(401, headers={"WWW-Authenticate": "Basic"})
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE) as api:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=base) as api:
             page = await api.get(
                 f"/reports/{diagnosis_id}", headers={"Authorization": f"Bearer {key}"}
             )

@@ -79,7 +79,14 @@ def safe_event(event: dict[str, JsonValue]) -> dict[str, JsonValue]:
     }
 
 
+class SqlPercentile(BaseModel):
+    fingerprint: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,128}$")
+    count: int = Field(ge=0, strict=True)
+    p95_ms: float = Field(ge=0, allow_inf_nan=False)
+
+
 class Snapshot(Window):
+    sql_p95: list[SqlPercentile] = Field(default_factory=list, max_length=1000)
     tool_errors: dict[str, Literal["timeout", "denied", "empty"]] = Field(default_factory=dict)
     max: float | None = None
     active: float | None = None
