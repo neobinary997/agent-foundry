@@ -18,6 +18,46 @@ OpsPilot 帮助缺乏排障经验的后端开发者回答第一个问题：“�
 
 [查看未完成任务](https://github.com/neobinary997/OpsPilot/issues?q=is%3Aissue%20is%3Aopen%20sort%3Acreated-asc) · [查看已完成任务](https://github.com/neobinary997/OpsPilot/issues?q=is%3Aissue%20is%3Aclosed) · [技术设计与流程图](docs/architecture.md) · [评测方案](docs/evaluation.md)
 
+## 启动本机诊断服务
+
+先启动 [orders 实验环境](docs/evaluation.md#开发快照实测) 和本机 PostgreSQL 开发库 `queue11_dev`。在仓库根目录运行以下命令，已有配置文件会保留。
+
+```bash
+uv sync --locked --package opspilot
+docker port opspilot-queue-11-dev 5432
+cp -n .env.example .env
+```
+
+按 [.env.example](.env.example) 填写本机配置。进程环境变量优先于根目录 `.env`，未设置时使用模板中的默认值。配置变更后重启。请勿提交凭据或将其放进报告链接。
+
+| 配置 | 用途 |
+| --- | --- |
+| `DATABASE_URL` | 必填。将模板中的端口替换为上一步查到的本机端口。仅支持 127.0.0.1 上的 queue11_dev。首次启动创建缺失的 schema 和表，飞书开启使用 opspilot_dev，关闭使用 opspilot_local，两者的报告和队列独立保存。 |
+| `ALERT_WEBHOOK_SECRET`、`REPORT_ACCESS_TOKEN` | 必填。分别使用独立的随机值，至少 32 位可见 ASCII 字符，不含空格。前者验证告警来源，后者授权诊断 API 和报告访问。 |
+| `APP_BASE_URL` | 监听和报告链接共用的本机地址，默认 http://127.0.0.1:18090，仅可调整端口。 |
+| `PROMETHEUS_URL`、`LOKI_URL` | 默认使用本机 19090、13100 端口。旁路告警实验可将 Prometheus 切换为 http://127.0.0.1:29090。 |
+| `LLM_MODE` | 默认 offline，执行固定检查。切换为 openai 时必须填 `LLM_API_KEY`、`LLM_BASE_URL`（如 https://example.org/v1）和 `LLM_MODEL`。模型须支持 Chat Completions 工具调用及用量统计。仅本机可用 HTTP。单次请求超时 `LLM_TIMEOUT` 默认 30 秒，仍受诊断总预算限制。 |
+| `FEISHU_ENABLED` | 默认 false，仅本地记录通知。开启需填 `FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`FEISHU_CHAT_ID`。仅使用已授权、已添加机器人的开发测试群，应用须有发消息和更新卡片权限。 |
+
+确认模型供应方可接收脱敏开发证据后再开启真实调用。每个开发库只运行一个服务进程。
+
+```bash
+uv run --package opspilot python -m opspilot
+# 在另一个终端检查服务及数据库
+curl -fsS http://127.0.0.1:18090/ready
+```
+
+按 Ctrl+C 停止服务。就绪检查不产生模型费用。打开本机 [API 文档](http://127.0.0.1:18090/docs)，使用报告令牌作为 Bearer 凭据。向 `POST /diagnoses` 提交 orders、唯一 request_id、event_id 和 pair。baseline 与 incident 只填写相邻等长的 start、end 时间窗，各不超过一小时。用返回的 diagnosis_id 打开 `/reports/{diagnosis_id}`，浏览器用户名为 `developer`，密码为报告令牌。飞书链接仅可在运行服务的电脑上打开。
+
+**验证告警联调**。在已有实验环境旁启动 [旁路 Alertmanager](lab/compose.alerting.yaml)。将 `ALERT_WEBHOOK_TOKEN_FILE` 指向仅含同一告警密钥、容器可读的本机文件，沿用 18090 端口。不要同时运行占用该端口的 active 演练脚本。
+
+```bash
+docker compose --env-file /dev/null -f lab/compose.alerting.yaml up -d --pull never --no-build
+uv run python -c 'from lab.loadtest.replay import window; [window(mode, False, 12) for mode in ("normal", "hold", "recovery")]'
+```
+
+确认实验服务有订单流量，旁路 Prometheus 已完成抓取。核对 `POST /webhooks/alertmanager` 的 firing、enqueue、started、collect、report 和 recover 记录，确认测试群原卡片更新及授权报告可读。按诊断编号统计 `model request` 和 `model response`，记录模型名、调用次数和工具执行轨迹。报告出现降级提示或 trace 含 fallback 时单独计分。关闭旁路可用 `docker compose --env-file /dev/null -f lab/compose.alerting.yaml stop`。离线回放仍可独立运行 `uv run --package opspilot python -m evals.runners.runtime`。
+
 ## 最终用起来是什么样
 
 **[跟着值班工程师走一遍：订单详情变慢，要不要扩连接池？](docs/product-story.md)**

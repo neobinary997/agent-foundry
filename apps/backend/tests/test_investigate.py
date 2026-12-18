@@ -20,6 +20,28 @@ def decision(*keys):
 
 
 class InvestigationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reserve_budget_for_slow_sql(self):
+        extras = [
+            query("incident").model_copy(
+                update={
+                    "id": metric,
+                    "arguments": {**query("incident").arguments, "metric_set": metric},
+                }
+            )
+            for metric in ("requests", "error_rate", "p99_ms")
+        ]
+        batch = Decision(
+            calls=(query("pool"), query("pool_logs"), *extras, query("downstream")),
+            input_tokens=1347,
+            output_tokens=589,
+        )
+        model = AsyncMock(side_effect=[batch, decision("slow_sql")])
+        report = await investigate(sample(), diagnosis_id="d", model=model)
+        self.assertEqual(report.execution_status, "completed")
+        self.assertEqual(report.stop_reason, "evidence_sufficient")
+        self.assertTrue(any(e.call_id == "slow_sql" for e in report.trace))
+        self.assertFalse(any("需补查连接池、SQL" in gap for gap in report.gaps))
+
     async def test_different_signals(self):
         for index, first in ((1, "pool"), (7, "downstream")):
             report = await investigate(sample(index), diagnosis_id="d")
@@ -66,6 +88,7 @@ class InvestigationTests(unittest.IsolatedAsyncioTestCase):
         )
         limited = await investigate(sample(), diagnosis_id="d", limits=Limits(calls=3))
         self.assertEqual(limited.stop_reason, "budget_exhausted")
+        self.assertEqual(limited.execution_status, "partial")
         self.assertEqual(limited.outcome, "已定位阻塞点")
         self.assertFalse(any(e.kind == "fallback" for e in limited.trace))
 

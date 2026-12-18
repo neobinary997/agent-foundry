@@ -1,0 +1,103 @@
+"""Compose one local API and a single durable alert coordinator."""
+
+from contextlib import AsyncExitStack
+from functools import partial
+
+import httpx
+from fastapi import FastAPI, HTTPException
+from openai import AsyncOpenAI
+from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.schema import CreateSchema
+
+from . import queue
+from .alerts.pipeline import Pipeline, create_app
+from .config import Settings
+from .diagnosis.investigate import offline
+from .diagnosis.lab import load
+from .llm import OpenAIModel
+from .notifications.dispatch import Card, DeliveryError, Transport
+from .notifications.feishu import DevelopmentBot
+from .runtime.loop import Model
+from .sessions import Identity, metadata
+
+
+class LocalOnly:
+    def send(self, key: str, message_id: str | None, card: Card) -> str:
+        return f"local-{key}"
+
+
+def database(settings: Settings, stack: AsyncExitStack) -> Engine:
+    # Separate offline delivery IDs from live cards across restarts.
+    schema = "opspilot_dev" if settings.feishu_enabled else "opspilot_local"
+    engine = create_engine(
+        settings.database_url.get_secret_value(),
+        execution_options={"schema_translate_map": {None: schema}},
+        hide_parameters=True,
+        pool_pre_ping=True,
+        connect_args={"connect_timeout": 5},
+    )
+    stack.callback(engine.dispose)
+    try:
+        with engine.begin() as connection:
+            connection.execute(CreateSchema(schema, if_not_exists=True))
+            metadata.create_all(connection)
+            queue.metadata.create_all(connection)
+    except SQLAlchemyError:
+        raise RuntimeError("DATABASE_URL: cannot initialize development database") from None
+    return engine
+
+
+async def build_app(settings: Settings, stack: AsyncExitStack) -> FastAPI:
+    engine = database(settings, stack)
+    model: Model = offline
+    if settings.llm_mode == "openai":
+        http = await stack.enter_async_context(httpx.AsyncClient(trust_env=False))
+        client = AsyncOpenAI(
+            api_key=settings.llm_api_key.get_secret_value(),
+            base_url=settings.llm_base_url.get_secret_value(),
+            timeout=settings.llm_timeout,
+            http_client=http,
+            max_retries=0,
+        )
+        model = OpenAIModel(client, settings.llm_model)
+
+    transport: Transport = LocalOnly()
+    if settings.feishu_enabled:
+        session = stack.enter_context(
+            httpx.Client(base_url="https://open.feishu.cn", trust_env=False)
+        )
+        bot = DevelopmentBot(session, settings.feishu_chat_id.get_secret_value())
+        try:
+            bot.authorize(
+                settings.feishu_app_id.get_secret_value(),
+                settings.feishu_app_secret.get_secret_value(),
+            )
+        except (httpx.HTTPError, DeliveryError):
+            raise RuntimeError("FEISHU_APP_ID / FEISHU_APP_SECRET: authorization failed") from None
+        transport = bot
+    pipeline = Pipeline(
+        engine,
+        transport,
+        subject="developer",
+        base_url=settings.app_base_url,
+        model=model,
+        loader=partial(load, prometheus_url=settings.prometheus_url, loki_url=settings.loki_url),
+    )
+    identities = {
+        settings.report_access_token.get_secret_value(): Identity(
+            "developer", "local", frozenset({"orders"})
+        )
+    }
+    app = create_app(pipeline, settings.alert_webhook_secret.get_secret_value(), identities)
+
+    @app.get("/ready")
+    def ready() -> dict[str, str]:
+        try:
+            with engine.connect() as connection:
+                connection.execute(text("SELECT 1"))
+        except SQLAlchemyError:
+            raise HTTPException(503, "database unavailable") from None
+        return {"status": "ready", "model": settings.llm_mode}
+
+    return app

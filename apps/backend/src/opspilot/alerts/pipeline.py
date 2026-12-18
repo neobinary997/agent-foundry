@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
+from opspilot.api import diagnostic_app
 from opspilot.diagnosis.investigate import finish, investigate, offline
 from opspilot.diagnosis.lab import load
 from opspilot.diagnosis.replay import Phase, Replay, Report, Snapshot, Window
@@ -22,7 +23,6 @@ from opspilot.queue.worker import execute
 from opspilot.runtime import CheckpointStore, State
 from opspilot.runtime.loop import Model
 from opspilot.sessions import Identity
-from opspilot.sessions import create_app as sessions_app
 from opspilot.sessions.storage import Base, Conversation, Diagnosis
 
 from . import Alert, Investigation, Key, Lifecycle, Rule, Severity
@@ -360,7 +360,9 @@ class Pipeline:
 
 
 def create_app(pipeline: Pipeline, token: str, identities: Mapping[str, Identity]) -> FastAPI:
-    app = sessions_app(pipeline.engine, identities)
+    app = diagnostic_app(
+        pipeline.engine, identities, live_lab=True, model=pipeline.model, loader=pipeline.loader
+    )
     install(
         app,
         source="lab-alertmanager",

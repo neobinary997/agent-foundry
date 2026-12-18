@@ -10,10 +10,11 @@ from pydantic import Field, NonNegativeInt
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from opspilot.diagnosis.replay import METRICS, Replay, Report, Window
-from opspilot.diagnosis.report import ACTIONS
+from opspilot.diagnosis.replay import Replay, Report, Window
 from opspilot.runtime.state import Value
 from opspilot.sessions.storage import Base, Diagnosis
+
+from .presentation import TITLES, comparisons, gaps, interruption, period, pool_facts, suggestions
 
 
 class Notice(Value):
@@ -73,7 +74,10 @@ class Feishu:
         content = json.dumps(
             {
                 "config": {"update_multi": True},
-                "header": {"title": {"tag": "plain_text", "content": card.title}},
+                "header": {
+                    "template": "green" if card.title.startswith("已恢复") else "orange",
+                    "title": {"tag": "plain_text", "content": card.title},
+                },
                 "elements": elements,
             },
             ensure_ascii=False,
@@ -118,25 +122,30 @@ def _facts(report: Report) -> list[str]:
             if signal in finding.conclusion:
                 lines.append(f"{finding.status} · {signal}")
                 break
-    for item in report.evidence:
-        if item.phase == "incident" and item.metric in METRICS and item.status == "success":
-            lines.append(f"{METRICS[item.metric]}：{item.value}")
-    if report.gaps:
-        missing = [
-            name
-            for name in ("P99", "SQL", "连接", "下游", "基线")
-            if any(name in gap for gap in report.gaps)
+    lines.append("\n【关键指标】基线 → 故障窗")
+    lines.extend(f"{label}：{before} → {after}" for label, before, after in comparisons(report))
+    if facts := pool_facts(report):
+        lines.append(" · ".join(facts))
+    missing = gaps(report)
+    if missing:
+        # Only allowlisted descriptions can enter a group chat.
+        checks = [
+            label
+            for prefix, label in (
+                ("慢查询缺少", "慢 SQL 未核实"),
+                ("SQL", "SQL 数据不足"),
+                ("连接池缺少", "连接池数据不足"),
+                ("下游调用缺少", "下游调用数据不足"),
+                ("需核对同窗 SQL", "SQL 与连接占用的关系待核实"),
+                ("存在非 200", "需复核异常请求日志"),
+                ("基线", "基线不足"),
+            )
+            if any(g.startswith(prefix) for g in missing)
         ]
-        lines.append("证据缺口：" + ("、".join(missing) or "部分检查未完成"))
-    if report.execution_status != "completed":
-        reason = {
-            "deadline_exceeded": "超过调查期限",
-            "budget_exhausted": "执行预算耗尽",
-            "cancelled": "调查已取消",
-        }.get(report.stop_reason or "", "未完成必要采集")
-        lines.append(f"调查受阻：{reason}，业务原因仍需核实。请人工接手。")
-    suggestions = list(dict.fromkeys(ACTIONS[f.actions[0]] for f in report.findings))
-    lines.extend("建议：" + x for x in (suggestions or [ACTIONS["check_metrics"]]))
+        lines.append("\n【待核实】" + ("；".join(checks) or "请查看报告中的证据缺口"))
+    if warning := interruption(report):
+        lines.append(warning)
+    lines.extend("建议：" + x for x in suggestions(report))
     return lines
 
 
@@ -161,7 +170,7 @@ def _card(db: Session, row: Delivery, base_url: str) -> Card:
     lines = [
         f"orders · {event.severity} · {row.diagnosis_id}",
         f"影响范围：{scope}",
-        f"{event.window.start.isoformat()} 至 {event.window.end.isoformat()}",
+        f"北京时间 · {period(event.window)}",
     ]
     title = "正在排查"
     url = None
@@ -170,13 +179,10 @@ def _card(db: Session, row: Delivery, base_url: str) -> Card:
         lines.append("调查尚未启动，请人工接手并核对等待队列。")
     elif row.phase == "finished":
         report = _load_report(db, event)
-        title = {
-            "completed": "诊断完成",
-            "failed": "诊断失败",
-            "timeout": "诊断超时",
-            "cancelled": "诊断取消",
-        }[report.execution_status]
-        lines.extend(_facts(report))
+        title = TITLES[report.execution_status]
+        lines = ["【初诊结论】" + "\n".join(_facts(report)), "", lines[2], lines[0]]
+        if event.affected_requests is not None:
+            lines.append(f"影响范围：{scope}")
         url = f"{base_url}/reports/{event.diagnosis_id}"
     if row.recovered:
         title = "已恢复 · " + title

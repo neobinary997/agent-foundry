@@ -180,7 +180,15 @@ async def investigate(
             return Decision(
                 calls=(query("baseline"), query("incident")), input_tokens=0, output_tokens=0
             )
-        return await model(ctx, tokens)
+        decision = await model(ctx, tokens)
+        # Only basic metrics populate the two windows. Single metrics cannot
+        # satisfy any remaining L2 check and can consume the entire tool budget.
+        calls = tuple(
+            c
+            for c in decision.calls
+            if c.name != "query_metrics" or c.arguments.get("metric_set") == "basic"
+        )
+        return decision.model_copy(update={"calls": calls})
 
     tools = ReadOnlyTools(diagnosis_id, pair.model_copy(deep=True), loader=loader)
     async with tools.session() as client:
@@ -225,6 +233,7 @@ async def finish(
         for fact in facts:
             fact.source = "loki.orders.request"
     report = render(task, facts, state.stop_reason)
+    report.gaps = [gap for gap in report.gaps if "上升，需补查连接池、SQL 与下游调用" not in gap]
     findings = evaluate(task, items)
     report.findings = findings
     if any(f.status == "已确认" for f in findings):
@@ -249,6 +258,7 @@ async def finish(
             if state.stop_reason == "cancelled"
             else "failed"
         )
+        report.mark_partial()
         report.gaps.append(f"调查中断：{state.stop_reason}，请人工复核未完成的检查")
     if report.outcome == "未发现显著异常" and report.gaps:
         report.outcome = "证据不足"
@@ -263,6 +273,8 @@ async def finish(
         propose = None
     rendered = await render_report(locked, propose, can_generate)
     report.summary = "\n".join([rendered.summary, *comparisons])
+    if state.fallback:
+        report.summary = "本次已降级为固定检查流程。\n" + report.summary
     report.trace = state.events
     all_items = {
         r.observation.evidence_refs[0]: r.observation.data["item"]

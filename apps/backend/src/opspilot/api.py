@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import timedelta
 
 from fastapi import FastAPI, HTTPException
@@ -26,6 +26,7 @@ def diagnostic_app(
     identities: Mapping[str, Identity],
     *,
     live_lab: bool = False,
+    loader: Callable[[Window], Awaitable[Snapshot]] = load,
     model: Model = offline,
     propose: Propose | None = None,
     can_generate: Callable[[], bool] | None = None,
@@ -44,7 +45,7 @@ def diagnostic_app(
     async def run(pair: Replay, *, diagnosis_id: str, store: CheckpointStore) -> Report:
         async def source(phase: Phase) -> Snapshot:
             row = pair.baseline if phase == "baseline" else pair.incident
-            return await load(Window(start=row.start, end=row.end))
+            return await loader(Window(start=row.start, end=row.end))
 
         return await investigate(
             pair,

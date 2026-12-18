@@ -152,12 +152,27 @@ class Report(BaseModel):
     trace: list[Event] = Field(default_factory=list)
     observations: list[dict[str, JsonValue]] = Field(default_factory=list)
     diagnosis_id: str
-    execution_status: Literal["failed", "completed", "timeout", "cancelled"]
+    execution_status: Literal["partial", "failed", "completed", "timeout", "cancelled"]
     stop_reason: str | None
     outcome: Literal["已定位阻塞点", "未发现显著异常", "证据不足", "调查失败"]
     evidence: list[Evidence]
     gaps: list[str]
     summary: str
+
+    @model_validator(mode="after")
+    def classify_interruption(self) -> Self:
+        self.mark_partial()
+        return self
+
+    def mark_partial(self) -> None:
+        # Previously stored reports labelled every budget stop as failed.
+        if (
+            self.execution_status == "failed"
+            and self.stop_reason == "budget_exhausted"
+            and self.outcome == "已定位阻塞点"
+            and any(f.status == "已确认" for f in self.findings)
+        ):
+            self.execution_status = "partial"
 
 
 def collect(

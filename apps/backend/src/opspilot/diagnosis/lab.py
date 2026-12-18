@@ -131,19 +131,25 @@ async def fetch(
     return payload["data"]["result"], None
 
 
-async def load(window: Window) -> Snapshot:
+async def load(
+    window: Window, *, prometheus_url: str | None = None, loki_url: str = "http://127.0.0.1:13100"
+) -> Snapshot:
     duration = window.end - window.start
     if duration > timedelta(hours=1):
         raise ValueError("lab window exceeds one hour")
     port = os.environ.get("OPSPILOT_LAB_PROMETHEUS_PORT", "19090")
-    if port not in ("19090", "29090"):
+    prometheus_url = prometheus_url or f"http://127.0.0.1:{port}"
+    if (
+        prometheus_url not in ("http://127.0.0.1:19090", "http://127.0.0.1:29090")
+        or loki_url != "http://127.0.0.1:13100"
+    ):
         raise ValueError("unsupported lab Prometheus port")
     row = Snapshot.model_validate(window.model_dump())
     async with httpx.AsyncClient(trust_env=False, timeout=4) as client:
         (matrix, prom_error), (streams, log_error) = await asyncio.gather(
             fetch(
                 client,
-                f"http://127.0.0.1:{port}/api/v1/query",
+                f"{prometheus_url}/api/v1/query",
                 {
                     "query": f"{SELECTOR}[{math.ceil(duration.total_seconds())}s]",
                     "time": str(window.end.timestamp()),
@@ -151,7 +157,7 @@ async def load(window: Window) -> Snapshot:
             ),
             fetch(
                 client,
-                "http://127.0.0.1:13100/loki/api/v1/query_range",
+                f"{loki_url}/loki/api/v1/query_range",
                 {
                     "query": '{service="orders",instance="orders-1"}',
                     "start": window.start.isoformat(),

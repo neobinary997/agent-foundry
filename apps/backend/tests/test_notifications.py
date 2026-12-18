@@ -7,7 +7,9 @@ from opspilot.diagnosis.replay import Window, replay
 from opspilot.diagnosis.report import Finding, VerifiedEvidence
 from opspilot.notifications.dispatch import Feishu, Notice, Notifications
 from opspilot.sessions import Identity, create_app, metadata
+from opspilot.sessions.storage import Diagnosis
 from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 
 class NotificationTests(unittest.IsolatedAsyncioTestCase):
@@ -82,6 +84,48 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         )
         key = res.json()["diagnosis_id"]
         return Notice(diagnosis_id=key, phase="started", severity="critical", window=self.window)
+
+    async def test_historical_budget_stop_with_verified_finding(self):
+        async with self.client() as api:
+            event = await self.start(api)
+            with Session(self.engine) as db, db.begin():
+                row = db.get(Diagnosis, event.diagnosis_id)
+                data = json.loads(row.report)
+                data.update(execution_status="failed", stop_reason="budget_exhausted")
+                data["observations"] = [
+                    {
+                        "source": "inspect_pool",
+                        "phase": "incident",
+                        "diagnosis_id": event.diagnosis_id,
+                        "status": "success",
+                        "values": {"timeouts": 29, "private": "raw-log"},
+                    }
+                ]
+                data["gaps"] = [
+                    "error_rate 上升，需补查连接池、SQL 与下游调用",
+                    "慢查询缺少可复核证据，请补查同窗指标与日志",
+                ]
+                for item in data["evidence"]:
+                    if item["evidence_id"] == "incident.error_rate":
+                        item["value"] = 52 / 292
+                row.report = json.dumps(data)
+            for phase in ("started", "finished", "recovered"):
+                self.assertTrue(self.bot.publish(event.model_copy(update={"phase": phase})))
+            card = json.loads(self.sent[-1][2]["content"])
+            self.assertEqual(card["header"]["title"]["content"], "已恢复 · 初诊部分完成")
+            page = (await api.get(f"/reports/{event.diagnosis_id}")).text
+            self.assertIn("初诊部分完成", page)
+            for view in (page, card["elements"][0]["text"]["content"]):
+                for expected in (
+                    "北京时间",
+                    "08:01:00",
+                    "17.81%",
+                    "获取超时次数 29",
+                    "执行预算耗尽",
+                ):
+                    self.assertIn(expected, view)
+                self.assertNotIn("需补查连接池、SQL", view)
+                self.assertNotIn("0.178082", view)
 
     async def test_recovered_then_terminal(self):
         async with self.client() as api:

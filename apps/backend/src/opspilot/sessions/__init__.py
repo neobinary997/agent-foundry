@@ -4,7 +4,12 @@ from dataclasses import dataclass
 from typing import Annotated, Protocol
 
 from fastapi import Depends, FastAPI, HTTPException
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import (
+    HTTPAuthorizationCredentials,
+    HTTPBasic,
+    HTTPBasicCredentials,
+    HTTPBearer,
+)
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine, select
 from sqlalchemy.exc import IntegrityError
@@ -167,5 +172,18 @@ def create_app(
                     raise HTTPException(409, "Conflicting question") from None
         return get_record(key, user)
 
-    install(app, get_record)
+    def browser_record(
+        key: str,
+        bearer: Annotated[
+            HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))
+        ],
+        basic: Annotated[HTTPBasicCredentials | None, Depends(HTTPBasic(auto_error=False))],
+    ) -> Record:
+        if bearer:
+            return get_record(key, authenticate(bearer))
+        if basic and basic.username == "developer" and basic.password in identities:
+            return get_record(key, identities[basic.password])
+        raise HTTPException(401, "Report login required", headers={"WWW-Authenticate": "Basic"})
+
+    install(app, browser_record)
     return app
