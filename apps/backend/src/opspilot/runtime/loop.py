@@ -6,6 +6,7 @@ from time import monotonic
 from .checkpoint import CheckpointStore, MemoryStore
 from .executor import RegisteredTool, invoke
 from .state import (
+    Call,
     Context,
     Decision,
     Event,
@@ -31,8 +32,10 @@ class Runtime:
         *,
         limits: Limits | None = None,
         store: CheckpointStore | None = None,
+        fallback: Callable[[Context], tuple[Call, ...]] | None = None,
     ) -> None:
         self.model = model
+        self.fallback = fallback
         self.tools = dict(tools)
         self.policy = policy
         self.limits = limits or Limits()
@@ -101,6 +104,7 @@ class _Run:
         result: Result | None = None,
         duration: int = 0,
         decision: Decision | None = None,
+        assessment: str = "",
     ) -> None:
         s = self.s
         s.events.append(
@@ -109,6 +113,11 @@ class _Run:
                 round=s.round,
                 kind=kind,
                 status=status,
+                assessment=str(result.observation.data.get("purpose", ""))
+                if result and result.observation
+                else assessment,
+                pending_checks=s.pending_checks,
+                no_progress=s.no_progress,
                 call_id=result.id if result else None,
                 tool=result.name if result else None,
                 cached=bool(result and result.cached),
@@ -128,7 +137,7 @@ class _Run:
         self.event("stop", reason)
         await self.save()
 
-    def context(self) -> Context:
+    def context(self, *, policy: bool = False) -> Context:
         s = self.s
         recent = []
         size = s.limits.context_chars
@@ -138,14 +147,18 @@ class _Run:
             obs = result.observation
             if obs:
                 result = result.model_copy(
-                    update={"observation": obs.model_copy(update={"summary": obs.summary[:size]})}
+                    update={
+                        "observation": obs.model_copy(
+                            update={"summary": obs.summary[:size], "data": {}}
+                        )
+                    }
                 )
                 size -= len(obs.summary)
             recent.append(result)
         return Context(
             task=s.task,
             tools={n: t.schema() for n, t in self.runtime.tools.items()},
-            results=tuple(reversed(recent)),
+            results=tuple(s.history) if policy else tuple(reversed(recent)),
             evidence_refs=tuple(s.evidence_refs),
             pending_checks=s.pending_checks,
             remaining_calls=s.limits.calls - s.calls_used,
@@ -161,12 +174,27 @@ class _Run:
                     "deadline_exceeded" if datetime.now(UTC) >= s.deadline else "budget_exhausted"
                 )
             if s.phase == "decide":
-                if (
-                    s.calls_used >= s.limits.calls
-                    or s.tokens_used + s.reserved_tokens >= s.limits.tokens
+                if s.calls_used >= s.limits.calls or (
+                    not s.fallback and s.tokens_used + s.reserved_tokens >= s.limits.tokens
                 ):
                     return "budget_exhausted"
-                reason = await self.decide()
+                if s.fallback:
+                    assert self.runtime.fallback is not None
+                    s.round += 1
+                    ctx = self.context(policy=True)
+                    pending = tuple(k for k in ctx.pending_checks if k not in s.fallback_attempts)
+                    calls = self.runtime.fallback(
+                        ctx.model_copy(update={"pending_checks": pending})
+                    )
+                    if not calls:
+                        return "fallback_finished"
+                    s.fallback_attempts += tuple(c.id for c in calls)
+                    reason = await self.schedule(calls)
+                else:
+                    reason = await self.decide()
+                    if reason == "model_unavailable" and self.begin_fallback(reason):
+                        await self.save()
+                        continue
                 if reason:
                     return reason
             if s.phase == "execute":
@@ -174,17 +202,37 @@ class _Run:
                 s.phase = "evaluate"
                 await self.save()
             results = tuple(s.results[c.id] for c in s.plan)
-            verdict = self.runtime.policy(self.context(), results)
+            verdict = self.runtime.policy(self.context(policy=True), results)
             s.history.extend(results)
             s.pending_checks = verdict.pending_checks
             s.no_progress = 0 if verdict.progress else s.no_progress + 1
-            self.event("policy", "progress" if verdict.progress else "no_progress")
+            self.event(
+                "policy",
+                "progress" if verdict.progress else "no_progress",
+                assessment=verdict.assessment,
+            )
             if verdict.sufficient:
                 return "evidence_sufficient"
-            if s.no_progress >= 2:
+            if verdict.exhausted:
+                return "checks_exhausted"
+            if s.no_progress >= 2 and not s.fallback and not self.begin_fallback("no_progress"):
                 return "no_progress"
             s.phase = "decide"
             await self.save()
+
+    def begin_fallback(self, reason: str) -> bool:
+        s = self.s
+        if not (
+            self.runtime.fallback
+            and s.pending_checks
+            and s.calls_used < s.limits.calls
+            and self.remaining() > 0
+        ):
+            return False
+        s.fallback = True
+        s.active_since = None
+        self.event("fallback", reason)
+        return True
 
     async def decide(self) -> str | None:
         s = self.s
@@ -215,11 +263,15 @@ class _Run:
         s.tokens_used += decision.input_tokens + decision.output_tokens
         if s.tokens_used >= s.limits.tokens:
             return "budget_exhausted"
-        if not decision.calls:
+        if not decision.calls and not (s.pending_checks and self.runtime.fallback):
             return "model_finished"
-        if len({c.id for c in decision.calls}) != len(decision.calls):
+        return await self.schedule(decision.calls)
+
+    async def schedule(self, calls: tuple[Call, ...]) -> str | None:
+        s = self.s
+        if len({c.id for c in calls}) != len(calls):
             return "invalid_decision"
-        s.plan = decision.calls
+        s.plan = calls
         s.results = {}
         s.attempts = {}
         s.phase = "execute"

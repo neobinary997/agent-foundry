@@ -59,6 +59,8 @@ class Decision(Value):
 class Observation(Value):
     summary: str
     evidence_refs: tuple[str, ...] = ()
+    # Retain rule inputs across checkpoints without sending them to the model.
+    data: dict[str, JsonValue] = {}
 
 
 class Result(Value):
@@ -73,6 +75,8 @@ class Verdict(Value):
     progress: bool
     pending_checks: tuple[str, ...] = ()
     sufficient: bool = False
+    exhausted: bool = False
+    assessment: str = ""
 
 
 class Limits(Value):
@@ -107,6 +111,9 @@ class Event(Value):
     output_tokens: int = 0
     evidence_refs: tuple[str, ...] = ()
     cached: bool = False
+    assessment: str = ""
+    pending_checks: tuple[str, ...] = ()
+    no_progress: int = 0
 
 
 class State(BaseModel):
@@ -121,6 +128,8 @@ class State(BaseModel):
     active_since: datetime | None = None
     elapsed: float = 0
     no_progress: int = 0
+    fallback: bool = False
+    fallback_attempts: tuple[str, ...] = ()
     stop_reason: str | None = None
     plan: tuple[Call, ...] = ()
     attempts: dict[str, int] = {}

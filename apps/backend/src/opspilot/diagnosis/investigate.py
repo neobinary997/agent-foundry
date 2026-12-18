@@ -1,0 +1,269 @@
+"""Run the L2 checks against a bounded MCP session, including offline replay."""
+
+from collections.abc import Awaitable, Callable
+from functools import partial
+
+from mcp import ClientSession
+from pydantic import JsonValue
+
+from opspilot.runtime import (
+    Call,
+    CheckpointStore,
+    Context,
+    Decision,
+    Limits,
+    Observation,
+    Result,
+    Runtime,
+    State,
+    Task,
+    Tool,
+    ToolError,
+    Verdict,
+)
+from opspilot.runtime.loop import Model
+
+from .causes import analyze_causes
+from .pool import assess_pool
+from .readonly import QUERIES, PoolQuery, ReadOnlyTools, ToolEvidence
+from .replay import Phase, Replay, Report, Snapshot, Window, collect, render
+from .report import Finding, LockedReport, Propose, VerifiedEvidence, render_report
+
+
+def query(key: str) -> Call:
+    args: dict[str, JsonValue] = {"service": "orders", "instance": "orders-1", "window": "incident"}
+    if key in ("baseline", "incident"):
+        name = "query_metrics"
+        args.update(window=key, metric_set="basic")
+    elif key == "pool":
+        name = "inspect_pool"
+    else:
+        name = "search_logs"
+        args.update(event_type="pool" if key == "pool_logs" else key, limit=20)
+    return Call(id=key, name=name, arguments=args)
+
+
+CHECKS = ("pool", "pool_logs", "slow_sql", "downstream")
+
+
+async def invoke(client: ClientSession, name: str, args: PoolQuery) -> Observation:
+    params = args.model_dump(mode="json", exclude_none=True)
+    response = await client.call_tool(name, params)
+    if response.isError or response.structuredContent is None:
+        raise ToolError("MCP rejected query")
+    item = ToolEvidence.model_validate(response.structuredContent)
+    key: str | None = None
+    if name == "query_metrics" and params.get("metric_set") == "basic":
+        key = args.window
+    elif args.window == "incident":
+        if name == "inspect_pool":
+            key = "pool"
+        elif (
+            name == "search_logs"
+            and params.get("event_type") in ("pool", "slow_sql", "downstream")
+            and not params.get("request_id")
+        ):
+            key = "pool_logs" if params["event_type"] == "pool" else str(params["event_type"])
+    purpose = {
+        "pool": "检查连接等待与超时",
+        "pool_logs": "复核请求获取超时",
+        "slow_sql": "核对同窗慢查询反例",
+        "downstream": "核对下游超时",
+        "baseline": "建立基线",
+        "incident": "检查请求延迟与错误率",
+    }
+    return Observation(
+        summary=item.summary[:600],
+        evidence_refs=(item.evidence_id,),
+        data={
+            "check": key,
+            "item": item.model_dump(mode="json"),
+            "purpose": purpose.get(key or "", "补查现场信号"),
+        },
+    )
+
+
+def observations(results: tuple[Result, ...]) -> dict[str, ToolEvidence]:
+    items: dict[str, ToolEvidence] = {}
+    for r in results:
+        if r.observation and (key := r.observation.data.get("check")) and isinstance(key, str):
+            item = ToolEvidence.model_validate(r.observation.data["item"])
+            if key not in items or items[key].status != "success":
+                items[key] = item
+    return items
+
+
+def evaluate(task: Task, items: dict[str, ToolEvidence]) -> tuple[Finding, ...]:
+    window = Window(start=task.start, end=task.end)
+    evidence = [v for v in items.values() if v.phase == "incident" and v.window == window]
+    pool = assess_pool(task.diagnosis_id, evidence)
+    finding = None
+    if pool.evidence_refs:
+        finding = Finding(
+            conclusion=pool.summary,
+            status="已确认" if pool.confirmed else "观察",
+            evidence=tuple(
+                VerifiedEvidence(
+                    diagnosis_id=i.diagnosis_id, evidence_id=i.evidence_id, summary=i.summary
+                )
+                for i in evidence
+                if i.evidence_id in pool.evidence_refs
+            ),
+            actions=("check_sql", "check_pool"),
+        )
+    return analyze_causes(task.diagnosis_id, window, evidence, finding)
+
+
+def policy(ctx: Context, results: tuple[Result, ...]) -> Verdict:
+    old = observations(ctx.results)
+    items = observations(ctx.results + results)
+    pool = items.get("pool")
+    pending = tuple(
+        k
+        for k in CHECKS
+        if k not in items
+        and (
+            k != "pool_logs" or not pool or not assess_pool(ctx.task.diagnosis_id, [pool]).confirmed
+        )
+    )
+    if (
+        items.get("incident")
+        and items["incident"].values.get("error_rate") == 1
+        and "downstream" in pending
+    ):
+        pending = ("downstream", *(k for k in pending if k != "downstream"))
+    findings = evaluate(ctx.task, items)
+    confirmed = any(f.status == "已确认" for f in findings)
+    new = [k for k in items if old.get(k) != items[k] and items[k].status == "success"]
+    details = "；".join(f.conclusion for f in findings) or "未确认阻塞点"
+    return Verdict(
+        progress=bool(new),
+        pending_checks=pending,
+        sufficient=confirmed and not pending,
+        exhausted=not pending and not confirmed,
+        assessment=f"新增核实项 {sorted(new)}，{details}",
+    )
+
+
+def fallback(ctx: Context) -> tuple[Call, ...]:
+    return tuple(query(k) for k in CHECKS if k in ctx.pending_checks)[:1]
+
+
+async def offline(ctx: Context, tokens: int) -> Decision:
+    return Decision(calls=(query(ctx.pending_checks[0]),), input_tokens=0, output_tokens=0)
+
+
+async def investigate(
+    pair: Replay,
+    *,
+    diagnosis_id: str,
+    store: CheckpointStore | None = None,
+    model: Model = offline,
+    propose: Propose | None = None,
+    can_generate: Callable[[], bool] | None = None,
+    limits: Limits | None = None,
+    loader: Callable[[Phase], Awaitable[Snapshot]] | None = None,
+) -> Report:
+    task = Task(
+        diagnosis_id=diagnosis_id,
+        service="orders",
+        start=pair.incident.start,
+        end=pair.incident.end,
+        objective="核实 orders-1 的连接等待、慢 SQL 和下游超时。使用 incident 窗，日志 limit=20。",
+    )
+
+    async def plan(ctx: Context, tokens: int) -> Decision:
+        if not ctx.pending_checks:
+            return Decision(
+                calls=(query("baseline"), query("incident")), input_tokens=0, output_tokens=0
+            )
+        return await model(ctx, tokens)
+
+    tools = ReadOnlyTools(diagnosis_id, pair.model_copy(deep=True), loader=loader)
+    async with tools.session() as client:
+        registered = {
+            name: Tool(schema, partial(invoke, client, name)) for name, schema in QUERIES.items()
+        }
+        state = await Runtime(
+            plan, registered, policy, limits=limits, store=store, fallback=fallback
+        ).run(task)
+    return await finish(
+        pair, state, live=loader is not None, propose=propose, can_generate=can_generate
+    )
+
+
+async def finish(
+    pair: Replay,
+    state: State,
+    *,
+    live: bool = False,
+    propose: Propose | None = None,
+    can_generate: Callable[[], bool] | None = None,
+) -> Report:
+    task = state.task
+    items = observations(tuple(state.history) + tuple(state.results.values()))
+    facts = []
+    for phase, src in (("baseline", pair.baseline), ("incident", pair.incident)):
+        item = items.get(phase)
+        start = task.start if phase == "incident" else task.start - (task.end - task.start)
+        end = task.end if phase == "incident" else task.start
+        snap = Snapshot.model_validate(
+            {"start": src.start, "end": src.end, **(item.values if item else {})}
+        )
+        facts.extend(
+            collect(
+                snap,
+                "incident" if phase == "incident" else "baseline",
+                Window(start=start, end=end),
+                not item,
+            )
+        )
+    if live:
+        for fact in facts:
+            fact.source = "loki.orders.request"
+    report = render(task, facts, state.stop_reason)
+    findings = evaluate(task, items)
+    if any(f.status == "已确认" for f in findings):
+        report.outcome = "已定位阻塞点"
+        report.execution_status = "completed"
+    if "pool" in items and assess_pool(task.diagnosis_id, [items["pool"]]).confirmed:
+        report.gaps.append("需核对同窗 SQL 耗时和连接占用时间")
+    for key, label in (("pool", "连接池"), ("slow_sql", "慢查询"), ("downstream", "下游调用")):
+        if (
+            key not in items
+            or items[key].status in ("denied", "timeout")
+            or (key == "pool" and items[key].status == "empty")
+        ):
+            report.gaps.append(f"{label}缺少可复核证据，请补查同窗指标与日志")
+    if findings and report.outcome == "未发现显著异常":
+        report.gaps.append("局部异常对整体请求的影响待核实")
+    if state.stop_reason not in ("checks_exhausted", "evidence_sufficient", "fallback_finished"):
+        report.execution_status = (
+            "timeout"
+            if state.stop_reason == "deadline_exceeded"
+            else "cancelled"
+            if state.stop_reason == "cancelled"
+            else "failed"
+        )
+        report.gaps.append(f"调查中断：{state.stop_reason}，请人工复核未完成的检查")
+    if report.outcome == "未发现显著异常" and report.gaps:
+        report.outcome = "证据不足"
+    locked = LockedReport(
+        diagnosis_id=task.diagnosis_id,
+        outcome=report.outcome,
+        findings=findings,
+        gaps=tuple(report.gaps),
+    )
+    comparisons = [line for line in report.summary.splitlines() if line.startswith("[baseline.")]
+    if state.fallback or report.execution_status != "completed":
+        propose = None
+    rendered = await render_report(locked, propose, can_generate)
+    report.summary = "\n".join([rendered.summary, *comparisons])
+    report.trace = state.events
+    all_items = {
+        r.observation.evidence_refs[0]: r.observation.data["item"]
+        for r in (*state.history, *state.results.values())
+        if r.observation and r.observation.evidence_refs and "item" in r.observation.data
+    }
+    report.observations = [data for data in all_items.values() if isinstance(data, dict)]
+    return report

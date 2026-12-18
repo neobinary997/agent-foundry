@@ -1,13 +1,16 @@
+import re
 from datetime import UTC, datetime
 from typing import Literal, Self
 from uuid import uuid4
 
-from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, JsonValue, field_validator, model_validator
 
 from opspilot.runtime import (
     Call,
+    CheckpointStore,
     Context,
     Decision,
+    Event,
     Observation,
     Result,
     Runtime,
@@ -45,10 +48,54 @@ class Window(BaseModel):
         return self
 
 
+def safe_event(event: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    # Retain only diagnostic scalars, including when a loader appends raw log events.
+    labels = {
+        "service",
+        "event",
+        "timestamp",
+        "request_id",
+        "instance",
+        "target",
+        "fingerprint",
+        "status",
+    }
+    return {
+        key: value
+        for key, value in event.items()
+        if (
+            key in labels
+            and isinstance(value, str)
+            and re.fullmatch(r"[a-zA-Z0-9_.:+-]{1,128}", value)
+        )
+        or (
+            key in {"status", "ms", "waiting"}
+            and isinstance(value, (int, float))
+            and not isinstance(value, bool)
+        )
+        or (key == "timeout" and isinstance(value, bool))
+    }
+
+
 class Snapshot(Window):
+    tool_errors: dict[str, Literal["timeout", "denied", "empty"]] = Field(default_factory=dict)
+    max: float | None = None
+    active: float | None = None
+    pending: float | None = None
+    timeouts: float | None = None
+    wait_ms: float | None = None
+    acquire: dict[str, float | None] | None = None
+    sql: dict[str, float | None] | None = None
+    downstream: dict[str, float | None] | None = None
+    events: list[dict[str, JsonValue]] = Field(default_factory=list)
     requests: int | None = Field(None, ge=0, strict=True)
     error_rate: float | None = Field(None, ge=0, le=1, strict=True)
     p99_ms: float | None = Field(None, ge=0, allow_inf_nan=False, strict=True)
+
+    @field_validator("events")
+    @classmethod
+    def redact(cls, events: list[dict[str, JsonValue]]) -> list[dict[str, JsonValue]]:
+        return [safe_event(event) for event in events]
 
 
 class Replay(BaseModel):
@@ -85,10 +132,12 @@ class Evidence(BaseModel):
 
 
 class Report(BaseModel):
+    trace: list[Event] = Field(default_factory=list)
+    observations: list[dict[str, JsonValue]] = Field(default_factory=list)
     diagnosis_id: str
-    execution_status: Literal["failed", "completed"]
+    execution_status: Literal["failed", "completed", "timeout", "cancelled"]
     stop_reason: str | None
-    outcome: Literal["未发现显著异常", "证据不足", "调查失败"]
+    outcome: Literal["已定位阻塞点", "未发现显著异常", "证据不足", "调查失败"]
     evidence: list[Evidence]
     gaps: list[str]
     summary: str
@@ -136,7 +185,7 @@ def render(task: Task, evidence: list[Evidence], reason: str | None) -> Report:
     if values["incident.error_rate"]:
         gaps.append("存在非 200 响应，需核对请求日志")
     failed = all(item.value is None for item in evidence)
-    outcome: Literal["未发现显著异常", "证据不足", "调查失败"]
+    outcome: Literal["已定位阻塞点", "未发现显著异常", "证据不足", "调查失败"]
     outcome = "调查失败" if failed else "证据不足" if gaps else "未发现显著异常"
     if failed:
         gaps.append("请检查快照采集并重新回放")
@@ -151,10 +200,12 @@ def render(task: Task, evidence: list[Evidence], reason: str | None) -> Report:
     )
 
 
-async def replay(pair: Replay) -> Report:
+async def replay(
+    pair: Replay, *, diagnosis_id: str | None = None, store: CheckpointStore | None = None
+) -> Report:
     incident = pair.incident
     task = Task(
-        diagnosis_id=uuid4().hex,
+        diagnosis_id=diagnosis_id or uuid4().hex,
         service="orders",
         objective="双窗基础指标回放",
         start=incident.start,
@@ -165,7 +216,6 @@ async def replay(pair: Replay) -> Report:
         "baseline": Window(start=task.start - (task.end - task.start), end=task.start),
         "incident": Window(start=task.start, end=task.end),
     }
-    collected: dict[Phase, list[Evidence]] = {}
 
     async def plan(ctx: Context, tokens: int) -> Decision:
         if ctx.results:
@@ -181,7 +231,6 @@ async def replay(pair: Replay) -> Report:
     async def read(query: Query) -> Observation:
         phase = query.phase
         items = collect(getattr(pair, phase), phase, windows[phase])
-        collected[phase] = items
         return Observation(
             summary="，".join(item.summary for item in items),
             evidence_refs=tuple(item.evidence_id for item in items if item.value is not None),
@@ -191,12 +240,12 @@ async def replay(pair: Replay) -> Report:
         # Exhausting the replay samples does not establish a blocking point.
         return Verdict(progress=any(r.observation and r.observation.evidence_refs for r in results))
 
-    state = await Runtime(plan, {"snapshot": Tool(Query, read)}, policy).run(task)
+    state = await Runtime(plan, {"snapshot": Tool(Query, read)}, policy, store=store).run(task)
     evidence = []
     for phase, window in windows.items():
         result = state.results.get(phase)
         if result and result.status == "success":
-            evidence.extend(collected[phase])
+            evidence.extend(collect(getattr(pair, phase), phase, window))
         else:
             evidence.extend(collect(getattr(pair, phase), phase, window, failed=True))
     return render(task, evidence, state.stop_reason)
