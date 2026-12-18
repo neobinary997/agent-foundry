@@ -10,7 +10,7 @@ from opspilot.diagnosis.investigate import finish, investigate
 from opspilot.diagnosis.models import Phase, Replay, Report, ScopedWindow, Snapshot, Window
 from opspilot.diagnosis.report import Propose
 from opspilot.operations import log_event, run_sync
-from opspilot.runtime import CheckpointStore, Limits, State
+from opspilot.runtime import CheckpointStore, IncompatibleCheckpoint, Limits, State
 from opspilot.runtime.loop import Model
 from opspilot.runtime.state import DEFAULT_LIMITS
 
@@ -70,7 +70,15 @@ async def execute(
         if work not in done:
             await store.transact(lambda: queue.get(lease.diagnosis_id))
             raise LeaseLost(lease.diagnosis_id)
-        report = work.result()
+        # Tool sessions wrap task failures in exception groups.
+        try:
+            report = work.result()
+        except* LeaseLost as lost:
+            raise LeaseLost(lease.diagnosis_id) from lost
+        except* IncompatibleCheckpoint:
+            report = None
+        if report is None:
+            return await store.transact(lambda: queue.reject_checkpoint(lease))
         if report.diagnosis_id != lease.diagnosis_id:
             raise ValueError("Wrong report")
         return await store.transact(lambda: queue.finish(lease, report.model_dump(mode="json")))
@@ -124,12 +132,16 @@ async def recover_report(item: Job, pair: Replay, catalog: Catalog = DEFAULT_CAT
     if item.report:
         return Report.model_validate(item.report)
     reason = item.handoff_reason or "unavailable"
-    if item.runtime_checkpoint and reason != "incompatible_checkpoint":
-        state = State.model_validate_json(item.runtime_checkpoint)
-        state.stop_reason = (
-            "deadline_exceeded" if reason in ("deadline", "time_exhausted") else reason
-        )
-        return await finish(pair, state, live=True, catalog=catalog)
+    if reason != "incompatible_checkpoint":
+        try:
+            state = item.restore()
+            if state is not None:
+                state.stop_reason = (
+                    "deadline_exceeded" if reason in ("deadline", "time_exhausted") else reason
+                )
+                return await finish(pair, state, live=True, catalog=catalog)
+        except IncompatibleCheckpoint:
+            reason = "incompatible_checkpoint"
     return Report(
         diagnosis_id=item.diagnosis_id,
         target=pair.target,

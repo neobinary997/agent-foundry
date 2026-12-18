@@ -385,6 +385,26 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
                 )
             self.assertEqual(await DatabaseStore(self.engine).load("old"), state)
 
+    async def test_foreign_legacy_checkpoint_is_a_conflict(self):
+        from opspilot.runtime import Limits, State, Task
+        from opspilot.storage import Checkpoint, Conflict, DatabaseStore
+
+        state = State(
+            task=Task(
+                diagnosis_id="other",
+                service="orders",
+                objective="test",
+                start=self.now - timedelta(minutes=1),
+                end=self.now,
+            ),
+            limits=Limits(),
+            deadline=self.now + timedelta(minutes=1),
+        )
+        with Session(self.engine) as db, db.begin():
+            db.add(Checkpoint(diagnosis_id="old", state=state.model_dump_json()))
+        with self.assertRaises(Conflict):
+            await DatabaseStore(self.engine).load("old")
+
     async def test_incompatible_checkpoint_handoff(self):
         self.queue.enqueue("bad", ["a"])
         self.queue.claim("old")

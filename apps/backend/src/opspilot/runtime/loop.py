@@ -3,7 +3,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 
-from .checkpoint import CheckpointStore, MemoryStore
+from .checkpoint import CheckpointStore, IncompatibleCheckpoint, MemoryStore
 from .executor import RegisteredTool, invoke
 from .state import (
     Call,
@@ -51,7 +51,7 @@ class Runtime:
             )
             await self.store.save(state)
         elif state.task != task:
-            raise ValueError("diagnosis_id already belongs to a different task")
+            raise IncompatibleCheckpoint("diagnosis_id already belongs to a different task")
         if state.stop_reason:
             return state
         if state.active_since is not None:

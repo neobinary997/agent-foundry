@@ -5,11 +5,11 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, JsonValue, PositiveInt, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, JsonValue, PositiveInt, model_validator
 from sqlalchemy import JSON, Engine, func, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
-from opspilot.runtime import Limits, State
+from opspilot.runtime import IncompatibleCheckpoint, Limits, State, restore_checkpoint
 from opspilot.runtime.state import DEFAULT_LIMITS
 
 
@@ -85,6 +85,13 @@ class Job(BaseModel):
     report: dict[str, JsonValue] | None = None
     handoff_reason: str | None = None
 
+    def reject_checkpoint(self) -> None:
+        self.transition("handoff")
+        self.handoff_reason = "incompatible_checkpoint"
+
+    def restore(self) -> State | None:
+        return restore_checkpoint(self.runtime_checkpoint, self.diagnosis_id)
+
     def transition(self, target: Status) -> None:
         guard(self.status, target)
         self.status = target
@@ -111,15 +118,10 @@ class Job(BaseModel):
                 self.handoff_reason = "time_exhausted"
             elif now >= self.lease_until:
                 # A lost worker's lease wait is recovery time, not new investigation time.
-                if self.runtime_checkpoint:
-                    try:
-                        state = State.model_validate_json(self.runtime_checkpoint)
-                        if state.task.diagnosis_id != self.diagnosis_id:
-                            self.handoff_reason = "incompatible_checkpoint"
-                    except ValidationError:
-                        self.handoff_reason = "incompatible_checkpoint"
-                if self.handoff_reason:
-                    self.transition("handoff")
+                try:
+                    self.restore()
+                except IncompatibleCheckpoint:
+                    self.reject_checkpoint()
                     return
                 if self.takeovers >= 2:
                     self.handoff_reason = "takeover_limit"
@@ -226,19 +228,22 @@ class DiagnosisQueue:
                 queued_at=now,
                 queue_deadline=now + timedelta(seconds=self.settings.queue_seconds),
             )
-            if checkpoint:
-                try:
-                    state = State.model_validate_json(checkpoint)
-                    if state.task.diagnosis_id != key:
-                        raise ValueError("Wrong checkpoint")
+            try:
+                state = restore_checkpoint(checkpoint, key)
+            except IncompatibleCheckpoint:
+                job.reject_checkpoint()
+            else:
+                if state is not None:
+                    # Before budget snapshots existed, only the checkpoint
+                    # recorded the original limits. Never apply today's defaults.
+                    if limits is None:
+                        budget = state.limits
+                        job.limits = budget
                     job.runtime_checkpoint = checkpoint
                     job.remaining = timedelta(seconds=max(0, budget.seconds - state.elapsed))
                     job.calls_left = max(0, budget.calls - state.calls_used)
                     job.queue_deadline = min(job.queue_deadline, state.deadline)
                     job.deadline = state.deadline
-                except ValueError:
-                    job.transition("handoff")
-                    job.handoff_reason = "incompatible_checkpoint"
             entry = Entry(diagnosis_id=key)
             entry.save(db, job)
             db.add(entry)
@@ -369,11 +374,21 @@ class DiagnosisQueue:
                 and now < job.lease_until
             ):
                 job.charge(now)
-                yield job, now
+                try:
+                    yield job, now
+                except IncompatibleCheckpoint:
+                    job.reject_checkpoint()
+                else:
+                    entry.save(db, job)
+                    return
                 entry.save(db, job)
-                return
         # Raising inside the transaction would roll back the handoff and NOTIFY.
         raise LeaseLost(lease.diagnosis_id)
+
+    def reject_checkpoint(self, lease: Lease) -> Job:
+        with self._write(lease) as (job, _):
+            job.reject_checkpoint()
+            return job
 
     def release(self, lease: Lease) -> None:
         with self._write(lease) as (job, now):
@@ -415,9 +430,9 @@ class DiagnosisQueue:
 
     def load_checkpoint(self, lease: Lease) -> State | None:
         with self._write(lease) as (job, now):
-            if job.runtime_checkpoint is None:
+            state = job.restore()
+            if state is None:
                 return None
-            state = State.model_validate_json(job.runtime_checkpoint)
             # Heartbeat accounting already excludes recovery wait. Preserve all
             # call and token reservations, but don't charge the expired lease twice.
             state.active_since = None
@@ -428,11 +443,9 @@ class DiagnosisQueue:
         if state.task.diagnosis_id != lease.diagnosis_id:
             raise ValueError("Wrong diagnosis")
         with self._write(lease) as (job, now):
-            previous = (
-                State.model_validate_json(job.runtime_checkpoint)
-                if job.runtime_checkpoint
-                else None
-            )
+            previous = job.restore()
+            if previous and previous.task != state.task:
+                raise IncompatibleCheckpoint("Checkpoint task changed")
             extra = state.calls_used - (previous.calls_used if previous else 0)
             if previous and state.tokens_used < previous.tokens_used:
                 raise BudgetExhausted(lease.diagnosis_id)

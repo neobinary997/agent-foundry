@@ -4,10 +4,13 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+from opspilot.diagnosis.investigate import investigate
 from opspilot.diagnosis.replay import Replay, Snapshot, replay
-from opspilot.queue import DiagnosisQueue, LeaseLost, Settings, metadata
-from opspilot.queue.worker import WorkerStore, execute
+from opspilot.queue import DiagnosisQueue, Entry, LeaseLost, Settings, metadata
+from opspilot.queue.worker import WorkerStore, execute, recover_report
+from opspilot.runtime import Call, Limits, Observation, Result, State, Task
 from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 PORT = None
 
@@ -46,6 +49,199 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
 
     async def diagnose(self, store):
         return await replay(self.pair, diagnosis_id="d", store=store)
+
+    def snapshot(self, key="d"):
+        return State(
+            task=Task(
+                diagnosis_id=key,
+                service="orders",
+                objective="test",
+                start=self.pair.incident.start,
+                end=self.pair.incident.end,
+            ),
+            limits=Limits(),
+            deadline=self.now + timedelta(seconds=120),
+        )
+
+    def corrupt(self, data):
+        with Session(self.engine) as db, db.begin():
+            row = db.query(Entry).filter_by(diagnosis_id="d").one()
+            row.payload = {**row.payload, "runtime_checkpoint": data}
+
+    async def test_deadline_with_unreadable_checkpoint(self):
+        job = self.queue.claim("old")
+        self.corrupt("{")
+        self.now = job.deadline
+        expired = self.queue.get("d")
+        self.assertEqual(expired.handoff_reason, "deadline")
+        report = await recover_report(expired, self.pair)
+        self.assertEqual(report.stop_reason, "incompatible_checkpoint")
+        self.assertEqual(report.evidence, [])
+
+    async def test_foreign_checkpoint_never_reaches_report(self):
+        job = self.queue.claim("old")
+        job.handoff_reason = "time_exhausted"
+        window = self.snapshot()
+        window.task = window.task.model_copy(
+            update={"start": window.task.start - timedelta(seconds=1)}
+        )
+        target = self.snapshot()
+        target.task = target.task.model_copy(update={"service": "other"})
+        for state in (self.snapshot("other"), window, target):
+            job.runtime_checkpoint = state.model_dump_json()
+            report = await recover_report(job, self.pair)
+            self.assertEqual(report.diagnosis_id, "d")
+            self.assertEqual(report.stop_reason, "incompatible_checkpoint")
+            self.assertEqual(report.evidence, [])
+
+    async def test_incompatible_task_stops_before_collecting(self):
+        job = self.queue.claim("worker")
+        self.corrupt(self.snapshot().model_dump_json())
+
+        async def run(store):
+            return await investigate(self.pair, diagnosis_id="d", store=store)
+
+        done = await execute(self.queue, job, run)
+        self.assertEqual(done.handoff_reason, "incompatible_checkpoint")
+        self.assertEqual(done.calls_left, job.calls_left)
+        self.assertIsNone(self.queue.claim("another"))
+
+    async def test_incompatible_observation_in_report(self):
+        job = self.queue.claim("worker")
+        state = self.snapshot()
+        state.history.append(
+            Result(
+                id="1",
+                name="metrics",
+                status="success",
+                observation=Observation(summary="test", data={"check": "incident"}),
+            )
+        )
+        job.runtime_checkpoint = state.model_dump_json()
+        job.handoff_reason = "deadline"
+        report = await recover_report(job, self.pair)
+        self.assertEqual(report.stop_reason, "incompatible_checkpoint")
+        self.assertEqual(report.evidence, [])
+
+    async def test_valid_checkpoint_keeps_deadline_report(self):
+        job = self.queue.claim("worker")
+        job.runtime_checkpoint = self.snapshot().model_dump_json()
+        job.handoff_reason = "deadline"
+        report = await recover_report(job, self.pair)
+        self.assertEqual(report.stop_reason, "deadline_exceeded")
+        self.assertEqual(report.execution_status, "timeout")
+
+    async def test_imported_checkpoint_keeps_frozen_budget(self):
+        state = self.snapshot("old")
+        state.limits = Limits(calls=4, seconds=15, tokens=300, log_samples=3)
+        state.calls_used = 3
+        state.elapsed = 10
+        state.tokens_used = 120
+        state.reserved_tokens = 180
+        job = self.queue.enqueue("old", ["a"], severe=True, checkpoint=state.model_dump_json())
+        self.assertEqual(job.calls_left, 1)
+        self.assertEqual(job.remaining, timedelta(seconds=5))
+        claimed = self.queue.claim("new")
+        saved = self.queue.load_checkpoint(claimed.owner)
+        self.assertEqual(saved.limits, state.limits)
+        self.assertEqual(saved.tokens_used + saved.reserved_tokens, saved.limits.tokens)
+
+    async def test_incomplete_evaluation_cannot_resume(self):
+        state = self.snapshot("partial")
+        state.phase = "evaluate"
+        state.plan = (Call(id="missing", name="metrics", arguments={}),)
+        job = self.queue.enqueue("partial", ["a"], checkpoint=state.model_dump_json())
+        self.assertEqual(job.handoff_reason, "incompatible_checkpoint")
+
+    async def test_invalid_metric_in_checkpoint_cannot_break_recovery(self):
+        job = self.queue.claim("worker")
+        state = self.snapshot()
+        item = {
+            "diagnosis_id": "d",
+            "evidence_id": "incident",
+            "source": "metrics",
+            "phase": "incident",
+            "window": self.pair.incident.model_dump(mode="json"),
+            "instance": None,
+            "status": "success",
+            "summary": "test",
+            "values": {"requests": -1},
+        }
+        job.handoff_reason = "deadline"
+        for bad in (
+            item,
+            {**item, "values": {"requests": 100}, "phase": "baseline"},
+            {
+                **item,
+                "values": {"requests": 100},
+                "window": self.pair.baseline.model_dump(mode="json"),
+            },
+        ):
+            with self.subTest(item=bad):
+                state.history = [
+                    Result(
+                        id="1",
+                        name="metrics",
+                        status="success",
+                        observation=Observation(
+                            summary="test", data={"check": "incident", "item": bad}
+                        ),
+                    )
+                ]
+                job.runtime_checkpoint = state.model_dump_json()
+                report = await recover_report(job, self.pair)
+                self.assertEqual(report.stop_reason, "incompatible_checkpoint")
+                self.assertEqual(report.evidence, [])
+
+    async def test_incompatible_admission(self):
+        naive = self.snapshot("d2")
+        naive.deadline = self.now.replace(tzinfo=None)
+        negative = self.snapshot("negative")
+        negative.calls_used = -1
+        for key, data in (
+            ("negative", negative.model_dump_json()),
+            ("empty", ""),
+            ("other", self.snapshot().model_dump_json()),
+            ("d2", naive.model_dump_json()),
+        ):
+            with self.subTest(key=key):
+                job = self.queue.enqueue(key, ["event"], checkpoint=data)
+                self.assertEqual(job.handoff_reason, "incompatible_checkpoint")
+
+    async def test_stale_lease_cannot_reject_new_owner_checkpoint(self):
+        old = self.queue.claim("old")
+        self.now += timedelta(seconds=31)
+        new = self.queue.claim("new")
+        with self.assertRaises(LeaseLost):
+            self.queue.reject_checkpoint(old.owner)
+        self.assertEqual(self.queue.get("d"), new)
+
+    async def test_bad_snapshot_in_tool_session_stops_worker(self):
+        job = self.queue.claim("worker")
+        self.corrupt("{")
+
+        async def run(store):
+            return await investigate(self.pair, diagnosis_id="d", store=store)
+
+        with self.assertRaises(LeaseLost):
+            await execute(self.queue, job, run)
+        self.assertEqual(self.queue.get("d").handoff_reason, "incompatible_checkpoint")
+
+    async def test_bad_checkpoint_during_lease_commits_handoff(self):
+        lease = self.queue.claim("worker").owner
+        self.corrupt(self.snapshot("other").model_dump_json())
+        with self.assertRaises(LeaseLost):
+            self.queue.load_checkpoint(lease)
+        self.assertEqual(self.queue.get("d").handoff_reason, "incompatible_checkpoint")
+
+    async def test_save_does_not_overwrite_corruption(self):
+        lease = self.queue.claim("worker").owner
+        self.corrupt("")
+        with self.assertRaises(LeaseLost):
+            self.queue.save_checkpoint(lease, self.snapshot())
+        job = self.queue.get("d")
+        self.assertEqual(job.handoff_reason, "incompatible_checkpoint")
+        self.assertEqual(job.runtime_checkpoint, "")
 
     async def test_resume_no_duplicate(self):
         self.now += timedelta(seconds=119)

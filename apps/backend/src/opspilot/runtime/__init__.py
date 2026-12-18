@@ -1,4 +1,4 @@
-from .checkpoint import CheckpointStore, MemoryStore
+from .checkpoint import CheckpointStore, IncompatibleCheckpoint, MemoryStore, restore_checkpoint
 from .executor import Tool, ToolError
 from .loop import Runtime
 from .state import (
@@ -22,6 +22,7 @@ __all__ = [
     "Context",
     "Decision",
     "Event",
+    "IncompatibleCheckpoint",
     "Limits",
     "MemoryStore",
     "ModelError",
@@ -34,4 +35,5 @@ __all__ = [
     "Tool",
     "ToolError",
     "Verdict",
+    "restore_checkpoint",
 ]

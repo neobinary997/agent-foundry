@@ -3,7 +3,7 @@
 from collections.abc import Awaitable, Callable
 from functools import partial
 
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 
 from opspilot.catalog import DEFAULT_CATALOG, DEFAULT_SERVICE, ORDERS, Catalog, Service, Target
 from opspilot.integrations.tool_session import ClientSession, request
@@ -12,6 +12,7 @@ from opspilot.runtime import (
     CheckpointStore,
     Context,
     Decision,
+    IncompatibleCheckpoint,
     Limits,
     Observation,
     Result,
@@ -110,7 +111,10 @@ def observations(results: tuple[Result, ...]) -> dict[str, ToolEvidence]:
     items: dict[str, ToolEvidence] = {}
     for r in results:
         if r.observation and (key := r.observation.data.get("check")) and isinstance(key, str):
-            item = ToolEvidence.model_validate(r.observation.data["item"])
+            try:
+                item = ToolEvidence.model_validate(r.observation.data.get("item"))
+            except ValidationError as exc:
+                raise IncompatibleCheckpoint("Invalid evidence in investigation history") from exc
             if key not in items or items[key].status != "success":
                 items[key] = item
     return items
@@ -123,8 +127,11 @@ def pool_thresholds(config: Service) -> PoolThresholds:
 def evaluate(
     task: Task, items: dict[str, ToolEvidence], config: Service = DEFAULT_SERVICE
 ) -> tuple[Finding, ...]:
-    if any(item.target != config.target for item in items.values()):
-        raise ValueError("foreign evidence")
+    if any(
+        item.target != config.target or item.diagnosis_id != task.diagnosis_id
+        for item in items.values()
+    ):
+        raise IncompatibleCheckpoint("foreign evidence")
     window = Window(start=task.start, end=task.end)
     evidence = [v for v in items.values() if v.phase == "incident" and v.window == window]
     pool = assess_pool(task.diagnosis_id, evidence, pool_thresholds(config))
@@ -299,18 +306,28 @@ async def finish(
     if task.service != pair.target.service or task.scope != (
         "" if pair.target == ORDERS else pair.target.key
     ):
-        raise ValueError("checkpoint target mismatch")
+        raise IncompatibleCheckpoint("checkpoint target mismatch")
+    if (task.start, task.end) != (pair.incident.start, pair.incident.end):
+        raise IncompatibleCheckpoint("checkpoint window mismatch")
     items = observations(tuple(state.history) + tuple(state.results.values()))
-    if any(item.target != pair.target for item in items.values()):
-        raise ValueError("foreign evidence")
+    for key, evidence in items.items():
+        expected = pair.baseline if key == "baseline" else pair.incident
+        if evidence.phase != ("baseline" if key == "baseline" else "incident") or (
+            evidence.window.start,
+            evidence.window.end,
+        ) != (expected.start, expected.end):
+            raise IncompatibleCheckpoint("Evidence window mismatch")
     facts = []
     for phase, src in (("baseline", pair.baseline), ("incident", pair.incident)):
         item = items.get(phase)
         start = task.start if phase == "incident" else task.start - (task.end - task.start)
         end = task.end if phase == "incident" else task.start
-        snap = Snapshot.model_validate(
-            {"start": src.start, "end": src.end, **(item.values if item else {})}
-        )
+        try:
+            snap = Snapshot.model_validate(
+                {**(item.values if item else {}), "start": src.start, "end": src.end}
+            )
+        except ValidationError as exc:
+            raise IncompatibleCheckpoint("Invalid checkpoint metrics") from exc
         status = item.values.get("request_status", item.status) if item else "error"
         samples = collect(
             snap,

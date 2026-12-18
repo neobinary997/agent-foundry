@@ -1,4 +1,3 @@
-from datetime import datetime
 from typing import Literal, Self
 
 from pydantic import (
@@ -132,14 +131,14 @@ class State(BaseModel):
     format_version: Literal[1] = 1
     task: Task
     limits: Limits
-    deadline: datetime
+    deadline: AwareDatetime
     round: int = 0
     phase: Literal["decide", "execute", "evaluate", "stopped"] = "decide"
-    calls_used: int = 0
-    tokens_used: int = 0
-    reserved_tokens: int = 0
-    active_since: datetime | None = None
-    elapsed: float = 0
+    calls_used: NonNegativeInt = 0
+    tokens_used: NonNegativeInt = 0
+    reserved_tokens: NonNegativeInt = 0
+    active_since: AwareDatetime | None = None
+    elapsed: float = Field(default=0, ge=0, allow_inf_nan=False)
     no_progress: int = 0
     fallback: bool = False
     fallback_attempts: tuple[str, ...] = ()

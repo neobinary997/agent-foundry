@@ -1,6 +1,5 @@
 from uuid import uuid4
 
-from pydantic import ValidationError
 from sqlalchemy import Engine, ForeignKey, UniqueConstraint, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
@@ -8,7 +7,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 from opspilot.diagnosis.models import Replay
 from opspilot.operations import run_sync
 from opspilot.queue import DiagnosisQueue, Entry, Job
-from opspilot.runtime import Limits, State
+from opspilot.runtime import IncompatibleCheckpoint, Limits, State, restore_checkpoint
 from opspilot.runtime.state import DEFAULT_LIMITS
 
 
@@ -79,9 +78,9 @@ class DatabaseStore:
         with Session(self.engine) as db:
             row = db.get(Checkpoint, diagnosis_id)
             try:
-                return State.model_validate_json(row.state) if row else None
-            except ValidationError:
-                raise Conflict("Incompatible checkpoint. Manual review required") from None
+                return restore_checkpoint(row.state if row else None, diagnosis_id)
+            except IncompatibleCheckpoint as exc:
+                raise Conflict("Incompatible checkpoint. Manual review required") from exc
 
     async def load(self, diagnosis_id: str) -> State | None:
         return await run_sync(self._load, diagnosis_id)
@@ -138,6 +137,7 @@ def reserve(
             )
         )
         checkpoint = None
+        admission_limits: Limits | None = limits
         try:
             db.flush()
         except IntegrityError:
@@ -163,12 +163,15 @@ def reserve(
             key = original.id
             checkpoint = db.get(Checkpoint, key)
             snapshot = db.get(BudgetSnapshot, key)
-            limits = Limits.model_validate_json(snapshot.limits) if snapshot else DEFAULT_LIMITS
+            if snapshot:
+                admission_limits = Limits.model_validate_json(snapshot.limits)
+            else:
+                admission_limits = None if checkpoint else DEFAULT_LIMITS
         queue.enqueue(
             key,
             [event_id],
             manual=True,
-            limits=limits,
+            limits=admission_limits,
             session=db,
             checkpoint=checkpoint.state if checkpoint else None,
         )
