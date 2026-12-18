@@ -163,6 +163,28 @@ P1 由 #15 独立验收。固定相同的 L2 初诊、模型、现场快照和�
 
 逐例留下版本、判断、证据编号、评分和失败原因。汇总时同时展示分子和分母，附一例误判的复盘。若 C 增加耗时却没有改善判断，默认关闭检索并保留复现实验。
 
+## #14 离线执行回放
+
+在仓库根目录用 Python 3.12+ 和 uv 执行。首次同步需要下载依赖，此后回放无需模型服务、密钥或 Docker。
+
+```sh
+uv sync --locked --all-packages
+uv run --offline --package opspilot python -m evals.runners.runtime
+uv run --offline --package opspilot python -m unittest discover -s apps/backend/tests
+uv run --offline ruff check apps/backend evals/runners
+uv run --offline mypy
+```
+
+脚本通过 `Runtime.run(task)` 回放 [#1 开发快照](../evals/datasets/dev/orders.jsonl)第 2 行。模型决策与用量为模拟值，工具结果取自快照。脱敏轨迹摘录如下。
+
+| 轮次 | 模型请求 | 返回结果 | 策略反馈或终止原因 |
+| --- | --- | --- | --- |
+| 1 | `pool_metrics` | 窗口内连接获取超时 38 次，引用 `orders:2:pool` | 核对请求样例 |
+| 2 | `sample_logs` | 单个请求等待 305 毫秒，引用 `orders:2:sample` | 已取得样例 |
+| 3 | 无工具调用 | 保留两个引用 | `model_finished` |
+
+该测试只验证执行机制。正式结论由 #2 校验，模拟模型结束不能作为归因成功的依据。
+
 ## #1 开发环境复现
 
 在仓库根目录使用 JDK 21+、Maven、uv（Python 3.11+）和 Docker Compose。镜像版本见 `lab/compose.yaml`。仅在本机隔离开发环境运行，PostgreSQL 使用临时数据和免密信任认证。停止数据库会丢失合成数据。以下命令仅使用已备好的镜像。

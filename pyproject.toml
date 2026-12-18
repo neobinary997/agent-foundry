@@ -1,0 +1,12 @@
+[tool.uv.workspace]
+members = ["apps/backend"]
+
+[dependency-groups]
+dev = ["mypy>=1.15", "ruff>=0.11"]
+
+[tool.mypy]
+strict = true
+files = ["apps/backend/src"]
+
+[tool.ruff]
+line-length = 100

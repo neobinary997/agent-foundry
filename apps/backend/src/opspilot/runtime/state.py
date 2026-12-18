@@ -1,0 +1,132 @@
+from datetime import datetime
+from typing import Literal, Self
+
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    NonNegativeInt,
+    PositiveFloat,
+    PositiveInt,
+    model_validator,
+)
+
+
+class ModelError(Exception):
+    """The provider did not return a usable decision."""
+
+    def __init__(self, message: str, usage: tuple[int, int] | None = None):
+        super().__init__(message)
+        self.usage = usage
+
+
+class TokenLimit(ModelError):
+    """Insufficient remaining tokens for the next request."""
+
+
+class Value(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class Task(Value):
+    diagnosis_id: str = Field(min_length=1)
+    service: str = Field(min_length=1)
+    objective: str
+    start: AwareDatetime
+    end: AwareDatetime
+
+    @model_validator(mode="after")
+    def ordered(self) -> Self:
+        if self.end <= self.start:
+            raise ValueError("empty investigation window")
+        return self
+
+
+class Call(Value):
+    id: str = Field(min_length=1)
+    name: str
+    arguments: dict[str, JsonValue]
+
+
+class Decision(Value):
+    calls: tuple[Call, ...] = ()
+    input_tokens: NonNegativeInt
+    output_tokens: NonNegativeInt
+
+
+class Observation(Value):
+    summary: str
+    evidence_refs: tuple[str, ...] = ()
+
+
+class Result(Value):
+    id: str
+    name: str
+    status: Literal["success", "invalid_argument", "denied", "timeout", "error", "budget_exhausted"]
+    observation: Observation | None = None
+    cached: bool = False
+
+
+class Verdict(Value):
+    progress: bool
+    pending_checks: tuple[str, ...] = ()
+    sufficient: bool = False
+
+
+class Limits(Value):
+    calls: PositiveInt = 8
+    tokens: PositiveInt = 16000
+    seconds: PositiveFloat = 60
+    deadline_seconds: PositiveFloat = 120
+    tool_timeout: PositiveFloat = 10
+    context_chars: PositiveInt = 8000
+
+
+class Context(Value):
+    task: Task
+    tools: dict[str, dict[str, JsonValue]]
+    results: tuple[Result, ...] = ()
+    evidence_refs: tuple[str, ...] = ()
+    pending_checks: tuple[str, ...] = ()
+    remaining_calls: int = 0
+    remaining_tokens: int = 0
+    remaining_seconds: float = 0
+
+
+class Event(Value):
+    diagnosis_id: str
+    round: int
+    kind: str
+    status: str
+    call_id: str | None = None
+    tool: str | None = None
+    duration_ms: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    evidence_refs: tuple[str, ...] = ()
+    cached: bool = False
+
+
+class State(BaseModel):
+    task: Task
+    limits: Limits
+    deadline: datetime
+    round: int = 0
+    phase: Literal["decide", "execute", "evaluate", "stopped"] = "decide"
+    calls_used: int = 0
+    tokens_used: int = 0
+    reserved_tokens: int = 0
+    active_since: datetime | None = None
+    elapsed: float = 0
+    no_progress: int = 0
+    stop_reason: str | None = None
+    plan: tuple[Call, ...] = ()
+    attempts: dict[str, int] = {}
+    results: dict[str, Result] = {}
+    history: list[Result] = []
+    evidence_refs: list[str] = []
+    pending_checks: tuple[str, ...] = ()
+    events: list[Event] = []
+    cache: dict[str, Result] = {}
