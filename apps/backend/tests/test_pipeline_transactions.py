@@ -3,16 +3,19 @@
 import asyncio
 import sys
 import tempfile
+import threading
 import unittest
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 from uuid import uuid4
 
 from opspilot import queue
 from opspilot.alerts import Alert
 from opspilot.alerts.pipeline import Coordinator, Pipeline, Timeline
 from opspilot.diagnosis.models import Snapshot
-from opspilot.notifications.dispatch import Delivery
+from opspilot.notifications.contracts import PermanentDeliveryError
+from opspilot.notifications.dispatch import Delivery, DeliveryError
 from opspilot.sessions import metadata
 from opspilot.sessions.storage import Diagnosis
 from sqlalchemy import create_engine, event, select
@@ -98,6 +101,111 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
     def actions(self):
         with Session(self.engine) as db:
             return list(db.scalars(select(Timeline.action).order_by(Timeline.sequence)))
+
+    async def start_notice(self):
+        # Stop at the committed start event so diagnosis completion cannot race delivery.
+        await self.pipe.receive([self.alert])
+        self.assertIsNotNone(await asyncio.to_thread(self.pipe.coordinator.claim, "alerts"))
+
+    async def test_notice_permanent_failure(self):
+        await self.start_notice()
+        with patch.object(self, "send", side_effect=PermanentDeliveryError("unavailable")) as send:
+            await self.pipe.deliver()
+            await self.pipe.deliver()
+        send.assert_called_once()
+        self.assertEqual(self.pipe.notify.pending(), [])
+        self.assertIsNone(self.pipe.journal.next_notice())
+        self.assertNotIn("pending:started", self.actions())
+        self.assertIn("notification_failed:started", self.actions())
+
+    async def test_notice_retry_becomes_permanent(self):
+        await self.start_notice()
+        errors = [DeliveryError("offline"), PermanentDeliveryError("unavailable")]
+        with patch.object(self, "send", side_effect=errors) as send:
+            await self.pipe.deliver()
+            await self.pipe.deliver()
+            await self.pipe.deliver()
+        self.assertEqual(send.call_count, 2)
+        self.assertEqual(self.actions().count("pending:started"), 1)
+        self.assertEqual(self.actions().count("notification_failed:started"), 1)
+
+    async def test_notice_retry_exhaustion(self):
+        await self.start_notice()
+        self.pipe.notify.clock = lambda: self.now.timestamp()
+        with patch.object(self, "send", side_effect=DeliveryError("offline")) as send:
+            for _ in range(6):
+                await self.pipe.deliver()
+                self.now += timedelta(seconds=120)
+        self.assertEqual(send.call_count, 5)
+        self.assertEqual(self.actions().count("pending:started"), 1)
+        self.assertEqual(self.actions().count("notification_exhausted:started"), 1)
+
+    async def test_notice_replayed_after_send_before_ack(self):
+        await self.start_notice()
+        sequence, notice = self.pipe.journal.next_notice()
+        self.pipe.notify.publish(notice, sequence=sequence)
+        self.restart()
+        await self.pipe.deliver()
+        self.assertEqual(len(self.sent), 1)
+        self.assertIsNone(self.pipe.journal.next_notice())
+        self.assertNotIn("pending:started", self.actions())
+        self.assertEqual(self.actions().count("notification:started"), 1)
+
+    async def test_notice_duplicate_consumer_during_send(self):
+        await self.start_notice()
+        first = self.pipe
+        self.restart()
+        entered, release = threading.Event(), threading.Event()
+
+        def block(*args):
+            entered.set()
+            if not release.wait(5):
+                raise TimeoutError
+            raise PermanentDeliveryError("offline")
+
+        with patch.object(self, "send", side_effect=block) as send:
+            task = asyncio.create_task(first.deliver())
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+                await self.pipe.deliver()
+            finally:
+                release.set()
+                await task
+        send.assert_called_once()
+        self.assertIsNone(self.pipe.journal.next_notice())
+        self.assertEqual(self.actions().count("notification_failed:started"), 1)
+
+    async def test_notice_confirmation_rolls_back_with_timeline(self):
+        await self.start_notice()
+        self.pipe.notify.clock = lambda: self.now.timestamp()
+        with patch.object(self, "send", side_effect=DeliveryError("offline")):
+            await self.pipe.deliver()
+
+        with patch.object(self, "send", side_effect=PermanentDeliveryError("offline")):
+            with self.reject_write(Timeline, "before_insert"):
+                await self.pipe.deliver()
+            with Session(self.engine) as db:
+                self.assertTrue(db.scalar(select(Delivery)).pending)
+            self.now += timedelta(seconds=61)
+            self.restart()
+            self.pipe.notify.clock = lambda: self.now.timestamp()
+            await self.pipe.deliver()
+        self.assertEqual(self.actions().count("notification_failed:started"), 1)
+        self.assertEqual(self.pipe.notify.pending(), [])
+
+    async def test_notice_recovered_retry_keeps_event_after_restart(self):
+        await self.start_notice()
+        await self.pipe.deliver()
+        self.now += timedelta(seconds=1)
+        await self.pipe.receive([self.alert.model_copy(update={"resolved": self.now})])
+        with patch.object(self, "send", side_effect=DeliveryError("offline")):
+            await self.pipe.deliver()
+        self.restart()
+        with patch.object(self, "send", side_effect=PermanentDeliveryError("offline")):
+            await self.pipe.deliver()
+        self.assertIn("pending:recovered", self.actions())
+        self.assertIn("notification_failed:recovered", self.actions())
+        self.assertNotIn("notification_failed:started", self.actions())
 
     async def test_manual_and_alerts_share_capacity_and_order(self):
         from opspilot.diagnosis.models import Replay

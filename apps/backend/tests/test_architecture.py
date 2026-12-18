@@ -64,6 +64,43 @@ def import_rule(name, imported):
     return kind
 
 
+# replay.py keeps explicit same-name re-exports for historical callers.
+REPLAY_EXPORTS = {
+    item.name
+    for node in ast.parse((ROOT / "diagnosis/replay.py").read_text()).body
+    if isinstance(node, ast.ImportFrom)
+    for item in node.names
+    if item.asname == item.name
+}
+
+
+def reference_rule(name, symbol):
+    module, _, member = symbol.rpartition(".")
+    if module == "opspilot.diagnosis.replay" and member in REPLAY_EXPORTS | {"*"}:
+        return "replay-export"
+    if (
+        name != "runtime.checkpoint"
+        and module in {"opspilot.runtime.State", "opspilot.runtime.state.State"}
+        and member in {"model_validate_json", "model_validate"}
+    ):
+        return "checkpoint"
+    return None
+
+
+def references(tree, package, *, imports_only=False):
+    aliases = {}
+    for node in ast.walk(tree):
+        for imported, local in imports(node, package):
+            yield imported, node.lineno
+            aliases[local] = local if imported.startswith(local + ".") else imported
+    if imports_only:
+        return
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            root, _, suffix = ast.unparse(node).partition(".")
+            yield f"{aliases.get(root, root)}.{suffix}", node.lineno
+
+
 def reaches(graph, start, end):
     pending = [start]
     seen = set()
@@ -90,6 +127,9 @@ def violations(files):
         name = path.removesuffix(".py").replace("/", ".").removesuffix(".__init__")
         package = ".".join(("opspilot", *Path(path).parts[:-1]))
         tree = ast.parse(source, filename=path)
+        for symbol, line in references(tree, package):
+            if kind := reference_rule(name, symbol):
+                errors[name, kind, symbol].append(f"{path}:{line}")
         aliases = {}
         for node in ast.walk(tree):
             for imported, local in imports(node, package):
@@ -141,6 +181,19 @@ class ArchitectureTests(unittest.TestCase):
         counts = Counter({key: len(lines) for key, lines in actual.items()})
         self.assertEqual(counts, Counter(DEBT), dict(actual))
 
+    def test_consumer_imports(self):
+        # Compatibility tests exercise the old module attributes explicitly.
+        repo = ROOT.parents[3]
+        for folder in ("apps/backend/tests", "evals/runners", "evals/scoring", "evals/tests"):
+            for path in (repo / folder).rglob("*.py"):
+                package = ".".join(path.parent.relative_to(repo).parts)
+                tree = ast.parse(path.read_text(), filename=str(path))
+                for symbol, line in references(
+                    tree, package, imports_only=folder.endswith("/tests")
+                ):
+                    if rule := reference_rule(package, symbol):
+                        self.fail(f"{path}:{line} {rule}: {symbol}")
+
     def test_counterexamples(self):
         for path, code, rule in (
             ("runtime/new.py", "from ..diagnosis import report", "runtime"),
@@ -154,6 +207,18 @@ class ArchitectureTests(unittest.TestCase):
             ("app.py", "import lab.loadtest", "experiment"),
             ("app.py", "from evals import scoring", "experiment"),
             ("new.py", "import httpx", "sdk"),
+            ("new.py", "from .diagnosis.replay import Report as R", "replay-export"),
+            ("new.py", "from opspilot.diagnosis import replay as r\nr.Snapshot()", "replay-export"),
+            (
+                "new.py",
+                "from .runtime import State as S\nS.model_validate_json(data)",
+                "checkpoint",
+            ),
+            (
+                "new.py",
+                "import opspilot.runtime.state as rt\nrt.State.model_validate(data)",
+                "checkpoint",
+            ),
             ("new.py", "from .queue import _write", "private"),
             ("new.py", "service._run()", "private"),
             (
@@ -174,6 +239,12 @@ class ArchitectureTests(unittest.TestCase):
                     "diagnosis/rules/pool.py": "from ...runtime import state",
                     "integrations/metrics.py": "import httpx",
                     "app.py": "from .diagnosis import lab",
+                    "reader.py": (
+                        "from .diagnosis.replay import replay\n"
+                        "from .diagnosis.models import Report\n"
+                        "Report.model_validate_json(data)"
+                    ),
+                    "runtime/checkpoint.py": "from .state import State\nState.model_validate_json(data)",
                 }
             )
         )
