@@ -148,8 +148,12 @@ class DiagnosisQueue:
         self.clock = clock
 
     @contextmanager
-    def _transaction(self) -> Iterator[tuple[Session, datetime]]:
-        with Session(self.engine) as db, db.begin():
+    def _transaction(self, session: Session | None = None) -> Iterator[tuple[Session, datetime]]:
+        if session is None:
+            with Session(self.engine) as db, db.begin(), self._transaction(db) as tx:
+                yield tx
+        else:
+            db = session
             # Serialise the count and assignment as a unit, even when no jobs exist.
             # Nothing outside short queue mutations runs under this transaction lock.
             if self.engine.dialect.name == "postgresql":
@@ -167,11 +171,17 @@ class DiagnosisQueue:
         return row
 
     def enqueue(
-        self, key: str, events: list[str], *, severe: bool = False, limits: Limits | None = None
+        self,
+        key: str,
+        events: list[str],
+        *,
+        severe: bool = False,
+        limits: Limits | None = None,
+        session: Session | None = None,
     ) -> Job:
         if not events or not key:
             raise ValueError("Diagnosis and events are required")
-        with self._transaction() as (db, now):
+        with self._transaction(session) as (db, now):
             existing = db.scalar(select(Entry).where(Entry.diagnosis_id == key))
             if existing is not None:
                 current = Job.model_validate(existing.payload)
@@ -195,9 +205,11 @@ class DiagnosisQueue:
             db.add(entry)
             return job
 
-    def update_queued(self, key: str, events: list[str], *, severe: bool) -> Job:
+    def update_queued(
+        self, key: str, events: list[str], *, severe: bool, session: Session | None = None
+    ) -> Job:
         """Apply a complete active-event snapshot without restarting the wait."""
-        with self._transaction() as (db, now):
+        with self._transaction(session) as (db, now):
             entry = self._get(db, key)
             job = Job.model_validate(entry.payload)
             job.expire(now)
@@ -272,11 +284,13 @@ class DiagnosisQueue:
                 active.append((entry, job))
         return active
 
-    def jobs(self, *statuses: str) -> list[Job]:
+    def jobs(self, *statuses: str, keys: list[str] | None = None) -> list[Job]:
         """Reconcile expiry before returning jobs in original enqueue order."""
         with self._transaction() as (db, now):
             self._sweep(db, now)
             query = select(Entry).order_by(Entry.sequence)
+            if keys is not None:
+                query = query.where(Entry.diagnosis_id.in_(keys))
             if statuses:
                 query = query.where(Entry.status.in_(statuses))
             return [Job.model_validate(row.payload) for row in db.scalars(query)]

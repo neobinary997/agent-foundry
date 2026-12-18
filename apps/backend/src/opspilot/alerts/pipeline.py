@@ -65,7 +65,6 @@ class Pipeline:
         self.lock = asyncio.Lock()
         self.ready = asyncio.Event()
         self.tasks: set[asyncio.Task[None]] = set()
-        self._reload_required = False
         self.journal = Journal(engine, clock, self.life, subject)
         self.coordinator = Coordination(self.journal, self.queue)
 
@@ -76,13 +75,7 @@ class Pipeline:
     @asynccontextmanager
     async def _coordinating(self) -> AsyncIterator[None]:
         async with self.lock:
-            # An operation can commit several transactions. If interrupted, resume from
-            # the last successful commit, even when the database was down at failure.
-            if self._reload_required:
-                await run_sync(self.journal.restore)
-            self._reload_required = True
             yield
-            self._reload_required = False
             if self.saved.notices:
                 self.ready.set()
 
@@ -107,17 +100,16 @@ class Pipeline:
             if task.done():
                 self.tasks.remove(task)
                 task.result()
-        for item in await run_sync(self.queue.jobs, "running", "completed", "handoff"):
+        windows = await run_sync(self.journal.active)
+        if not windows:
+            return
+        for item in await run_sync(
+            self.queue.jobs, "running", "completed", "handoff", keys=list(windows)
+        ):
             key = item.diagnosis_id
-            if key in self.saved.archived or key not in self.life.investigations:
-                continue
-            job = self.life.investigations[key]
-            if item.status == "running" and job.phase == "running":
-                continue
-
             report = None
             if item.status != "running" and item.handoff_reason != "queue_timeout":
-                report = await recover_report(item, self.saved.windows[key], catalog=self.catalog)
+                report = await recover_report(item, windows[key], catalog=self.catalog)
             await run_sync(self.coordinator.reconcile, item, report)
 
     async def tick(self) -> None:
@@ -150,12 +142,13 @@ class Pipeline:
                 await run_sync(self.journal.record, key, "notification:retry")
         while True:
             async with self._coordinating():
-                if not self.saved.notices:
+                pending = await run_sync(self.journal.next_notice)
+                if not pending:
                     return
-                notice = self.saved.notices[0]
+                sequence, notice = pending
             sent = await run_sync(self.notify.publish, notice)
             async with self._coordinating():
-                await run_sync(self.coordinator.delivered, notice, sent)
+                await run_sync(self.coordinator.delivered, sequence, notice, sent)
 
     async def serve(self) -> None:
         async def poll(operation: Callable[[], Awaitable[None]], delay: float) -> None:

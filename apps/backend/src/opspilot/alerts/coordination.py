@@ -2,16 +2,16 @@
 
 from datetime import timedelta
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from opspilot.catalog import ORDERS
 from opspilot.diagnosis.models import Replay, Report, Snapshot, Window
 from opspilot.notifications.dispatch import Notice
 from opspilot.queue import DiagnosisQueue, Job
-from opspilot.runtime.state import DEFAULT_LIMITS
 
 from .lifecycle import Alert, Investigation
-from .storage import Journal, Saved, event_id
+from .storage import Intent, Journal, PendingNotice, Saved, event_id
 
 
 class Coordination:
@@ -41,13 +41,13 @@ class Coordination:
         )
 
     def accept(self, alerts: list[Alert]) -> None:
-        now = self.clock()
-        known = set(self.life.investigations)
-        active_before = self.life.active_diagnoses() if alerts else set()
-        decisions = self.life.receive(alerts, now)
-        if not alerts and not decisions:
-            return
-        with Session(self.engine) as db, db.begin():
+        with self.journal.change(alerts=alerts) as db:
+            now = self.clock()
+            known = set(self.life.investigations)
+            active_before = self.life.active_diagnoses() if alerts else set()
+            decisions = self.life.receive(alerts, now)
+            if not alerts and not decisions:
+                return
             for key, job in self.life.investigations.items():
                 if key in known:
                     continue
@@ -82,24 +82,26 @@ class Coordination:
             self.journal.save(db)
 
     def sync_queue(self) -> None:
-        if not self.saved.dirty:
-            return
-        for key in self.saved.dirty:
-            job = self.life.investigations[key]
-            active = [event_id(k) for k in job.events if k not in self.life.resolutions]
-            severe = job.severity == "critical"
-            if active:
-                self.queue.enqueue(
-                    key, active, severe=severe, limits=self.saved.budgets.get(key, DEFAULT_LIMITS)
-                )
-            try:
-                self.queue.update_queued(key, active, severe=severe)
-            except KeyError:
-                if job.phase != "cancelled":
-                    raise
-        self.saved.dirty.clear()
-        with Session(self.engine) as db, db.begin():
-            self.journal.save(db)
+        with Session(self.engine) as db:
+            keys = list(db.scalars(select(Intent.key).order_by(Intent.sequence)))
+        for key in keys:
+            with self.journal.change(key=key) as db:
+                intent = db.scalar(select(Intent).where(Intent.key == key))
+                if not intent:
+                    continue
+                job = self.life.investigations[key]
+                active = [event_id(k) for k in job.events if k not in self.life.resolutions]
+                severe = job.severity == "critical"
+                if active:
+                    self.queue.enqueue(
+                        key, active, severe=severe, limits=self.saved.budgets[key], session=db
+                    )
+                try:
+                    self.queue.update_queued(key, active, severe=severe, session=db)
+                except KeyError:
+                    if job.phase != "cancelled":
+                        raise
+                db.delete(intent)
 
     def _started(self, job: Investigation, db: Session) -> None:
         pair = self.saved.windows[job.id]
@@ -109,8 +111,12 @@ class Coordination:
 
     def reconcile(self, item: Job, report: Report | None) -> None:
         key = item.diagnosis_id
-        job = self.life.investigations[key]
-        with Session(self.engine) as db, db.begin():
+        with self.journal.change(key=key) as db:
+            job = self.life.investigations[key]
+            if job.phase in ("completed", "cancelled") or (
+                item.status == "running" and job.phase == "running"
+            ):
+                return
             if item.handoff_reason == "queue_timeout":
                 job.phase = "cancelled"
                 self._notice(job, "queue_timeout")
@@ -135,8 +141,8 @@ class Coordination:
         item = self.queue.claim(worker)
         if item is None:
             return None
-        job = self.life.investigations[item.diagnosis_id]
-        with Session(self.engine) as db, db.begin():
+        with self.journal.change(key=item.diagnosis_id) as db:
+            job = self.life.investigations[item.diagnosis_id]
             if job.phase == "queued":
                 self._started(job, db)
             else:
@@ -145,12 +151,14 @@ class Coordination:
 
         return item
 
-    def delivered(self, notice: Notice, sent: bool) -> None:
-        self.saved.notices.pop(0)
+    def delivered(self, sequence: int, notice: Notice, sent: bool) -> None:
         with Session(self.engine) as db, db.begin():
+            row = db.get(PendingNotice, sequence, with_for_update=True)
+            if not row:
+                return
+            db.delete(row)
             self.journal.mark(
                 db,
                 notice.diagnosis_id,
                 "notification:" + notice.phase if sent else "pending:" + notice.phase,
             )
-            self.journal.save(db)

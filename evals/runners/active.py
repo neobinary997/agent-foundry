@@ -21,9 +21,10 @@ from fastapi.responses import Response
 from opspilot import queue
 from opspilot.alerts import Lifecycle
 from opspilot.alerts.pipeline import RULES, Pipeline, create_app
+from opspilot.alerts.storage import Coordinator
 from opspilot.notifications.dispatch import Card, Delivery, Transport
 from opspilot.sessions import Identity, metadata
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateSchema
 from starlette.types import Receive, Scope, Send
@@ -135,17 +136,20 @@ async def exercise(app: FastAPI, pipeline: Pipeline, key: str, scenario: str) ->
                 ):
                     break
 
+    def latest() -> str | None:
+        with Session(pipeline.engine) as db:
+            return db.scalar(select(Coordinator.key).order_by(Coordinator.sequence.desc()).limit(1))
+
     expected = {"hold": "连接获取受阻", "sql": "绝对慢查询", "downstream": "下游调用超时"}
     for mode in tuple(expected) if scenario == "all" else (scenario,):
-        known = set(pipeline.saved.windows)
+        known = await asyncio.to_thread(latest)
         print("开发故障演练", mode, flush=True)
         for phase in ("normal", mode, "recovery"):
             await asyncio.to_thread(window, phase, False, 12)
         async with asyncio.timeout(45):
             while True:
-                jobs = set(pipeline.saved.windows) - known
-                if jobs:
-                    (job,) = jobs
+                job = await asyncio.to_thread(latest)
+                if job and job != known:
                     with Session(pipeline.engine) as db:
                         delivery = db.get(Delivery, job)
                         if (

@@ -352,6 +352,74 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError), drift.begin() as conn:
             require_current(conn)
 
+    async def test_stale_coordinators_preserve_each_other(self):
+        first = self.pipe
+        self.restart()
+        second = self.pipe
+        await first.receive([self.alert])
+        other = self.alert.model_copy(
+            update={"fingerprint": "b", "start": self.now - timedelta(minutes=15)}
+        )
+        await second.receive([other])
+        self.restart()
+        await self.pipe.tick()
+        await asyncio.gather(*self.pipe.tasks)
+        await self.pipe.tick()
+        self.assertEqual(len(self.queue.jobs("completed")), 2)
+        self.assertEqual(self.actions().count("started"), 2)
+
+    async def test_simultaneous_delivery_of_one_event(self):
+        first = self.pipe
+        self.restart()
+        await asyncio.gather(first.receive([self.alert]), self.pipe.receive([self.alert]))
+        self.restart()
+        await self.pipe.receive([self.alert])
+        self.assertEqual(len(self.queue.jobs()), 1)
+        self.assertEqual(self.actions().count("firing"), 1)
+
+    async def test_legacy_snapshot_import_and_rollback(self):
+        from opspilot.alerts.lifecycle import Investigation
+        from opspilot.alerts.storage import EventRow, Intent, LegacyCoordinator, Member, Saved
+        from opspilot.diagnosis.models import Replay
+        from opspilot.migrate import migrate
+
+        job = Investigation("orders", "latency", self.now, self.now, None, phase="queued")
+        window = Replay.model_validate(
+            {
+                "baseline": {
+                    "start": self.now - timedelta(minutes=2),
+                    "end": self.now - timedelta(minutes=1),
+                },
+                "incident": {"start": self.now - timedelta(minutes=1), "end": self.now},
+            }
+        )
+        saved = Saved(
+            jobs=[job],
+            members={job.id: [self.alert]},
+            alerts=[(self.alert, job.id)],
+            windows={job.id: window},
+            dirty=["orphan"],
+        )
+        with Session(self.engine) as db, db.begin():
+            db.add(LegacyCoordinator(id=1, payload=saved.model_dump_json()))
+        with self.assertRaises(ValueError), self.engine.begin() as conn:
+            migrate(conn)
+        saved.dirty = [job.id]
+        with Session(self.engine) as db, db.begin():
+            self.assertIsNone(db.scalar(select(Coordinator)))
+            db.get(LegacyCoordinator, 1).payload = saved.model_dump_json()
+        with self.engine.begin() as conn:
+            migrate(conn)
+        with Session(self.engine) as db:
+            self.assertEqual(db.scalar(select(Coordinator.key)), job.id)
+            self.assertEqual(db.scalar(select(Intent.key)), job.id)
+            self.assertEqual(db.scalar(select(Member.event)), db.scalar(select(EventRow.key)))
+            self.assertEqual(db.scalar(select(EventRow.owner)), job.id)
+            self.assertEqual(db.get(LegacyCoordinator, 1).payload, saved.model_dump_json())
+        self.restart()
+        await self.pipe.receive([self.alert])
+        self.assertEqual([j.diagnosis_id for j in self.queue.jobs()], [job.id])
+
 
 if __name__ == "__main__":
     unittest.main()

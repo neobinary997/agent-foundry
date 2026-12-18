@@ -53,6 +53,8 @@ curl -fsS http://127.0.0.1:18090/ready
 
 按 Ctrl+C 停止服务。就绪检查不产生模型费用。打开本机 [API 文档](http://127.0.0.1:18090/docs)，使用报告令牌作为 Bearer 凭据。向 `POST /diagnoses` 提交 orders、唯一 request_id、event_id 和 pair。baseline 与 incident 只填写相邻等长的 start、end 时间窗，各不超过一小时。用返回的 diagnosis_id 打开 `/reports/{diagnosis_id}`，浏览器用户名为 `developer`，密码为报告令牌。飞书链接仅可在运行服务的电脑上打开。
 
+版本 0003 将协调器快照拆成调查、告警、成员、待调度和待通知记录。仅在停写期间升级，核对事件唯一键、关联数量、未处理意图和历史报告后再切换。旧快照只用于核对，切换后不会同步更新。已有新写入时禁止直接降级，先停写、导出增量、恢复同版本备份并核对增量。历史记录默认保留，轮询只选取活动调查和待处理意图，清理策略另行审批。初期运行单套服务，同一诊断目标通过 PostgreSQL 事务锁串行关联告警。
+
 **验证告警联调**。在已有实验环境旁启动 [旁路 Alertmanager](lab/compose.alerting.yaml)。将 `ALERT_WEBHOOK_TOKEN_FILE` 指向仅含同一告警密钥、容器可读的本机文件，沿用 18090 端口。不要同时运行占用该端口的 active 演练脚本。
 
 ```bash
