@@ -95,18 +95,30 @@ class Pipeline:
         self.lock = asyncio.Lock()
         self.ready = asyncio.Event()
         self.tasks: set[asyncio.Task[None]] = set()
-        self.saved = Saved()
-        with Session(engine) as db:
+        self._reload_required = False
+        self._restore()
+
+    def _restore(self) -> None:
+        with Session(self.engine) as db:
             row = db.get(Coordinator, 1)
-            if row:
-                self.saved = Saved.model_validate_json(row.payload)
-                for job in self.saved.jobs:
-                    job.events = {a.key: a for a in self.saved.members[job.id]}
-                    self.life.investigations[job.id] = job
-                for alert, key in self.saved.alerts:
-                    self.life.received[alert.key] = alert
-                    self.life.owners[alert.key] = key
-                self.life.resolutions = dict(self.saved.resolved)
+            self.saved = Saved.model_validate_json(row.payload) if row else Saved()
+        for job in self.saved.jobs:
+            job.events = {a.key: a for a in self.saved.members[job.id]}
+        self.life.investigations = {job.id: job for job in self.saved.jobs}
+        self.life.received = {alert.key: alert for alert, _ in self.saved.alerts}
+        self.life.owners = {alert.key: key for alert, key in self.saved.alerts}
+        self.life.resolutions = dict(self.saved.resolved)
+
+    @asynccontextmanager
+    async def _coordinating(self) -> AsyncIterator[None]:
+        async with self.lock:
+            # An operation can commit several transactions. If interrupted, resume from
+            # the last successful commit, even when the database was down at failure.
+            if self._reload_required:
+                self._restore()
+            self._reload_required = True
+            yield
+            self._reload_required = False
 
     def _save(self, db: Session) -> None:
         # Event keys are tuples. Store associations as records rather than JSON object keys.
@@ -140,7 +152,7 @@ class Pipeline:
         )
 
     async def receive(self, alerts: list[Alert]) -> None:
-        async with self.lock:
+        async with self._coordinating():
             await self._reconcile()
             self._accept(alerts)
             self._sync_queue()
@@ -304,7 +316,7 @@ class Pipeline:
         )
 
     async def tick(self) -> None:
-        async with self.lock:
+        async with self._coordinating():
             self._accept([])
             self._sync_queue()
             await self._reconcile()
@@ -328,10 +340,13 @@ class Pipeline:
             if await asyncio.to_thread(self.notify.retry, key):
                 with Session(self.engine) as db, db.begin():
                     self._mark(db, key, "notification:retry")
-        while self.saved.notices:
-            notice = self.saved.notices[0]
+        while True:
+            async with self._coordinating():
+                if not self.saved.notices:
+                    return
+                notice = self.saved.notices[0]
             sent = await asyncio.to_thread(self.notify.publish, notice)
-            async with self.lock:
+            async with self._coordinating():
                 self.saved.notices.pop(0)
                 with Session(self.engine) as db, db.begin():
                     self._mark(
