@@ -8,6 +8,18 @@
 - 只捕获能处理的异常，保留异常链，在协议边界转换为脱敏错误。使用标准 logging 记录诊断编号、阶段和结果，禁止记录凭据与原始敏感数据。异步路径避免阻塞 I/O。
 - 用 unittest 从公开行为验证成功、失败和恢复路径。修复缺陷先写回归用例。离线测试只用合成配置、隔离存储和开发快照，外部联调须明确启用。严禁用正式盲测样本调试。
 
+从干净检出安装锁定依赖后，在根目录用统一入口执行检查。任一检查失败均返回非零退出码。
+
+```bash
+uv sync --locked --package opspilot
+uv run --locked --no-env-file -m scripts.check
+```
+
+默认依次执行 `static`（Ruff 格式、lint、mypy strict）和 `offline`（后端、评分、告警及开发快照测试），也可追加级别名单独执行。
+
+- `postgres` 使用本机已有的 `postgres:17-alpine`，以临时容器、内存数据和随机回环端口运行并发与恢复专项。SQLite 测试通过不代表此项已运行。
+- `live --allow-dev` 只检查已确认的本机 orders 实验服务（18080）。真实模型和飞书仍须按 README 单独授权并显式启用，统一入口不会调用这些服务。
+
 ## Agent skills
 
 ### Issue tracker
