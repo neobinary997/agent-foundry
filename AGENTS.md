@@ -21,6 +21,8 @@ uv run --locked --no-env-file -m scripts.check
 - `postgres` 使用本机已有的 `postgres:17-alpine`，以临时容器、内存数据和随机回环端口运行并发与恢复专项。SQLite 测试通过不代表此项已运行。
 - `live --allow-dev` 只检查已确认的本机 orders 实验服务（18080）。真实模型和飞书仍须按 README 单独授权并显式启用，统一入口不会调用这些服务。
 
+[CI](.github/workflows/checks.yml) 为 PR 和 main 分别报告 `check-static`、`check-offline`、`check-postgres`。建议三项均设为合并必需检查，未运行不能视为通过。真实联调单独记录。
+
 ## Agent skills
 
 ### Issue tracker
