@@ -4,9 +4,9 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from opspilot.diagnosis.investigate import investigate
-from opspilot.diagnosis.models import Replay, Snapshot
+from opspilot.agent.investigator import investigate
 from opspilot.diagnosis.replay import replay
+from opspilot.evidence.models import Replay, Snapshot
 from opspilot.queue import DiagnosisQueue, Entry, LeaseLost, Settings, metadata
 from opspilot.queue.worker import WorkerStore, execute, recover_report
 from opspilot.runtime import Call, Limits, Observation, Result, State, Task
@@ -52,8 +52,8 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         return await replay(self.pair, diagnosis_id="d", store=store)
 
     async def test_live_sources_share_target_and_windows(self):
-        from opspilot.catalog import Catalog, Service, Target
-        from opspilot.diagnosis.investigate import offline
+        from opspilot.agent.investigator import offline
+        from opspilot.config.catalog import Catalog, Service, Target
         from opspilot.queue.worker import manual_runner, run_diagnosis, run_manual
 
         target = Target(service="billing", environment="test", instance="billing-1")
@@ -384,7 +384,7 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await execute(queue, first, wait)).status, "completed")
 
     async def test_lost_lease_is_logged_without_worker_or_payload(self):
-        from opspilot.diagnosis.investigate import offline
+        from opspilot.agent.investigator import offline
         from opspilot.queue.worker import run_diagnosis
 
         old = self.queue.claim("private-marker")

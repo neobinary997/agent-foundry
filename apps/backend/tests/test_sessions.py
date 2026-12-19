@@ -3,8 +3,9 @@ import tempfile
 import unittest
 
 import httpx
+from opspilot.api.sessions import create_app
 from opspilot.diagnosis.replay import replay
-from opspilot.sessions import Identity, create_app, metadata
+from opspilot.sessions import Identity, metadata
 from opspilot.sessions.storage import Diagnosis
 from sqlalchemy import create_engine, select
 
@@ -55,6 +56,14 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
 
     def auth(self, token):
         return {"Authorization": f"Bearer {token}"}
+
+    async def test_question_reaches_worker_and_participates_in_idempotency(self):
+        async with self.client() as api:
+            data = {**self.data, "question": "为什么服务变慢了？"}
+            response = await api.post("/diagnoses", json=data)
+            self.assertEqual(response.json()["pair"]["question"], data["question"])
+            other = await api.post("/diagnoses", json={**data, "question": "有哪些异常？"})
+            self.assertEqual(other.status_code, 409)
 
     async def test_history(self):
         async with self.client() as api:
@@ -185,7 +194,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(self.ids), 1)
 
     async def test_lab_refuses_supplied_metrics_before_reserving_request(self):
-        from opspilot.api import diagnostic_app
+        from opspilot.api.application import diagnostic_app
 
         app = diagnostic_app(self.engine, self.identities, live_lab=True)
         async with httpx.AsyncClient(

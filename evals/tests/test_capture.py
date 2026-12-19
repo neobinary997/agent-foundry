@@ -1,7 +1,7 @@
 import unittest
 from datetime import UTC, datetime, timedelta
 
-from opspilot.diagnosis.models import Snapshot
+from opspilot.evidence.models import Snapshot
 
 from evals.runners.capture import make_sample, plans
 

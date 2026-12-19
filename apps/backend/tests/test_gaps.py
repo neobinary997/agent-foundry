@@ -3,11 +3,11 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
 import httpx
-from opspilot.api import diagnostic_app
-from opspilot.diagnosis.investigate import investigate
-from opspilot.diagnosis.models import Replay, Snapshot, Window
+from opspilot.agent.investigator import investigate
+from opspilot.api.application import diagnostic_app
+from opspilot.evidence.models import Replay, Snapshot, Window
 from opspilot.notifications.dispatch import Notice, Notifications
-from opspilot.notifications.presentation import suggestions
+from opspilot.reports.presentation import suggestions
 from opspilot.sessions import Identity, metadata
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
@@ -110,7 +110,7 @@ class GapTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(report.findings)
 
     async def test_relative_sql_card_ignores_wording(self):
-        from opspilot.notifications.presentation import facts
+        from opspilot.reports.presentation import facts
 
         pair = snapshots(50)
         for row in (pair.baseline, pair.incident):
@@ -179,7 +179,7 @@ class GapTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(len(calls), 2)
 
     async def test_unaligned_legacy_gaps_do_not_hide_new_entries(self):
-        from opspilot.presentation import visible_gaps
+        from opspilot.reports.presentation import visible_gaps
 
         for codes in (["interrupted"], ["interrupted", "pool", "metric"]):
             with self.subTest(codes=codes):
@@ -200,8 +200,8 @@ class GapTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_gap_filtering_uses_codes_and_reads_old_snapshots(self):
         from opspilot.diagnosis import replay as legacy
-        from opspilot.diagnosis.models import DiagnosisTarget, Report
-        from opspilot.notifications.presentation import gaps
+        from opspilot.evidence.models import DiagnosisTarget, Report
+        from opspilot.reports.presentation import gaps
 
         self.assertIs(legacy.Report, Report)
         self.assertIs(legacy.Replay, DiagnosisTarget)

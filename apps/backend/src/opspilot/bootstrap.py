@@ -9,19 +9,19 @@ from openai import AsyncOpenAI
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from .agent.investigator import offline
 from .alerts.application import create_app
 from .alerts.pipeline import Pipeline
-from .catalog import DEFAULT_SERVICE
 from .config import Settings
-from .diagnosis.investigate import offline
-from .diagnosis.lab import load
-from .llm import OpenAIModel
-from .migrate import require_current
+from .config.catalog import DEFAULT_SERVICE
+from .infrastructure import run_sync
+from .migrations.runner import require_current
+from .models.openai import OpenAIModel
 from .notifications.dispatch import Card, DeliveryError, Transport
 from .notifications.feishu import DevelopmentBot
-from .operations import run_sync
 from .runtime.loop import Model
 from .sessions import Identity
+from .tools.lab import load
 
 
 class LocalOnly:

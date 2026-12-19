@@ -1,1 +1,1 @@
-"""Evidence-based diagnosis of order service incidents."""
+"""Deterministic snapshot replay and isolated approval simulation."""

@@ -1,9 +1,9 @@
 import unittest
 from datetime import UTC, datetime, timedelta
 
-from opspilot.diagnosis.causes import Thresholds
-from opspilot.diagnosis.models import Window
-from opspilot.diagnosis.sql import Execution, Histogram, assess_sql
+from opspilot.evidence.models import Window
+from opspilot.rules.causes import Thresholds
+from opspilot.rules.sql import Execution, Histogram, assess_sql
 
 START = datetime(2026, 12, 18, 2, 0, tzinfo=UTC)
 STEP = timedelta(minutes=10)

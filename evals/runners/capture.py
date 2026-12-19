@@ -12,8 +12,8 @@ from random import SystemRandom
 from secrets import token_hex
 from typing import Literal
 
-from opspilot.diagnosis.lab import load
-from opspilot.diagnosis.models import Snapshot, Window, safe_event
+from opspilot.evidence.models import Snapshot, Window, safe_event
+from opspilot.tools.lab import load
 from pydantic.dataclasses import dataclass
 
 from evals.runners.provenance import record_source

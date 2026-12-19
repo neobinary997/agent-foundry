@@ -15,8 +15,8 @@ import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from opspilot.api import diagnostic_app
-from opspilot.diagnosis.models import Window
+from opspilot.api.application import diagnostic_app
+from opspilot.evidence.models import Window
 from opspilot.notifications.dispatch import Card, Feishu, Notice, Notifications
 from opspilot.sessions import Identity, metadata
 from sqlalchemy import create_engine

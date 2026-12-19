@@ -16,8 +16,8 @@ def record_source(directory: Path) -> None:
         "lab/loadtest/orders.py",
         "lab/scenarios/control.py",
         "lab/order-service/target/orders-1.0.jar",
-        "apps/backend/src/opspilot/diagnosis/lab.py",
-        "apps/backend/src/opspilot/diagnosis/conversion.py",
+        "apps/backend/src/opspilot/tools/lab.py",
+        "apps/backend/src/opspilot/tools/conversion.py",
         "evals/scoring/contracts.py",
         "uv.lock",
     ]

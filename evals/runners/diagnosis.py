@@ -6,8 +6,8 @@ import secrets
 from datetime import datetime
 
 import httpx
-from opspilot.api import diagnostic_app
-from opspilot.diagnosis.models import Window
+from opspilot.api.application import diagnostic_app
+from opspilot.evidence.models import Window
 from opspilot.sessions import Identity, metadata
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool

@@ -11,10 +11,10 @@ from pydantic import Field, NonNegativeInt
 from sqlalchemy import Engine, ForeignKey, Index, func, select, text
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
-from opspilot.catalog import DEFAULT_CATALOG, ORDERS, Catalog, Target
-from opspilot.diagnosis.models import Replay, Report, Window
-from opspilot.operations import log_event
-from opspilot.presentation import TITLES, facts, period
+from opspilot.config.catalog import DEFAULT_CATALOG, ORDERS, Catalog, Target
+from opspilot.evidence.models import Replay, Report, Window
+from opspilot.infrastructure import log_event
+from opspilot.reports.presentation import TITLES, facts, period
 from opspilot.runtime.state import Value
 from opspilot.storage import Base, report_data
 

@@ -8,7 +8,7 @@
 
 ## 决策
 
-[根 Compose](../../compose.yaml) 默认只常驻 Python API 和专用 PostgreSQL。初始化凭据的容器完成后退出。[首页](../../apps/backend/src/opspilot/demo.py)使用随镜像发布的固定开发快照，复用调度、裁决和报告链路。诊断 API 与私有报告保留认证。
+[根 Compose](../../compose.yaml) 默认只常驻 Python API 和专用 PostgreSQL。初始化凭据的容器完成后退出。[首页](../../apps/backend/src/opspilot/demo/application.py)使用随镜像发布的固定开发快照，复用调度、裁决和报告链路。诊断 API 与私有报告保留认证。
 
 `demo` 配置额外启动订单服务、库存服务、订单数据库、Prometheus 和 Loki，供在线实验验证。Grafana 由独立实验栈提供，Alertmanager 由旁路告警栈提供。正式样本、答案和注入记录不进入产品镜像。
 

@@ -172,7 +172,7 @@ flowchart TD
 ### 模块协作边界
 
 - **执行与调度**。[队列](../apps/backend/src/opspilot/queue/)管理租约和调度，[Runtime](../apps/backend/src/opspilot/runtime/)推进轮次并限制预算。恢复沿用原任务的预算和截止时间。见 [ADR 0001](adr/0001-runtime.md)。
-- **取证与裁决**。[诊断模块](../apps/backend/src/opspilot/diagnosis/)提出检查并核验证据，[外部适配](../apps/backend/src/opspilot/integrations/)处理协议与超时。模型只能在锁定的结论内选取证据和动作。见 [ADR 0002](adr/0002-evidence.md)。
+- **取证与裁决**。[Agent](../apps/backend/src/opspilot/agent/)选择检查，[工具注册表](../apps/backend/src/opspilot/tools/registry.py)按目标提供只读工具，[专业规则](../apps/backend/src/opspilot/rules/)核验证据，[外部适配](../apps/backend/src/opspilot/integrations/)处理协议与超时。模型只能在锁定的结论内选取证据和动作。见 [ADR 0002](adr/0002-evidence.md)。
 - **产品与实验**。根 Compose 默认运行本机核心服务，`demo` 额外启动模拟业务与监控。产品不导入实验或评分代码，取证工具只接触脱敏快照。注入记录和答案与诊断进程隔离。见 [ADR 0003](adr/0003-deployment.md)。
 
 ### 内嵌 Runtime 的执行约定
@@ -239,8 +239,10 @@ Agent 自主选择预定义查询模板和受限参数。只读工具将工具�
 
 - `query_metrics(service, window, metric_set, instance=None)` 查询请求量、错误率、P99 或下游耗时。
 - `inspect_pool(service, window, instance=None)` 汇总连接池上限、活跃数、等待数和获取超时次数。
-- `search_logs(service, window, event_type, limit, instance=None, request_id=None)` 返回同类事件计数和少量脱敏样例。按请求检索时必须指定实例。
-- `search_runbooks(symptoms, error_codes)` 返回历史案例片段和版本，仅供选择下一步检查。
+- `search_logs(service, window, event_type, limit, instance=None, request_id=None)` 返回指定事件的限量脱敏样例。按请求检索时必须指定实例。
+- `query_gauge(service, window, metric, instance=None)` 返回登记指标在指定窗口内、同实例所有匹配序列的峰值。
+- `read_runbook(topic)` 读取服务配置中的排查手册，内容仅供参考。
+- `propose_hypothesis(explanation, evidence_ids)` 提交待核实假设。引用须来自本次调查成功且未截断的证据，至少一条来自故障窗。校验只确认引用有效，因果关系仍需人工核实。
 
 工具返回 `evidence_id / source / window / status / summary / truncated`。区分空结果、超时、无权限和成功。Agent 提出候选结论并引用证据。固定规则逐项检查引用是否属于本次诊断，以及现场信号是否满足该结论的必要证据要求。任一检查失败，该结论降级为待核实。报告保留已核实的观察，说明证据缺口和下一步建议。
 

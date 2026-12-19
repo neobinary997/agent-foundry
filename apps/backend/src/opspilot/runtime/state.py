@@ -99,6 +99,7 @@ DEFAULT_LIMITS = Limits()
 
 
 class Context(Value):
+    instructions: str = Field(default="", exclude=True)
     log_samples: PositiveInt = DEFAULT_LIMITS.log_samples
     task: Task
     tools: dict[str, dict[str, JsonValue]]

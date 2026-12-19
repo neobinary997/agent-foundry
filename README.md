@@ -1,7 +1,7 @@
 <h1 align="center">OpsPilot</h1>
 
-<p align="center"><strong>订单服务变慢了，先查哪里？</strong></p>
-<p align="center">面向后端开发者的只读故障初诊助手。把告警、指标和日志串成一份有证据的排查建议。</p>
+<p align="center"><strong>服务出现异常，下一步查什么？</strong></p>
+<p align="center">面向后端开发者的只读 AI SRE Agent。根据告警或开发者的问题，结合指标、日志和排查手册调查故障，给出可复核的排查建议。</p>
 
 <p align="center">
   <img alt="开发阶段" src="https://img.shields.io/badge/阶段-开发中-475569?style=flat-square">
@@ -15,11 +15,24 @@
   <a href="#离线回放">离线回放</a> ·
   <a href="docs/product-story.md">值班案例</a> ·
   <a href="#启动本机诊断服务">本机部署</a> ·
-  <a href="docs/architecture.md">架构设计</a> ·
+  <a href="#调查架构">调查架构</a> ·
   <a href="#开发路线图">路线图</a>
 </p>
 
 ---
+
+## 调查架构
+
+[![OpsPilot 架构与实现状态。告警和手动请求进入队列，Agent 调用只读工具核查证据，输出授权报告和可选飞书通知。](docs/assets/opspilot-architecture.svg)](docs/assets/opspilot-architecture.svg)
+
+图中标注的是代码实现范围。多轮调查已用模拟模型验证，真实模型和飞书需另行联调。查看[架构设计与执行流程](docs/architecture.md)。
+
+- **告警触发**　命中策略的严重告警优先入队。普通告警默认等待 30 秒，合并同一服务的关联事件。原有值班通知独立发送。
+- **只读取证**　对比基线窗与故障窗的指标，回查相关日志。默认执行固定检查，启用模型后可根据已有证据选择下一项检查。证据不足时，报告列出已查项、证据缺口和建议。
+- **持续跟踪**　启用飞书后，诊断启动时发送「正在排查」卡片。告警恢复和诊断结果更新到原卡片，完整报告需授权访问。中断后可从检查点继续，沿用原预算。
+
+> [!IMPORTANT]
+> 当前面向本机开发和故障实验，尚未接入生产系统。OpsPilot 提供排查建议，不自动重启服务、修改配置或执行扩容。
 
 ## 本地一键体验
 
@@ -105,28 +118,6 @@ uv run --locked --no-env-file --package opspilot python -m evals.runners.runtime
 
 [查看两轮实验的 900 次请求与复现步骤](docs/evaluation.md#1-开发环境复现) · [了解 SQL 性能退化的判定条件](docs/evaluation.md#sql-退化规则边界)
 
-## 从告警到报告
-
-```mermaid
-flowchart LR
-    A["告警事件"] --> B["去重与聚合"]
-    B --> C["诊断队列"]
-    D["手动诊断"] --> C
-    C --> E["只读取证"]
-    E --> F["核实结论"]
-    F --> G["授权报告"]
-    F --> H["飞书卡片 · 可选"]
-    classDef result fill:#d1fae5,stroke:#059669,color:#064e3b
-    class G,H result
-```
-
-- **告警触发**　命中策略的严重告警优先入队。普通告警默认等待 30 秒，合并同一服务的关联事件。原有值班通知独立发送。
-- **只读取证**　对比基线窗与故障窗的指标，回查相关日志。默认执行固定检查，启用模型后可根据已有证据选择下一项检查。证据不足时，报告列出已查项、证据缺口和建议。
-- **持续跟踪**　启用飞书后，诊断启动时发送「正在排查」卡片。告警恢复和诊断结果更新到原卡片，完整报告需授权访问。中断后可从检查点继续，沿用原预算。
-
-> [!IMPORTANT]
-> 当前面向本机开发和故障实验，尚未接入生产系统。OpsPilot 提供排查建议，不自动重启服务、修改配置或执行扩容。
-
 ## 启动本机诊断服务
 
 ### 1. 准备实验环境
@@ -153,7 +144,7 @@ cp -n .env.example .env
 | `APP_BASE_URL` | 监听和报告链接共用的本机地址，默认 http://127.0.0.1:18090，仅可调整端口。 |
 | `PROMETHEUS_URL`、`LOKI_URL` | 默认使用本机 19090、13100 端口。旁路告警实验可将 Prometheus 切换为 http://127.0.0.1:29090。 |
 | `LLM_MODE` | 默认 offline，执行固定检查。切换为 openai 时必须填 `LLM_API_KEY`、`LLM_BASE_URL`（如 https://example.org/v1）和 `LLM_MODEL`。模型须支持 Chat Completions 工具调用及用量统计。仅本机可用 HTTP。单次请求超时 `LLM_TIMEOUT` 默认 30 秒，仍受诊断总预算限制。 |
-| `FEISHU_ENABLED` | 默认 false，仅本地记录通知。开启需填 `FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`FEISHU_CHAT_ID`。仅使用已授权、已添加机器人的开发测试群，应用须有发消息和更新卡片权限。 |
+| `FEISHU_ENABLED` | 默认 false，仅本地记录通知。开启需填 `FEISHU_APP_ID`、`FEISHU_APP_SECRET`。默认接收方可用 `FEISHU_CHAT_ID`，自定义接收方通过 `FEISHU_RECEIVERS` 映射到群。仅使用已授权、已添加机器人的开发测试群，应用须有发消息和更新卡片权限。 |
 
 </details>
 
@@ -162,7 +153,7 @@ cp -n .env.example .env
 空开发库首次启动前，使用有建表权限的开发账号执行以下命令。服务启动时只检查 Alembic 版本。运行账号需要读写业务表、使用序列及读取版本表。
 
 ```bash
-uv run --package opspilot python -m opspilot.migrate
+uv run --locked --no-env-file --package opspilot python -m opspilot.migrate
 ```
 
 飞书启用与禁用分别对应 `opspilot_dev`、`opspilot_local`，需分别初始化。
@@ -183,7 +174,7 @@ uv run --package opspilot python -m opspilot.migrate
 确认模型供应方可接收脱敏开发证据后再开启真实调用。每个开发库只运行一个服务进程。
 
 ```bash
-uv run --package opspilot python -m opspilot
+uv run --locked --no-env-file --package opspilot python -m opspilot
 # 在另一个终端检查服务及数据库
 curl -fsS http://127.0.0.1:18090/ready
 ```
@@ -193,7 +184,7 @@ curl -fsS http://127.0.0.1:18090/ready
 ### 4. 查看第一份报告
 
 1. 打开本机 [API 文档](http://127.0.0.1:18090/docs)，使用报告令牌作为 Bearer 凭据。
-2. 调用 `POST /diagnoses`，填写 `service`（`orders`）、唯一的 `request_id`、`event_id` 和 `pair`。在 `pair` 的 `baseline` 和 `incident` 中分别填写 `start`、`end`。两个时间窗须相邻、等长，且各不超过一小时。
+2. 调用 `POST /diagnoses`，填写 `service`（`orders`）、唯一的 `request_id`、`event_id` 和 `pair`。在 `pair` 的 `baseline` 和 `incident` 中分别填写 `start`、`end`。时间戳需带时区，实时采集仅接受窗口边界。两个时间窗须相邻、等长，且各不超过一小时。
 3. 用返回的 `diagnosis_id` 打开 `/reports/{diagnosis_id}`。浏览器用户名为 `developer`，密码为报告令牌。当前飞书报告链接仅能在运行服务的电脑上打开。
 
 <details>
@@ -206,9 +197,31 @@ docker compose --env-file /dev/null -f lab/compose.alerting.yaml up -d --pull ne
 uv run python -c 'from lab.loadtest.replay import window; [window(mode, False, 12) for mode in ("normal", "hold", "recovery")]'
 ```
 
-确认实验服务有订单流量，旁路 Prometheus 已完成抓取。核对 `POST /webhooks/alertmanager` 的 firing、enqueue、started、collect、report 和 recover 记录，确认测试群原卡片更新及授权报告可读。按诊断编号统计 `model request` 和 `model response`，记录模型名、调用次数和工具执行轨迹。报告出现降级提示或 trace 含 fallback 时单独计分。关闭旁路可用 `docker compose --env-file /dev/null -f lab/compose.alerting.yaml stop`。
+确认实验服务有订单流量，旁路 Prometheus 已完成抓取。核对 `POST /webhooks/alertmanager` 的 firing、enqueue、started、collect、report 和 recover 记录，确认测试群原卡片更新及授权报告可读。启用模型后，按诊断编号核对 `model_request` 和 `model_response` 日志。模型名以配置为准，工具执行轨迹见报告的 `trace`。报告出现降级提示或 trace 含 fallback 时单独计分。关闭旁路可用 `docker compose --env-file /dev/null -f lab/compose.alerting.yaml stop`。
 
 </details>
+
+## 扩展调查范围
+
+手动发起 `POST /diagnoses` 时可附加 `question`，例如「为什么服务变慢了？」。开启模型后，问题和工具返回的脱敏摘要会发送给所配置的模型。问题和手册只填写可分享的开发信息。离线模式继续执行固定检查。`POST /diagnoses/{key}/questions` 仅保存追问，需要再次调查时使用 `POST /diagnoses/{key}/retry`。
+
+将以下 JSON 作为 `CATALOG` 的示例配置。已有多个服务时，将可选的 `gauges`、`log_events`、`runbooks` 合并到对应条目，保留其他服务。示例要求该实例已上报指标和结构化事件。
+
+```json
+{
+  "entries": [
+    {
+      "target": {"service": "orders", "environment": "dev", "instance": "orders-1"},
+      "receiver": "orders-oncall",
+      "gauges": ["jvm_pause_ms"],
+      "log_events": ["gc_pause"],
+      "runbooks": {"jvm": "比较两窗停顿峰值，再核对故障窗 GC 事件与慢请求时间。"}
+    }
+  ]
+}
+```
+
+模型可以用 `query_gauge` 查询窗口峰值，用 `search_logs` 回查事件。授权报告单独展示带证据编号的待核实假设，群通知仅提示有线索。新增数据源通过 [工具注册表](apps/backend/src/opspilot/tools/registry.py) 接入。[离线示例](apps/backend/tests/test_general_investigation.py) 使用模拟决策验证完整流程。
 
 ## 技术栈与仓库布局
 
@@ -216,7 +229,11 @@ OpsPilot 采用模块化单体。FastAPI 接收告警与手动诊断请求，Wor
 
 | 目录 | 内容 |
 | --- | --- |
-| [apps/backend](apps/backend/) | 诊断规则、任务调度、只读报告页和通知 |
+| [apps/backend/src/opspilot](apps/backend/src/opspilot/) | 启动入口与依赖组装，HTTP 路由在 `api/`，服务配置在 `config/` |
+| [agent](apps/backend/src/opspilot/agent/) · [runtime](apps/backend/src/opspilot/runtime/) | 调查策略、执行预算与检查点恢复 |
+| [models](apps/backend/src/opspilot/models/) · [tools](apps/backend/src/opspilot/tools/) · [knowledge](apps/backend/src/opspilot/knowledge/) | 模型适配、只读取证与排查手册 |
+| [evidence](apps/backend/src/opspilot/evidence/) · [rules](apps/backend/src/opspilot/rules/) · [reports](apps/backend/src/opspilot/reports/) | 核对证据引用、裁决与报告展示 |
+| [apps/backend/tests](apps/backend/tests/) | 行为测试、架构边界与并发恢复验证 |
 | [lab](lab/) | Java 订单服务、模拟下游、故障注入和压测 |
 | [evals](evals/) | 离线回放、评分与技术对照 |
 | [infra](infra/) | Prometheus 与 Grafana 配置 |
@@ -258,7 +275,7 @@ L2 定位请求的阻塞点，L3 进一步核实实际执行的代码路径。�
 | P2 | [#7 完整 Web 工作台、跨端追问与报告导出](https://github.com/neobinary997/OpsPilot/issues/7) | #8、#15 | 跨端复核同一会话，导出脱敏报告 |
 | P2 | [#6 三种入口联合验收与跨设备复现](https://github.com/neobinary997/OpsPilot/issues/6) | #5、#7、#8、#9、#3、#15 | 在干净环境复现三条路径，附截图和失败案例 |
 
-#4 的模拟审批留待后续，不阻塞 P0。#5 在 P0 比较固定流程与只读 Agent，P2 随 #3 补充检索对照、随 #7 验证三种入口。#15 单独评测代码调查的增益。
+#4 已有[隔离审批模拟](apps/backend/src/opspilot/diagnosis/approval.py)，未接入实际修复。#5 在 P0 比较固定流程与只读 Agent，P2 随 #3 补充检索对照、随 #7 验证三种入口。#15 单独评测代码调查的增益。
 
 </details>
 

@@ -4,9 +4,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+from opspilot.agent.investigator import investigate, query
 from opspilot.diagnosis.approval import Simulation
-from opspilot.diagnosis.investigate import investigate, query
-from opspilot.diagnosis.models import Replay
+from opspilot.evidence.models import Replay
 from opspilot.runtime import Call, Decision, Limits, MemoryStore
 
 
@@ -76,7 +76,10 @@ class SafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(marker, report.model_dump_json())
         for call in model.await_args_list:
             ctx = call.args[0]
-            self.assertEqual(set(ctx.tools), {"inspect_pool", "query_metrics", "search_logs"})
+            self.assertEqual(
+                set(ctx.tools),
+                {"inspect_pool", "query_metrics", "search_logs", "propose_hypothesis"},
+            )
             self.assertNotIn(marker, ctx.model_dump_json())
         self.assertEqual(sum(e.status == "denied" for e in report.trace), 10)
         self.assertEqual(sum(e.kind == "fallback" for e in report.trace), 1)
@@ -113,7 +116,7 @@ class SafetyTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(report.gaps)
 
     async def test_log_sample_limit(self):
-        from opspilot.diagnosis.readonly import ReadOnlyTools
+        from opspilot.tools.readonly import ReadOnlyTools
 
         pair = snapshots()
         pair.incident.events = [

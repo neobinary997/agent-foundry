@@ -5,8 +5,8 @@ from datetime import timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from opspilot.catalog import ORDERS
-from opspilot.diagnosis.models import Replay, Report, Snapshot, Window
+from opspilot.config.catalog import ORDERS
+from opspilot.evidence.models import Replay, Report, Snapshot, Window
 from opspilot.notifications.dispatch import DeliveryResult, Notice
 from opspilot.queue import DiagnosisQueue, Job
 

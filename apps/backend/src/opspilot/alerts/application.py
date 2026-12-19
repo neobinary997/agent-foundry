@@ -8,9 +8,9 @@ from typing import Protocol
 from fastapi import FastAPI
 from sqlalchemy import Engine
 
-from opspilot.api import diagnostic_app
-from opspilot.catalog import Catalog
-from opspilot.diagnosis.models import Snapshot, Window
+from opspilot.api.application import diagnostic_app
+from opspilot.config.catalog import Catalog
+from opspilot.evidence.models import Snapshot, Window
 from opspilot.queue import DiagnosisQueue
 from opspilot.runtime import Limits
 from opspilot.runtime.loop import Model

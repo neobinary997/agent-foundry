@@ -3,9 +3,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from opspilot.diagnosis.investigate import investigate, invoke, query
-from opspilot.diagnosis.models import Replay
+from opspilot.agent.investigator import investigate, query
+from opspilot.evidence.models import Replay
 from opspilot.runtime import Decision, Limits, MemoryStore, ModelError, ToolError
+from opspilot.tools.registry import invoke
 
 ORDERS = Path(__file__).resolve().parents[3] / "evals/datasets/dev/orders.jsonl"
 
@@ -33,7 +34,7 @@ class InvestigationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await store.load("resume")).limits.log_samples, 3)
 
     async def test_sample_limit_for_model_and_fallback(self):
-        from opspilot.diagnosis.investigate import CHECKS
+        from opspilot.agent.investigator import CHECKS
 
         for model in (
             AsyncMock(return_value=decision(*CHECKS)),
@@ -41,7 +42,7 @@ class InvestigationTests(unittest.IsolatedAsyncioTestCase):
         ):
             with (
                 self.subTest(model=model),
-                patch("opspilot.diagnosis.investigate.invoke", wraps=invoke) as calls,
+                patch("opspilot.tools.registry.invoke", wraps=invoke) as calls,
             ):
                 await investigate(
                     sample(), diagnosis_id="bounded", model=model, limits=Limits(log_samples=3)
@@ -132,7 +133,7 @@ class InvestigationTests(unittest.IsolatedAsyncioTestCase):
                 raise ToolError("unavailable")
             return await invoke(client, name, args)
 
-        with patch("opspilot.diagnosis.investigate.invoke", fail_pool):
+        with patch("opspilot.tools.registry.invoke", fail_pool):
             r = await investigate(
                 sample(7), diagnosis_id="d", model=AsyncMock(side_effect=ModelError("offline"))
             )

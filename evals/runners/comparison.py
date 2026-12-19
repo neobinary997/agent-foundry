@@ -7,10 +7,10 @@ from time import monotonic
 from typing import Literal
 
 from openai import OpenAIError
-from opspilot.diagnosis.investigate import fallback, investigate
-from opspilot.diagnosis.models import LockedReport, Replay, Report
-from opspilot.diagnosis.report import Proposal
-from opspilot.llm import OpenAIModel
+from opspilot.agent.investigator import fallback, investigate
+from opspilot.evidence.models import LockedReport, Replay, Report
+from opspilot.models.openai import OpenAIModel
+from opspilot.reports.render import Proposal
 from opspilot.runtime import Context, Decision, Limits, ModelError, TokenLimit
 from opspilot.runtime.state import DEFAULT_LIMITS
 

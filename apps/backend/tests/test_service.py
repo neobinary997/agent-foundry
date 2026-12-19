@@ -10,10 +10,10 @@ from unittest.mock import patch
 
 import httpx
 from opspilot import queue
+from opspilot.agent.investigator import investigate, query
 from opspilot.bootstrap import build_app
 from opspilot.config import Settings, read_settings
-from opspilot.diagnosis.investigate import investigate, query
-from opspilot.diagnosis.models import Replay
+from opspilot.evidence.models import Replay
 from opspilot.notifications.dispatch import Card
 from opspilot.notifications.feishu import DevelopmentBot
 from opspilot.sessions import metadata

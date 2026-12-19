@@ -1,9 +1,9 @@
 import unittest
 from datetime import UTC, datetime, timedelta
 
-from opspilot.diagnosis.investigate import investigate
-from opspilot.diagnosis.lab import apply_series
-from opspilot.diagnosis.models import Replay, Snapshot
+from opspilot.agent.investigator import investigate
+from opspilot.evidence.models import Replay, Snapshot
+from opspilot.tools.lab import apply_series
 
 
 def snapshot(n):

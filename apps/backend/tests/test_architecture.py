@@ -7,7 +7,7 @@ from importlib.util import resolve_name
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "src" / "opspilot"
-RULES = {"diagnosis.pool", "diagnosis.causes", "diagnosis.sql", "diagnosis.rules"}
+RULES = {"rules", "diagnosis.pool", "diagnosis.causes", "diagnosis.sql", "diagnosis.rules"}
 DATABASE = {"sqlalchemy", "psycopg", "sqlite3"}
 HTTP = {"fastapi", "starlette", "httpx", "requests", "aiohttp", "urllib.request", "http.client"}
 SDK = {"openai", "mcp", "httpx", "requests", "aiohttp"}
@@ -43,12 +43,23 @@ def import_rule(name, imported):
         or within(imported, HTTP | DATABASE | SDK)
     ):
         kind = "runtime"
+    elif within(name, {"models"}) and within(
+        imported, {"opspilot.agent", "opspilot.diagnosis", "opspilot.rules", "opspilot.tools"}
+    ):
+        kind = "model"
+    elif within(name, {"agent"}) and within(imported, {"opspilot.models", "opspilot.integrations"}):
+        kind = "agent"
     elif within(name, RULES) and within(
         imported,
         HTTP
         | DATABASE
         | SDK
-        | {"opspilot.integrations", "opspilot.diagnosis.readonly", "opspilot.diagnosis.lab"},
+        | {
+            "opspilot.tools",
+            "opspilot.integrations",
+            "opspilot.diagnosis.readonly",
+            "opspilot.diagnosis.lab",
+        },
     ):
         kind = "rule"
     elif within(name, {"storage", "sessions.storage"}) and within(
@@ -56,7 +67,7 @@ def import_rule(name, imported):
     ):
         kind = "storage"
     elif within(imported, SDK) and not within(
-        name, {"bootstrap", "integrations", "llm", "tools", "notifications.feishu"}
+        name, {"bootstrap", "integrations", "models.openai", "tools", "notifications.feishu"}
     ):
         kind = "sdk"
     elif imported.startswith("opspilot.") and any(s.startswith("_") for s in imported.split(".")):
@@ -162,7 +173,7 @@ def violations(files):
                 errors[name, "private", func].append(f"{path}:{call.lineno}")
             if symbol in {"investigate", "diagnose", "Runtime"} and not within(
                 name,
-                {"queue.worker", "alerts.pipeline", "diagnosis.investigate", "diagnosis.replay"},
+                {"queue.worker", "alerts.pipeline", "agent.investigator", "diagnosis.replay"},
             ):
                 errors[name, "execution", symbol].append(f"{path}:{call.lineno}")
 
@@ -206,6 +217,9 @@ class ArchitectureTests(unittest.TestCase):
             ("storage/new.py", "from fastapi import HTTPException", "storage"),
             ("app.py", "import lab.loadtest", "experiment"),
             ("app.py", "from evals import scoring", "experiment"),
+            ("rules/new.py", "from opspilot.tools import readonly", "rule"),
+            ("models/new.py", "from opspilot.agent import prompt", "model"),
+            ("agent/new.py", "from opspilot.models import openai", "agent"),
             ("new.py", "import httpx", "sdk"),
             ("new.py", "from .diagnosis.replay import Report as R", "replay-export"),
             ("new.py", "from opspilot.diagnosis import replay as r\nr.Snapshot()", "replay-export"),

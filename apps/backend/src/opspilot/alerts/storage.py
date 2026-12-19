@@ -9,9 +9,9 @@ from pydantic import BaseModel, Field, TypeAdapter
 from sqlalchemy import Engine, Index, func, or_, select, text
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from opspilot.diagnosis.models import Replay, Report
+from opspilot.evidence.models import Replay, Report
+from opspilot.infrastructure import log_event
 from opspilot.notifications.dispatch import Notice
-from opspilot.operations import log_event
 from opspilot.runtime import Limits
 from opspilot.runtime.state import DEFAULT_LIMITS
 from opspilot.storage import Base, Conversation, Diagnosis

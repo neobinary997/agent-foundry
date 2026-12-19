@@ -13,7 +13,7 @@ from uuid import uuid4
 from opspilot import queue
 from opspilot.alerts import Alert
 from opspilot.alerts.pipeline import Coordinator, Pipeline, Timeline
-from opspilot.diagnosis.models import Snapshot
+from opspilot.evidence.models import Snapshot
 from opspilot.notifications.contracts import PermanentDeliveryError
 from opspilot.notifications.dispatch import Delivery, DeliveryError
 from opspilot.sessions import metadata
@@ -208,8 +208,8 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("notification_failed:started", self.actions())
 
     async def test_manual_and_alerts_share_capacity_and_order(self):
-        from opspilot.diagnosis.models import Replay
         from opspilot.diagnosis.replay import replay
+        from opspilot.evidence.models import Replay
         from opspilot.sessions import Identity, SessionService, Start
 
         entered, resume = asyncio.Event(), asyncio.Event()
@@ -367,8 +367,9 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
         import threading
 
         import httpx
+        from opspilot.api.sessions import create_app
         from opspilot.queue.worker import WorkerStore
-        from opspilot.sessions import Identity, create_app
+        from opspilot.sessions import Identity
 
         self.queue.enqueue("heartbeat", ["other"])
         job = self.queue.claim("worker")
@@ -415,9 +416,9 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
         import json
 
         import sqlalchemy as sa
-        from opspilot.diagnosis.models import Replay, Report
         from opspilot.diagnosis.replay import replay
-        from opspilot.migrate import migrate, require_current
+        from opspilot.evidence.models import Replay, Report
+        from opspilot.migrations.runner import migrate, require_current
         from opspilot.runtime import Limits, State, Task
         from opspilot.storage import Checkpoint, Conversation, DatabaseStore
 
@@ -526,7 +527,7 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_empty_schema_and_baseline_drift(self):
         import sqlalchemy as sa
-        from opspilot.migrate import migrate, require_current
+        from opspilot.migrations.runner import migrate, require_current
 
         def isolated():
             if PORT:
@@ -583,8 +584,8 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
     async def test_legacy_snapshot_import_and_rollback(self):
         from opspilot.alerts.lifecycle import Investigation
         from opspilot.alerts.storage import EventRow, Intent, LegacyCoordinator, Member, Saved
-        from opspilot.diagnosis.models import Replay
-        from opspilot.migrate import migrate
+        from opspilot.evidence.models import Replay
+        from opspilot.migrations.runner import migrate
 
         job = Investigation("orders", "latency", self.now, self.now, None, phase="queued")
         window = Replay.model_validate(

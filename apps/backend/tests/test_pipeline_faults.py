@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 
 import httpx
 from opspilot.alerts.pipeline import Pipeline, Timeline, create_app
-from opspilot.diagnosis.models import Snapshot
+from opspilot.evidence.models import Snapshot
 from opspilot.queue import DiagnosisQueue
 from opspilot.queue import metadata as queue_metadata
 from opspilot.runtime import ModelError

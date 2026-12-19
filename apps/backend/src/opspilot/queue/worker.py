@@ -5,11 +5,11 @@ from collections.abc import Awaitable, Callable
 from time import monotonic
 from typing import Protocol
 
-from opspilot.catalog import DEFAULT_CATALOG, Catalog
-from opspilot.diagnosis.investigate import finish, investigate
-from opspilot.diagnosis.models import Phase, Replay, Report, ScopedWindow, Snapshot, Window
-from opspilot.diagnosis.report import Propose
-from opspilot.operations import log_event, run_sync
+from opspilot.agent.investigator import finish, investigate
+from opspilot.config.catalog import DEFAULT_CATALOG, Catalog
+from opspilot.evidence.models import Phase, Replay, Report, ScopedWindow, Snapshot, Window
+from opspilot.infrastructure import log_event, run_sync
+from opspilot.reports.render import Propose
 from opspilot.runtime import CheckpointStore, IncompatibleCheckpoint, Limits, State
 from opspilot.runtime.loop import Model
 from opspilot.runtime.state import DEFAULT_LIMITS

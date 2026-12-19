@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, Mock
 
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletion
-from opspilot.llm import OpenAIModel
+from opspilot.models.openai import OpenAIModel
 from opspilot.runtime.state import Context, ModelError, Task, TokenLimit
 
 

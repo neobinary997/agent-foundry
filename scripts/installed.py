@@ -12,10 +12,10 @@ from unittest.mock import patch
 import httpx
 import opspilot
 from opspilot.bootstrap import build_app
-from opspilot.catalog import DEFAULT_SERVICE, Catalog, Service, Target
 from opspilot.config import Settings
-from opspilot.diagnosis.models import Snapshot
-from opspilot.migrate import migrate
+from opspilot.config.catalog import DEFAULT_SERVICE, Catalog, Service, Target
+from opspilot.evidence.models import Snapshot
+from opspilot.migrations.runner import migrate
 from sqlalchemy import create_engine
 from sqlalchemy.schema import CreateSchema
 

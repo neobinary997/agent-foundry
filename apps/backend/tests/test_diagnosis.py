@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 import httpx
-from opspilot.api import app
+from opspilot.api.application import app
 
 ORDERS = Path(__file__).resolve().parents[3] / "evals/datasets/dev/orders.jsonl"
 

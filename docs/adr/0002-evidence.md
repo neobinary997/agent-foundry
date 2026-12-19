@@ -8,7 +8,7 @@
 
 ## 决策
 
-[诊断策略](../../apps/backend/src/opspilot/diagnosis/investigate.py)收集带目标、时间窗和来源的证据，领域规则核实每项判断。裁决后锁定结论和缺口。[报告生成](../../apps/backend/src/opspilot/diagnosis/report.py)只允许模型从对应判断的已核实证据和允许动作中选择，校验失败时按剩余预算重试或使用模板。
+[诊断策略](../../apps/backend/src/opspilot/agent/investigator.py)收集带目标、时间窗和来源的证据，领域规则核实每项判断。裁决后锁定结论和缺口。[报告生成](../../apps/backend/src/opspilot/reports/render.py)只允许模型从对应判断的已核实证据和允许动作中选择，校验失败时按剩余预算重试或使用模板。
 
 ## 影响与复议条件
 

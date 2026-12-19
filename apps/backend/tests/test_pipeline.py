@@ -10,7 +10,7 @@ import httpx
 from opspilot import queue
 from opspilot.alerts import Alert
 from opspilot.alerts.pipeline import Pipeline, Timeline, create_app
-from opspilot.diagnosis.models import Snapshot
+from opspilot.evidence.models import Snapshot
 from opspilot.notifications.dispatch import DeliveryError
 from opspilot.sessions import Identity, metadata
 from sqlalchemy import create_engine, select

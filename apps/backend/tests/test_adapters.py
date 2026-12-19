@@ -2,10 +2,11 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, Mock
 
-from opspilot.diagnosis.investigate import investigate, invoke, query
-from opspilot.diagnosis.models import Replay, Snapshot
-from opspilot.diagnosis.readonly import PoolQuery
+from opspilot.agent.investigator import investigate, query
+from opspilot.evidence.models import Replay, Snapshot
 from opspilot.runtime import Decision, ToolError
+from opspilot.tools.readonly import PoolQuery
+from opspilot.tools.registry import invoke
 
 
 class AdapterTests(unittest.IsolatedAsyncioTestCase):
@@ -75,8 +76,8 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import patch
 
         import httpx
-        from opspilot.diagnosis.lab import load
-        from opspilot.diagnosis.models import Window
+        from opspilot.evidence.models import Window
+        from opspilot.tools.lab import load
 
         requests = []
 

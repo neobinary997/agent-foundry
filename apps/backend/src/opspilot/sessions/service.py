@@ -7,9 +7,9 @@ from uuid import uuid4
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine
 
-from opspilot.catalog import DEFAULT_CATALOG, Catalog, Target
-from opspilot.diagnosis.models import Replay, Report
-from opspilot.operations import log_event, run_sync
+from opspilot.config.catalog import DEFAULT_CATALOG, Catalog, Target
+from opspilot.evidence.models import Question, Replay, Report
+from opspilot.infrastructure import log_event, run_sync
 from opspilot.queue import DiagnosisQueue, Job, LeaseLost
 from opspilot.queue.worker import Diagnose as Diagnose
 from opspilot.queue.worker import recover_report, run_manual
@@ -47,6 +47,7 @@ class Identity:
 
 
 class Start(BaseModel):
+    question: Question | None = None
     environment: str | None = None
     instance: str | None = None
     service: str
@@ -183,7 +184,9 @@ class SessionService:
 
     async def start(self, data: Start, user: Identity, parent: str | None = None) -> Record:
         target = data.authorize(user, self.catalog)
-        pair = data.pair.model_copy(update={"target": target})
+        pair = data.pair.model_copy(
+            update={"target": target, "question": data.question or data.pair.question}
+        )
         key = await run_sync(
             reserve,
             self.engine,

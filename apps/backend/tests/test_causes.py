@@ -1,15 +1,15 @@
 import unittest
 
-from opspilot.diagnosis.causes import (
+from opspilot.evidence.models import Window
+from opspilot.reports.render import Finding, VerifiedEvidence
+from opspilot.rules.causes import (
     Distribution,
     Occupancy,
     Thresholds,
     analyze_causes,
     compare_sql,
 )
-from opspilot.diagnosis.models import Window
-from opspilot.diagnosis.readonly import ToolEvidence
-from opspilot.diagnosis.report import Finding, VerifiedEvidence
+from opspilot.tools.readonly import ToolEvidence
 
 
 def span(start, end):

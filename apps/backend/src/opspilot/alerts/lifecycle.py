@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from pydantic import AwareDatetime, Field, model_validator
 
-from opspilot.catalog import DEFAULT_CATALOG, ORDERS, Catalog, Target
+from opspilot.config.catalog import DEFAULT_CATALOG, ORDERS, Catalog, Target
 from opspilot.runtime.state import Value
 
 type Severity = Literal["warning", "critical"]

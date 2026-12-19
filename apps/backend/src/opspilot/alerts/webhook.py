@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import AwareDatetime, BaseModel, Field, ValidationError
 
-from opspilot.catalog import Catalog
+from opspilot.config.catalog import Catalog
 
 from .lifecycle import Alert
 

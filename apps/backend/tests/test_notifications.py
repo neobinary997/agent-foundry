@@ -3,11 +3,12 @@ import tempfile
 import unittest
 
 import httpx
-from opspilot.diagnosis.models import Window
+from opspilot.api.sessions import create_app
 from opspilot.diagnosis.replay import replay
-from opspilot.diagnosis.report import Finding, VerifiedEvidence
+from opspilot.evidence.models import Window
 from opspilot.notifications.dispatch import Feishu, Notice, Notifications
-from opspilot.sessions import Identity, create_app, metadata
+from opspilot.reports.render import Finding, VerifiedEvidence
+from opspilot.sessions import Identity, metadata
 from opspilot.sessions.storage import Diagnosis
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session

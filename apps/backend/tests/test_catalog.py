@@ -1,9 +1,9 @@
 import unittest
 from datetime import UTC, datetime, timedelta
 
-from opspilot.catalog import Catalog, Service, Target
-from opspilot.diagnosis.investigate import investigate
-from opspilot.diagnosis.models import Replay, Snapshot
+from opspilot.agent.investigator import investigate
+from opspilot.config.catalog import Catalog, Service, Target
+from opspilot.evidence.models import Replay, Snapshot
 
 B = Target(service="billing", environment="test", instance="billing-1")
 CONFIG = Service(target=B, receiver="finance", slow_ms=150)
@@ -49,7 +49,7 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
 
         import httpx
         from opspilot.alerts.pipeline import Pipeline, create_app
-        from opspilot.catalog import DEFAULT_SERVICE, ORDERS
+        from opspilot.config.catalog import DEFAULT_SERVICE, ORDERS
         from opspilot.queue import DiagnosisQueue
         from opspilot.queue import metadata as queue_metadata
         from opspilot.sessions import Identity, metadata
@@ -205,8 +205,8 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
                 )
 
     async def test_cache_and_target_cannot_cross_scopes(self):
-        from opspilot.diagnosis.readonly import ReadOnlyTools
         from opspilot.runtime import MemoryStore
+        from opspilot.tools.readonly import ReadOnlyTools
 
         store = MemoryStore()
         other = B.model_copy(update={"environment": "other"})
@@ -237,8 +237,8 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
         import json
         from unittest.mock import patch
 
-        from opspilot.diagnosis.lab import apply_logs, apply_series, load, log_selector, selector
-        from opspilot.diagnosis.models import ScopedWindow
+        from opspilot.evidence.models import ScopedWindow
+        from opspilot.tools.lab import apply_logs, apply_series, load, log_selector, selector
 
         config = CONFIG.model_copy(
             update={"metric_prefix": "payment", "log_service": "ledger", "pool_prefix": "db_pool"}
@@ -292,9 +292,9 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
             client.assert_not_called()
 
     async def test_capabilities_are_enforced(self):
-        from opspilot.diagnosis.investigate import query
-        from opspilot.diagnosis.readonly import ReadOnlyTools
+        from opspilot.agent.investigator import query
         from opspilot.runtime import Decision
+        from opspilot.tools.readonly import ReadOnlyTools
 
         catalog = Catalog(
             entries=(CONFIG.model_copy(update={"capabilities": frozenset({"slow_sql"})}),)

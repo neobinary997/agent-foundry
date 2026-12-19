@@ -4,8 +4,8 @@ from pathlib import Path
 
 import httpx
 from openai import AsyncOpenAI
-from opspilot.diagnosis.models import Replay
-from opspilot.llm import OpenAIModel
+from opspilot.evidence.models import Replay
+from opspilot.models.openai import OpenAIModel
 from opspilot.runtime import Limits
 
 from evals.runners.comparison import run_trial
@@ -83,7 +83,7 @@ class ComparisonTests(unittest.IsolatedAsyncioTestCase):
             payload = json.loads(body["messages"][-1]["content"])
             message = {"role": "assistant"}
             if "tools" in body:
-                from opspilot.diagnosis.investigate import query
+                from opspilot.agent.investigator import query
 
                 message["tool_calls"] = [
                     {

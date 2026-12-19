@@ -4,9 +4,9 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import httpx
-from opspilot.diagnosis import lab
-from opspilot.diagnosis.investigate import investigate
-from opspilot.diagnosis.models import Replay, Snapshot
+from opspilot.agent.investigator import investigate
+from opspilot.evidence.models import Replay, Snapshot
+from opspilot.tools import lab
 
 START = datetime(2026, 12, 18, tzinfo=UTC)
 MINUTE = timedelta(minutes=1)

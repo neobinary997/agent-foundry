@@ -3,8 +3,8 @@ import unittest
 from unittest.mock import patch
 
 import httpx
-from opspilot.diagnosis import lab
-from opspilot.diagnosis.models import Window
+from opspilot.evidence.models import Window
+from opspilot.tools import lab
 
 
 class LabTests(unittest.IsolatedAsyncioTestCase):

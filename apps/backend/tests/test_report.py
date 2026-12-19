@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import AsyncMock, Mock
 
-from opspilot.diagnosis.report import Finding, LockedReport, VerifiedEvidence, render_report
+from opspilot.reports.render import Finding, LockedReport, VerifiedEvidence, render_report
 from opspilot.runtime import ModelError
 from pydantic import ValidationError
 

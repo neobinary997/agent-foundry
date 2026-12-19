@@ -15,11 +15,11 @@
 |---|---|---|---|
 | 产品行为、术语或新需求 | [领域文档](domain.md)、[产品故事](../product-story.md) | 当前入口和对应 Issue | 区分预期体验与现有行为 |
 | 执行循环、预算、恢复 | [ADR 0001](../adr/0001-runtime.md)、[执行约定](../architecture.md#内嵌-runtime-的执行约定) | `runtime/loop.py`、`runtime/checkpoint.py` | `test_runtime.py`，接管后不重置预算 |
-| 取证、SQL、连接池、裁决 | [ADR 0002](../adr/0002-evidence.md)、[证据规则](../architecture.md#规则校验与停止条件) | `diagnosis/investigate.py`、`diagnosis/pool.py`、`diagnosis/sql.py` | `test_investigate.py`、`test_pool.py`、`test_sql.py`，含反例与缺失项 |
-| 模型、报告、会话授权 | [报告生成](../architecture.md#报告生成)、[降级验收](../evaluation.md#降级与重试验收) | `llm.py`、`diagnosis/report.py`、`sessions/http.py`、`report_api.py` | `test_llm.py`、`test_report.py`、`test_sessions.py` |
+| 取证、SQL、连接池、裁决 | [ADR 0002](../adr/0002-evidence.md)、[证据规则](../architecture.md#规则校验与停止条件) | `agent/investigator.py`、`rules/pool.py`、`rules/sql.py` | `test_general_investigation.py`、`test_investigate.py`、`test_pool.py`、`test_sql.py`，含反例与缺失项 |
+| 模型、报告、会话授权 | [报告生成](../architecture.md#报告生成)、[降级验收](../evaluation.md#降级与重试验收) | `models/openai.py`、`reports/render.py`、`api/sessions.py`、`api/reports.py` | `test_llm.py`、`test_report.py`、`test_sessions.py` |
 | 告警、冷却与通知 | [诊断流程](../architecture.md#一次诊断怎么走)、[审查清单](../architecture.md#持久化改动审查清单) | `alerts/lifecycle.py`、`alerts/pipeline.py`、`notifications/dispatch.py` | `test_pipeline_faults.py`、`test_outbox.py`，涉及事务加跑 `postgres` |
-| 调度、租约、数据库迁移 | [审查清单](../architecture.md#持久化改动审查清单)、[ADR 0001](../adr/0001-runtime.md) | `queue/scheduler.py`、`queue/worker.py`、`storage.py`、`migrations/` | `test_queue.py`、`test_queue_worker.py` 和 `postgres`，另核对迁移路径 |
-| Compose、首次体验、服务配置 | [ADR 0003](../adr/0003-deployment.md)、[快速启动](../../README.md#本地一键体验) | [Compose](../../compose.yaml)、`demo.py`，手动服务看 `main.py` 和 `bootstrap.py` | `test_demo.py`、`test_service.py`。冒烟脚本会重启本机项目，先确认运行环境 |
+| 调度、租约、数据库迁移 | [审查清单](../architecture.md#持久化改动审查清单)、[ADR 0001](../adr/0001-runtime.md) | `queue/scheduler.py`、`queue/worker.py`、`storage/`、`migrations/` | `test_queue.py`、`test_queue_worker.py` 和 `postgres`，另核对迁移路径 |
+| Compose、首次体验、服务配置 | [ADR 0003](../adr/0003-deployment.md)、[快速启动](../../README.md#本地一键体验) | [Compose](../../compose.yaml)、`demo/application.py`，手动服务看 `main.py` 和 `bootstrap.py` | `test_demo.py`、`test_service.py`。冒烟脚本会重启本机项目，先确认运行环境 |
 | 实验采集、回放、评分 | [技术对照](../evaluation.md#技术对照实验)、[盲测约定](../evaluation.md#盲测记录与评分约定v1) | [采集与回放](../../evals/runners/)、[评分](../../evals/scoring/) | [评测测试](../../evals/tests/)。正式样本只用于验收，答案只供独立复核和评分 |
 
 ## 示例：接手批量回放

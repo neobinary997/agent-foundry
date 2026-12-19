@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from opspilot.diagnosis.models import Window
+from opspilot.evidence.models import Window
 from opspilot.notifications.contracts import PermanentDeliveryError
 from opspilot.notifications.dispatch import Delivery, DeliveryError, Notice, Notifications
 from opspilot.sessions import metadata
@@ -61,7 +61,7 @@ class OutboxTests(unittest.TestCase):
             return db.get(Delivery, "a")
 
     def test_upgrade_preserves_pending_message(self):
-        from opspilot.migrate import migrate, require_current
+        from opspilot.migrations.runner import migrate, require_current
         from sqlalchemy import insert
 
         with self.engine.begin() as conn:

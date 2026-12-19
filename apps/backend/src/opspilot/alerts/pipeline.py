@@ -9,16 +9,16 @@ from uuid import uuid4
 
 from sqlalchemy import Engine
 
-from opspilot.catalog import DEFAULT_CATALOG, Catalog
-from opspilot.diagnosis.investigate import offline
-from opspilot.diagnosis.lab import load
-from opspilot.diagnosis.models import Snapshot, Window
+from opspilot.agent.investigator import offline
+from opspilot.config.catalog import DEFAULT_CATALOG, Catalog
+from opspilot.evidence.models import Snapshot, Window
+from opspilot.infrastructure import run_sync
 from opspilot.notifications.dispatch import Notifications, Transport
-from opspilot.operations import run_sync
 from opspilot.queue import DiagnosisQueue, Settings
 from opspilot.queue.worker import recover_report, run_diagnosis
 from opspilot.runtime import Limits
 from opspilot.runtime.loop import Model
+from opspilot.tools.lab import load
 
 from .application import create_app as create_app
 from .coordination import Coordination
