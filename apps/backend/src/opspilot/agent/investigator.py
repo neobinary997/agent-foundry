@@ -1,6 +1,6 @@
 """Coordinate evidence-led investigation and deterministic offline fallback."""
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from functools import partial
 
 from opspilot.config.catalog import DEFAULT_CATALOG, DEFAULT_SERVICE, ORDERS, Catalog
@@ -20,9 +20,9 @@ from opspilot.runtime import (
     Runtime,
     Task,
 )
-from opspilot.runtime.executor import RegisteredTool
 from opspilot.runtime.loop import Model
 from opspilot.runtime.state import MAX_LOG_SAMPLES
+from opspilot.tools import Toolset
 from opspilot.tools.registry import registry
 
 from .policy import CHECKS as CHECKS
@@ -43,7 +43,7 @@ async def investigate(
     propose: Propose | None = None,
     can_generate: Callable[[], bool] | None = None,
     limits: Limits | None = None,
-    extensions: Mapping[str, RegisteredTool] | None = None,
+    toolsets: tuple[Toolset, ...] = (),
     loader: Callable[[Phase], Awaitable[Snapshot]] | None = None,
 ) -> Report:
     config = catalog.lookup(pair.target)
@@ -71,7 +71,7 @@ async def investigate(
     )
 
     async def plan(ctx: Context, tokens: int) -> Decision:
-        if not ctx.results:
+        if not ctx.results and "query_metrics" in ctx.tools:
             return Decision(
                 calls=(
                     query("baseline", target=pair.target),
@@ -81,6 +81,8 @@ async def investigate(
                 output_tokens=0,
             )
         if model is offline:
+            if not ctx.pending_checks:
+                return Decision(input_tokens=0, output_tokens=0)
             return await offline(ctx, tokens, target=pair.target)
         prompt_task = ctx.task.model_copy(update={"objective": goal})
         decision = await model(
@@ -98,7 +100,7 @@ async def investigate(
         )
         return decision.model_copy(update={"calls": calls})
 
-    async with registry(diagnosis_id, pair, catalog, loader, extensions) as registered:
+    async with registry(diagnosis_id, pair, catalog, loader, toolsets) as registered:
         state = await Runtime(
             plan,
             registered,

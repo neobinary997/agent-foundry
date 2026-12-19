@@ -235,6 +235,10 @@ SQL 模板在写入日志前脱敏并限制长度，仅授权用户可查看。�
 
 ## 工具契约草案
 
+[工具注册表](../apps/backend/src/opspilot/tools/registry.py) 在每次调查时根据目标的服务目录生成清单。`toolsets` 默认允许 `snapshot` 和 `runbooks`。前者提供双窗取证，后者仅在有配置手册时可见。显式配置会替换默认集合，保留固定检查时须包含 `snapshot`。提交待核实假设属于调查控制动作，不能读取外部数据。
+
+扩展只读数据源时，由可信代码构造 `Toolset`，声明名称、查询参数类型、读取函数和所需能力，经 `investigate(..., toolsets=...)` 注入。服务目录需同时允许该工具集及其所需能力。请求和模型不能注册工具。读取函数使用注册表绑定的 `Scope` 确定诊断编号、目标和绝对窗口，返回脱敏的 `ToolEvidence`。注册表核对归属，Runtime 统一计费、重试并保存检查点。接管时如已取证的工具不再可用，停止调查并记录 `tool_access_changed`。参见[合成工具集测试](../apps/backend/tests/test_toolsets.py)。
+
 Agent 自主选择预定义查询模板和受限参数。只读工具将工具名、指标集或事件类型映射到预设 PromQL 或 LogQL，执行前校验服务与实例归属、时间范围、参数类型和返回条数。拒绝未知模板、越界参数和原始查询语句。
 
 - `query_metrics(service, window, metric_set, instance=None)` 查询请求量、错误率、P99 或下游耗时。

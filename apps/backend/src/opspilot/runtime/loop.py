@@ -61,6 +61,13 @@ class Runtime:
             state.elapsed += min(cap, max(0.0, gap))
             state.active_since = None
         run = _Run(self, state)
+        # Do not send prior observations back to the model after a tool was revoked.
+        if any(
+            r.observation and r.name not in self.tools
+            for r in (*state.history, *state.results.values())
+        ):
+            await run.stop("tool_access_changed")
+            return state
         try:
             async with asyncio.timeout(max(0, run.remaining())):
                 reason = await run.advance()

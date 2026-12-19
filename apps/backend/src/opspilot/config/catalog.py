@@ -36,6 +36,7 @@ class Service(Value):
     metric_prefix: Metric | None = None
     pool_prefix: Metric = "hikaricp_connections"
     log_service: Name | None = None
+    toolsets: frozenset[Name] = frozenset({"snapshot", "runbooks"})
     gauges: frozenset[Metric] = Field(default_factory=frozenset, max_length=32)
     log_events: frozenset[Name] = Field(default_factory=frozenset, max_length=32)
     runbooks: dict[Name, Annotated[str, Field(min_length=1, max_length=500)]] = Field(
@@ -58,6 +59,8 @@ class Service(Value):
 
     @property
     def checks(self) -> tuple[str, ...]:
+        if "snapshot" not in self.toolsets:
+            return ()
         return tuple(
             k
             for k in ("pool", "pool_logs", "slow_sql", "downstream")

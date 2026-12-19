@@ -5,34 +5,33 @@ from datetime import datetime
 from typing import Literal, Self
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+from pydantic import Field, JsonValue, model_validator
 
-from opspilot.config.catalog import DEFAULT_CATALOG, ORDERS, Catalog, Metric, Name, Target
+from opspilot.config.catalog import DEFAULT_CATALOG, ORDERS, Catalog, Metric, Name, Service, Target
 from opspilot.evidence.models import Phase, Replay, Snapshot, Window, safe_event
 from opspilot.evidence.observations import EvidenceStatus as EvidenceStatus
 from opspilot.evidence.observations import ToolEvidence as ToolEvidence
 from opspilot.integrations.tool_session import ClientSession, ToolList, connect, describe
 from opspilot.runtime.state import MAX_LOG_SAMPLES
 
-
-class PoolQuery(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    service: str
-    window: Phase
-    instance: str | None = None
+from .base import ScopedQuery
 
 
-class MetricsQuery(PoolQuery):
+class PoolQuery(ScopedQuery):
+    """Inspect pool state for one instance and window."""
+
+
+class MetricsQuery(ScopedQuery):
     metric_set: Literal["basic", "requests", "error_rate", "p99_ms", "downstream", "sql", "acquire"]
 
 
-class GaugeQuery(PoolQuery):
+class GaugeQuery(ScopedQuery):
     """Read a configured gauge peak for one window."""
 
     metric: Metric
 
 
-class LogsQuery(PoolQuery):
+class LogsQuery(ScopedQuery):
     event_type: Name
     limit: int = Field(ge=1, le=MAX_LOG_SAMPLES)
     request_id: str | None = Field(None, pattern=r"^[a-zA-Z0-9_-]{1,128}$")
@@ -44,12 +43,72 @@ class LogsQuery(PoolQuery):
         return self
 
 
-QUERIES: dict[str, type[PoolQuery]] = {
+QUERIES: dict[str, type[ScopedQuery]] = {
     "query_gauge": GaugeQuery,
     "inspect_pool": PoolQuery,
     "query_metrics": MetricsQuery,
     "search_logs": LogsQuery,
 }
+
+
+def snapshot_queries(service: Service) -> dict[str, type[ScopedQuery]]:
+    if "snapshot" not in service.toolsets:
+        return {}
+    return {
+        name: schema
+        for name, schema in QUERIES.items()
+        if (name != "inspect_pool" or "pool" in service.capabilities)
+        and (name != "query_gauge" or service.gauges)
+    }
+
+
+def snapshot_options(service: Service) -> dict[str, set[str]]:
+    reserved = {"pool", "slow_sql", "downstream"}
+    metrics = {"basic", "requests", "error_rate", "p99_ms"}
+    for capability, metric in (
+        ("slow_sql", "sql"),
+        ("pool", "acquire"),
+        ("downstream", "downstream"),
+    ):
+        if capability in service.capabilities:
+            metrics.add(metric)
+    return {
+        "service": {service.target.service},
+        "instance": {service.target.instance},
+        "metric_set": metrics,
+        "event_type": {
+            "request",
+            "exception",
+            *service.capabilities,
+            *(service.log_events - reserved),
+        },
+        "metric": set(service.gauges),
+    }
+
+
+def permitted(arguments: dict[str, JsonValue], options: dict[str, set[str]]) -> bool:
+    for key, allowed in options.items():
+        value = arguments.get(key)
+        if key not in arguments or (key == "instance" and value is None):
+            continue
+        if not isinstance(value, str) or value not in allowed:
+            return False
+    return True
+
+
+def restrict_schema(
+    schema: dict[str, JsonValue], options: dict[str, set[str]]
+) -> dict[str, JsonValue]:
+    properties = schema.get("properties")
+    if isinstance(properties, dict):
+        for field, values in options.items():
+            prop = properties.get(field)
+            if isinstance(prop, dict):
+                choices: list[JsonValue] = [*sorted(values)]
+                if field == "instance":
+                    choices.append(None)
+                prop["enum"] = choices
+    return schema
 
 
 def log_samples(
@@ -112,45 +171,18 @@ class ReadOnlyTools:
         return connect(self.list_tools, self.call)
 
     async def list_tools(self) -> ToolList:
-        return describe(
-            {n: q for n, q in QUERIES.items() if n != "query_gauge" or self.config.gauges}
-        )
+        tools = describe(snapshot_queries(self.config))
+        for tool in tools:
+            restrict_schema(tool.inputSchema, snapshot_options(self.config))
+        return tools
 
     async def call(self, name: str, arguments: dict[str, JsonValue]) -> dict[str, JsonValue]:
-        if name not in QUERIES:
-            raise ValueError("unknown template")
-        query = QUERIES[name].model_validate(arguments)
-        if query.service != self.pair.target.service:
-            raise ValueError("service outside diagnosis")
-        capability: str
-        if isinstance(query, GaugeQuery):
-            if query.metric not in self.config.gauges:
-                raise ValueError("unregistered gauge")
-            capability = "gauge"
-        elif isinstance(query, LogsQuery):
-            if query.event_type not in {
-                "pool",
-                "request",
-                "slow_sql",
-                "downstream",
-                "exception",
-                *self.config.log_events,
-            }:
-                raise ValueError("unregistered log event")
-            capability = query.event_type
-        elif isinstance(query, MetricsQuery):
-            capability = {"sql": "slow_sql", "acquire": "pool"}.get(
-                query.metric_set, query.metric_set
-            )
-        else:
-            capability = "pool"
-        if (
-            capability in ("pool", "slow_sql", "downstream")
-            and capability not in self.config.capabilities
-        ):
-            raise ValueError("unsupported capability")
-        if query.instance is not None and query.instance != self.instance:
-            raise ValueError("instance outside diagnosis")
+        schema = snapshot_queries(self.config).get(name)
+        if schema is None:
+            raise ValueError("unknown or disabled template")
+        query = schema.model_validate(arguments)
+        if not permitted(arguments, snapshot_options(self.config)):
+            raise ValueError("unsupported capability or target")
         snapshot = self.pair.incident if query.window == "incident" else self.pair.baseline
         if self.loader:
             async with self.lock:
