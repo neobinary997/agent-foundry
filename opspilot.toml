@@ -1,0 +1,20 @@
+# 默认使用 SDK 自带的运行时和本机登录。命令行参数只覆盖本次调用。
+agent = "claude" # codex 或 claude
+timeout = 120   # 单次任务超时秒数
+persist = false # 开启后可通过 Python 接口恢复会话
+
+# 需要自定义模型时，取消对应配置块的注释并替换示例值。
+# 切换 Agent 时只读取对应的供应商配置。密钥放在环境变量中。
+# [providers.codex]
+# name = "example"
+# model = "example-model"
+# base_url = "https://example.invalid/v1"
+# api_key_env = "CODEX_PROVIDER_KEY"
+# protocol = "responses"
+
+ [providers.claude]
+ name = "example"
+ model = "deepseek-flash"
+ base_url = "https://api.deepseek.com/anthropic"
+ api_key_env = "CLAUDE_PROVIDER_KEY"
+ protocol = "anthropic-messages"
