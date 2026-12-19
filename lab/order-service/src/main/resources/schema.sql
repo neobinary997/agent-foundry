@@ -1,2 +1,0 @@
-CREATE TABLE IF NOT EXISTS orders (id integer PRIMARY KEY, status text NOT NULL);
-INSERT INTO orders VALUES (1, 'paid') ON CONFLICT DO NOTHING;
