@@ -79,11 +79,19 @@ def install(app: FastAPI, get_record: Callable[..., _Record]) -> None:
         report = record.report
         if report is None or report.diagnosis_id != record.diagnosis_id:
             raise HTTPException(404, "Report unavailable")
-        return HTMLResponse(
-            f"""<!doctype html>
+        return render_page(report, record.pair.incident)
+
+
+def render_page(report: Report, incident: Window, *, demo: bool = False) -> HTMLResponse:
+    notice = (
+        "<nav>OpsPilot　·　本地演示　 /　订单服务开发快照　 /　离线固定检查</nav>" if demo else ""
+    )
+    return HTMLResponse(
+        f"""<!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>{escape(report.target.title)} · 诊断报告</title>
 <style>
+nav{{background:#123449;color:white;padding:.8rem 1.1rem;border-radius:.5rem;margin-bottom:2rem}}
 body{{max-width:68rem;margin:3rem auto;padding:0 1rem;color:#1a3040;font:1rem/1.7 system-ui}}
 h1{{color:#006c64}} header{{border-bottom:2px solid #006c64;padding-bottom:1rem}}
 span,strong,b{{color:#006c64}}span{{padding:.3rem .7rem;border-radius:1rem;background:#e2f5ef}}
@@ -95,11 +103,11 @@ th{{font-weight:500}}thead{{background:#edf5f6}}li{{margin:.4rem 0}}
 table{{border-collapse:collapse;width:100%}}th,td{{text-align:left;padding:.7rem;border-bottom:1px solid #cedbe0}}
 body,td{{overflow-wrap:anywhere}}section{{overflow:auto}}
 </style>
-{_body(report, record.pair.incident)}
+{notice}{_body(report, incident)}
 </html>""",
-            headers={
-                "Cache-Control": "private, no-store",
-                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
-                "Referrer-Policy": "no-referrer",
-            },
-        )
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+            "Referrer-Policy": "no-referrer",
+        },
+    )

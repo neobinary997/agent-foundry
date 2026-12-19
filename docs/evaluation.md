@@ -218,6 +218,27 @@ uv run --offline mypy
 
 该测试只验证执行机制。正式结论由 #2 校验，模拟模型结束不能作为归因成功的依据。
 
+## #57 本地一键体验验收
+
+2026-12-19，在 macOS 26.6 ARM64、Docker Engine 29.8.2、Compose v5.5.0 上执行[快速启动](../README.md#本地一键体验)。独立目录只放构建所需的仓库文件，无本机配置、预编译 JAR 或历史卷。复用已下载的基础镜像，未测空镜像仓库的拉取时间。
+
+| 检查 | 实测结果 |
+| --- | --- |
+| 分离配置前的完整环境，现对应 `docker compose --profile demo build --no-cache` 后执行 `docker compose --profile demo up -d --build` | 构建 557 秒，含释放测试端口及等待就绪共 575 秒 |
+| 首次请求首页 | 0.33 秒，连接获取受阻，获取超时次数 38 |
+| 完整环境保留数据卷，使用构建缓存启动 | 8 秒就绪，诊断编号不变 |
+| `sh scripts/demo-smoke.sh` | 默认仅 API、诊断库和一次性初始化，启用演示后增加 5 个服务，切回核心后报告编号不变，私有报告匿名请求返回 401 |
+| 故障恢复 | 数据库停止时就绪检查及首页返回 503，恢复后就绪。端口被占用时报告 `port is already allocated`，释放端口并保留卷重建容器后可访问 |
+| 项目检查 | Ruff、mypy、221 个离线测试及 66 个 PostgreSQL 专项测试通过 |
+
+在线实验链路与首页快照分开验证。以下是脱敏输出，Loki 核对了 orders 响应中的请求编号。
+
+```text
+{"status":"ready","model":"offline"}
+orders UP · Prometheus +3 · Loki 3/3
+Core → demo → core preserved the example report
+```
+
 ## #1 开发环境复现
 
 在仓库根目录使用 JDK 21+、Maven、uv（Python 3.11+）和 Docker Compose。镜像版本见 `lab/compose.yaml`。仅在本机隔离开发环境运行，PostgreSQL 使用临时数据和免密信任认证。停止数据库会丢失合成数据。以下命令仅使用已备好的镜像。

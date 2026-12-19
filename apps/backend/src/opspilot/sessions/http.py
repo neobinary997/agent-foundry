@@ -62,6 +62,14 @@ def create_app(
 ) -> FastAPI:
     service = SessionService(engine, diagnose, limits, catalog, queue)
 
+    return session_app(service, identities, validate)
+
+
+def session_app(
+    service: SessionService,
+    identities: Mapping[str, Identity],
+    validate: Callable[[Replay], None] | None = None,
+) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with asyncio.TaskGroup() as group:
@@ -88,7 +96,7 @@ def create_app(
         return service.get_record(key, user)
 
     async def start(data: Start, user: Identity, parent: str | None = None) -> Record:
-        data.authorize(user, catalog)
+        data.authorize(user, service.catalog)
         if validate:
             validate(data.pair)
         return await service.start(data, user, parent)

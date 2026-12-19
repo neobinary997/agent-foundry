@@ -1,0 +1,6 @@
+**
+!pyproject.toml
+!uv.lock
+!apps/backend/pyproject.toml
+!apps/backend/src/opspilot/**/*.py
+!evals/datasets/dev/orders.jsonl

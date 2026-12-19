@@ -20,6 +20,48 @@
 
 ---
 
+## 本地一键体验
+
+准备 Docker 和 Compose v2。默认只运行 Python API 和诊断数据库 PostgreSQL，凭据初始化容器执行一次后退出。首次构建需要联网，无需安装 Python、Java 或配置模型密钥。
+
+```bash
+git clone https://github.com/neobinary997/OpsPilot.git
+cd OpsPilot
+docker compose up -d
+docker compose ps
+curl -fsS http://localhost:18090/ready
+```
+
+容器启动后，等 `api` 显示 `healthy`，或就绪检查返回 `ready`，再打开 [本地首页](http://localhost:18090/)。首次打开会用开发快照执行离线固定检查。对比基线窗与故障窗，你会看到连接获取超时 38 次、等待峰值和下一步建议。这些证据能确认连接获取受阻，无法单独证明连接泄漏。
+
+```bash
+docker compose logs --tail 50 api queue-db  # 查看启动日志
+docker compose down                         # 停止核心服务，保留报告与凭据
+```
+
+### 可选：启动模拟业务与监控
+
+需要产生真实的开发流量时，启用 `demo`。它额外启动 Java orders、库存服务、订单数据库、Prometheus 和 Loki。首次构建会下载 JDK 和 Maven 依赖。两种模式共用诊断数据库，首页始终回放同一份开发快照。
+
+```bash
+docker compose --profile demo up -d
+docker compose --profile demo ps
+docker compose --profile demo exec -T api python - --lab < scripts/demo_smoke.py
+```
+
+直接执行默认的 `up` 不会停止已经运行的演示容器。只停模拟业务与监控可执行 `docker compose --profile demo stop orders inventory db prometheus loki`。停止整套服务并保留诊断数据用 `docker compose --profile demo down`。Grafana 和 Alertmanager 仍由单独的[实验环境](docs/evaluation.md#1-开发环境复现)和告警联调流程管理。
+
+<details>
+<summary>排错、验证在线实验链路与清理</summary>
+
+- 端口 18090 被占用时，用 `docker ps` 查看端口映射，并检查是否运行了下方手动服务。确认原服务可以停止后释放端口。执行 `docker compose --profile demo down` 清除未完成端口绑定的容器，再运行 `docker compose up -d --build`。
+- 数据库未就绪时，查看 `docker compose ps -a` 和上面的日志。`init-db-access` 正常完成后退出，`queue-db` 健康后才会启动 API 并自动迁移。修复原因后重跑启动命令，无需清空数据卷。
+- 演示只发布本机 18090，首页仅展示固定示例。私有接口仍需认证。演示不读取手动服务的配置，不调用真实模型或飞书。需要接入真实开发数据或配置访问凭据时，先停止演示，再按[本机部署](#启动本机诊断服务)操作。
+- 在仓库根目录执行 `sh scripts/demo-smoke.sh` 可验证就绪、报告、匿名访问限制及重启后的诊断编号。脚本会短暂停止本项目，依次启动核心服务、启用演示、重启回核心模式。期间向独立 orders 发送请求，核对 Prometheus 计数和 Loki 请求编号。成功后仅核心服务保持运行。
+- **仅在确定不再保留演示数据时**使用 `docker compose --profile demo down -v`。它会删除演示卷中的数据库、报告和随机凭据，下次启动将重新初始化。
+
+</details>
+
 ## 一次初诊
 
 > **orders　·　连接获取受阻**

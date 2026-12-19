@@ -1,0 +1,81 @@
+name: opspilot-demo
+services:
+  init-db-access:
+    image: python:3.12-slim
+    command:
+      - python
+      - -c
+      - |
+        import os, secrets
+        from pathlib import Path
+        os.umask(0o077)
+        password = Path("/db-auth/password")
+        if not password.exists():
+            with password.open("x") as out:
+                out.write(secrets.token_hex(32))
+    volumes: [db-auth:/db-auth]
+    network_mode: none
+
+  queue-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_DB: queue11_dev
+      POSTGRES_PASSWORD_FILE: /db-auth/password
+    volumes: [db-auth:/db-auth:ro, queue-data:/var/lib/postgresql/data]
+    networks: [queue]
+    depends_on:
+      init-db-access: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "demo", "-d", "queue11_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build: .
+    ports: ["127.0.0.1:18090:18090"]
+    volumes: [db-auth:/db-auth:ro, access:/state]
+    networks: [default, queue]
+    depends_on:
+      queue-db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:18090/ready', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+
+  db:
+    profiles: [demo]
+    extends: {file: lab/compose.yaml, service: db}
+  inventory:
+    profiles: [demo]
+    extends: {file: lab/compose.yaml, service: inventory}
+  orders:
+    profiles: [demo]
+    build: lab/order-service
+    networks: [database, default]
+    depends_on:
+      db: {condition: service_healthy}
+      inventory: {condition: service_started}
+      loki: {condition: service_started}
+  prometheus:
+    profiles: [demo]
+    image: prom/prometheus:v3.5.0
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        sed 's/INTERVAL/2s/' /lab.yml >/tmp/prom.yml
+        exec /bin/prometheus --config.file=/tmp/prom.yml --storage.tsdb.path=/prometheus
+    volumes: ["./infra/prometheus/lab.yml:/lab.yml:ro"]
+  loki:
+    profiles: [demo]
+    image: grafana/loki:3.5.3
+
+volumes:
+  db-auth:
+  queue-data:
+  access:
+networks:
+  queue: {internal: true}
+  database: {internal: true}
