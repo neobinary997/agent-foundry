@@ -2,7 +2,7 @@
 
 [返回项目首页](../README.md) · [评测设计](evaluation.md)
 
-本文记录首版设计。先验证能否区分几种表现相似的故障，再根据评测决定是否增加组件。
+本文记录首版设计。三入口协作与代码级根因分析属于目标能力，交付进度见[路线图](../README.md#开发路线图)和关联 Issue。查现有实现请从[任务导航](agents/task-routing.md)进入，修改跨模块边界前先读[架构决策](agents/domain.md#架构决策)。
 
 ## 三个入口如何共用一次诊断
 
@@ -165,45 +165,15 @@ flowchart TD
 
 ## 仓库与后端模块
 
-首版采用单仓库和模块化单体。Agent Runtime 内嵌在后端，按诊断需求实现执行循环，暂不拆成独立包。API 与 Worker 共用领域代码和数据模型，分进程启动。API 接收请求并提交任务，Worker 领取任务、恢复检查点并执行诊断。首版不依赖 LangChain 或 LangGraph。
+当前是单仓库、模块化单体。API 提交诊断任务，Worker 从队列领取任务并恢复检查点。本机入口在同一进程内运行后台任务。API 与 Worker 分进程部署由 [#55](https://github.com/neobinary997/OpsPilot/issues/55) 单独验收。
 
-以下是目标布局，按需求逐步建立。根目录的 `pyproject.toml` 和 `uv.lock` 统一管理 Python 工作区，后端在自己的 `pyproject.toml` 声明依赖。
-
-```text
-apps/
-  backend/
-    src/opspilot/
-      main.py           FastAPI 入口
-      worker.py         诊断 Worker 入口
-      config.py         配置读取与校验
-      runtime/          执行循环、状态、上下文、工具并发、预算、检查点和事件
-      diagnosis/        诊断策略、假设、证据、规则校验、提示词和报告
-      llm/              模型 SDK 适配、消息格式、用量与成本
-      tools/            工具注册、参数约束、只读查询和 MCP 适配
-      knowledge/        手册与案例入库、向量化、检索
-      alerts/           告警接入、去重、聚合和冷却
-      jobs/             队列、优先调度、租约和故障接管
-      integrations/     Prometheus、Loki、飞书等外部接口
-      api/              告警、诊断、会话和报告路由
-      storage/          数据库连接、持久化模型和读写操作
-      observability/    Agent 自身的执行轨迹、指标和日志
-    migrations/         数据库迁移
-    tests/              单元、集成和端到端测试
-  web/                  React + TypeScript 报告页与工作台
-lab/                    order-service、inventory-service、scenarios、loadtest
-evals/                  datasets、cases、baselines、metrics、runners
-infra/                  PostgreSQL、Prometheus、Loki、Grafana 配置
-docs/                   产品、设计、评测和架构决策
-scripts/                开发辅助脚本
-.github/                持续集成
-```
+[Python 后端](../apps/backend/src/opspilot/)按职责组织。根目录的 `pyproject.toml` 和 `uv.lock` 管理工作区，产品依赖由后端声明。文件和测试入口见[任务导航](agents/task-routing.md#按任务选资料)。
 
 ### 模块协作边界
 
-- **执行与诊断**。由 `diagnosis/` 根据证据缺口提出下一步调查，确定结论是否成立。`runtime/` 负责推进轮次、裁剪上下文、执行工具和强制停止。运行时无需理解连接池或 SQL 规则。
-- **恢复与调度**。`jobs/` 决定哪个 Worker 有权运行任务。`runtime/` 提供检查点内容，`storage/` 在同一事务中校验租约并保存进度。恢复沿用原任务的预算和截止时间。
-- **工具与外部服务**。`tools/` 向模型暴露有参数限制的只读操作，`integrations/` 处理协议、超时和响应解析。查询目标服务的指标走工具层，Agent 自身的调用成本、延迟和失败率由 `observability/` 记录。
-- **产品与实验**。根目录 `compose.yaml` 编排产品环境，`lab/compose.yaml` 独立启动实验环境。产品不导入实验或评分代码。回放时仅将脱敏现场快照提供给只读工具，注入控制和评测答案均不挂载到诊断进程。评分器在报告生成后比对答案。
+- **执行与调度**。[队列](../apps/backend/src/opspilot/queue/)管理租约和调度，[Runtime](../apps/backend/src/opspilot/runtime/)推进轮次并限制预算。恢复沿用原任务的预算和截止时间。见 [ADR 0001](adr/0001-runtime.md)。
+- **取证与裁决**。[诊断模块](../apps/backend/src/opspilot/diagnosis/)提出检查并核验证据，[外部适配](../apps/backend/src/opspilot/integrations/)处理协议与超时。模型只能在锁定的结论内选取证据和动作。见 [ADR 0002](adr/0002-evidence.md)。
+- **产品与实验**。根 Compose 默认运行本机核心服务，`demo` 额外启动模拟业务与监控。产品不导入实验或评分代码，取证工具只接触脱敏快照。注入记录和答案与诊断进程隔离。见 [ADR 0003](adr/0003-deployment.md)。
 
 ### 内嵌 Runtime 的执行约定
 

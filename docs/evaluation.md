@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) · [技术设计](architecture.md) · [评测任务](https://github.com/neobinary997/OpsPilot/issues/5)
 
-**尚无正式盲测和新手实验结果。** 首轮计划冻结 30 个独立样本，每类 6 个。开发演练只用于调试。
+**尚无正式盲测和新手实验结果。** [首批 30 例](https://github.com/neobinary997/OpsPilot/issues/26)已独立复核并在本地冻结，每类 6 例。样本与答案不随仓库分发。开发演练只用于调试。
 
 ## P0 主动诊断验收
 
@@ -139,6 +139,8 @@ P1 由 #15 独立验收。固定相同的 L2 初诊、模型、现场快照和�
 
 ## 技术对照实验
 
+[单样本 A/B 回放](../evals/runners/comparison.py)已通过离线测试。批量回放与逐例评分的接入见 [#28](https://github.com/neobinary997/OpsPilot/issues/28)，新手实验见 [#30](https://github.com/neobinary997/OpsPilot/issues/30)。
+
 - **A 固定流程**。复用备用流程的固定取证顺序，使用与 B 组相同的模型总结。模型不可用时的模板报告单独验收，不混入 A 组。
 - **B 自研只读 Agent**。用内嵌 Runtime 执行诊断，允许自主选择查询和提前停止，关闭案例检索。
 - **C 加入 RAG**。在 B 的基础上开放案例检索，记录实际命中的文档。
@@ -241,7 +243,7 @@ Core → demo → core preserved the example report
 
 ## #1 开发环境复现
 
-在仓库根目录使用 JDK 21+、Maven、uv（Python 3.11+）和 Docker Compose。镜像版本见 `lab/compose.yaml`。仅在本机隔离开发环境运行，PostgreSQL 使用临时数据和免密信任认证。停止数据库会丢失合成数据。以下命令仅使用已备好的镜像。
+在仓库根目录使用 JDK 21+、Maven、uv（Python 3.12+）和 Docker Compose。镜像版本见 `lab/compose.yaml`。仅在本机隔离开发环境运行，PostgreSQL 使用临时数据和免密信任认证。停止数据库会丢失合成数据。以下命令仅使用已备好的镜像。
 
 ```sh
 mvn -f lab/order-service/pom.xml package

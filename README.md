@@ -11,6 +11,7 @@
 </p>
 
 <p align="center">
+  <a href="#本地一键体验">快速启动</a> ·
   <a href="#离线回放">离线回放</a> ·
   <a href="docs/product-story.md">值班案例</a> ·
   <a href="#启动本机诊断服务">本机部署</a> ·
@@ -262,6 +263,8 @@ L2 定位请求的阻塞点，L3 进一步核实实际执行的代码路径。�
 </details>
 
 ## 换设备后如何接着做
+
+从[任务导航](docs/agents/task-routing.md)找代码和测试入口。AI 协作规则见 [AGENTS.md](AGENTS.md)，长期设计取舍见[架构决策索引](docs/agents/domain.md#架构决策)。仓库不包含个人 Skills、历史对话或正式盲测数据。
 
 1. 从[未完成任务](https://github.com/neobinary997/OpsPilot/issues?q=is%3Aissue%20is%3Aopen)进入，按阶段查看验收清单和最新评论。
 2. 暂停前在对应 Issue 留下已验证结果、关联提交、阻塞点和下一个具体动作。长期有效的设计决定同步写进仓库文档。
