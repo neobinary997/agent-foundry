@@ -6,7 +6,7 @@ from threading import Lock
 
 from agent_foundry.framework.audit import AuditedStorage, AuditEvent
 from agent_foundry.framework.authorization import AgentGrant, GrantKey
-from agent_foundry.framework.interfaces.agents import Agent, AgentStore, Draft
+from agent_foundry.framework.interfaces.agents import Agent, AgentStore, Draft, DraftConflict
 from agent_foundry.framework.interfaces.grants import GrantStore
 from agent_foundry.framework.interfaces.resources import ProviderRevision, ResourceStore
 from agent_foundry.framework.interfaces.storage import AuditStore, Transaction
@@ -27,6 +27,7 @@ class _Transaction:
     ) -> None:
         self._grants = grants
         self._grant_updates: _Grants = {}
+        self._grant_reads: set[GrantKey] = set()
         self._snapshot = snapshot
         self._updates: _History = {}
         self._definitions = definitions
@@ -47,6 +48,7 @@ class _Transaction:
         return self
 
     def get_grant(self, key: GrantKey, *, at: datetime | None = None) -> AgentGrant | None:
+        self._grant_reads.add(key)
         grant = self.get_grant_record(key)
         now = at if at is not None else datetime.now(UTC)
         return grant if grant is not None and grant.active_at(now) else None
@@ -183,7 +185,11 @@ class MemoryStorage(AuditedStorage):
                         raise RuntimeError("资源已被并发修改")
                 for key in tx._agent_updates:
                     if self._definitions.get(key) is not tx._definitions.get(key):
-                        raise RuntimeError("Agent 已被并发修改")
+                        raise DraftConflict("Agent 已被并发修改")
+                if tx._agent_updates:
+                    for grant_key in tx._grant_reads:
+                        if self._grants.get(grant_key) is not tx._grants.get(grant_key):
+                            raise DraftConflict("授权已被并发修改")
                 for grant_key in tx._grant_updates:
                     if self._grants.get(grant_key) is not tx._grants.get(grant_key):
                         raise RuntimeError("授权已被并发修改")

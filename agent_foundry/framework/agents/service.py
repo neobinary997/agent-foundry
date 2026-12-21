@@ -1,3 +1,4 @@
+from dataclasses import replace
 from uuid import uuid4
 
 from agent_foundry.framework.audit import (
@@ -8,8 +9,9 @@ from agent_foundry.framework.audit import (
     AuditResult,
     record_audit,
 )
-from agent_foundry.framework.authorization import CallContext
-from agent_foundry.framework.interfaces.agents import Agent, Draft
+from agent_foundry.framework.authorization import AgentAction, CallContext, GrantKey
+from agent_foundry.framework.authorization.grants import valid_identifier
+from agent_foundry.framework.interfaces.agents import Agent, Draft, DraftChanges, DraftConflict
 from agent_foundry.framework.interfaces.storage import Storage
 
 
@@ -17,6 +19,14 @@ class AgentCreationDenied(PermissionError):
     def __init__(self, request_id: str) -> None:
         self.request_id = request_id
         super().__init__("缺少 agent.create 权限")
+
+
+class _EditDenied(PermissionError):
+    pass
+
+
+class _InvalidChanges(ValueError):
+    pass
 
 
 class AgentService:
@@ -60,14 +70,99 @@ class AgentService:
             raise
         return draft
 
-    def _record_failure(self, context: CallContext, target_id: str, reason: AuditReason) -> None:
+    def _record_failure(
+        self,
+        context: CallContext,
+        target_id: str,
+        reason: AuditReason,
+        action: AuditAction = AuditAction.AGENT_CREATE,
+    ) -> None:
         record_audit(
             self._storage.transaction,
             AuditEvent(
                 context,
-                AuditAction.AGENT_CREATE,
+                action,
                 target_id,
                 result=AuditResult.FAILURE,
                 reason_code=reason,
             ),
         )
+
+    def save_draft(self, draft: Draft, changes: DraftChanges, context: CallContext) -> Draft:
+        target = "drafts"
+        try:
+            if not isinstance(draft, Draft) or not valid_identifier(draft.agent_id):
+                raise _InvalidChanges("草稿标识无效")
+            target = draft.agent_id
+            if type(draft.version) is not int or draft.version < 1:
+                raise _InvalidChanges("草稿修订无效")
+            key = GrantKey(context.principal_kind, context.principal_id, context.scope, target)
+            with self._storage.transaction() as tx:
+                grant = tx.grants.get_grant(key)
+            allowed = grant is not None and AgentAction.EDIT in grant.actions
+            record_audit(
+                self._storage.transaction,
+                AuditEvent(
+                    context,
+                    AuditAction.DRAFT_SAVE,
+                    target,
+                    decision=AuditDecision.ALLOW if allowed else AuditDecision.DENY,
+                    reason_code=None if allowed else AuditReason.PERMISSION_DENIED,
+                ),
+            )
+            if allowed:
+                return self._append_revision(draft.version, changes, key, context)
+        except Exception as error:
+            reason = AuditReason.STORAGE_FAILURE
+            if isinstance(error, DraftConflict):
+                reason = AuditReason.CONFLICT
+            elif isinstance(error, _EditDenied):
+                reason = AuditReason.PERMISSION_DENIED
+            elif isinstance(error, _InvalidChanges):
+                reason = AuditReason.INVALID_CONFIG
+            elif isinstance(error, LookupError):
+                reason = AuditReason.NOT_FOUND
+            self._record_failure(context, target, reason, AuditAction.DRAFT_SAVE)
+            raise
+        raise PermissionError("缺少 agent.edit 授权")
+
+    def _append_revision(
+        self, version: int, changes: DraftChanges, key: GrantKey, context: CallContext
+    ) -> Draft:
+        if not isinstance(changes, dict):
+            raise _InvalidChanges("草稿变更字段无效")
+        patch = changes.copy()
+        if not patch or set(patch) - {"instructions", "engine"}:
+            raise _InvalidChanges("草稿变更字段无效")
+        for value in patch.values():
+            if value is None:
+                continue
+            if not isinstance(value, str):
+                raise _InvalidChanges("草稿变更类型无效")
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError as error:
+                raise _InvalidChanges("草稿变更包含无效字符") from error
+        with self._storage.transaction() as tx:
+            # 决定审计独立提交，写入前仍需核对当前授权。
+            grant = tx.grants.get_grant(key)
+            if grant is None or AgentAction.EDIT not in grant.actions:
+                raise _EditDenied("缺少 agent.edit 授权")
+            stored = tx.agents.get_draft(key.agent_id, version)
+            if stored is None:
+                raise LookupError("草稿不存在")
+            if tx.agents.get_draft(key.agent_id, version + 1) is not None:
+                raise DraftConflict("草稿已被并发修改")
+            updated = replace(
+                stored,
+                version=stored.version + 1,
+                instructions=patch.get("instructions", stored.instructions),
+                engine=patch.get("engine", stored.engine),
+            )
+            tx.agents.append_draft(updated)
+            tx.audit.append(
+                AuditEvent(
+                    context, AuditAction.DRAFT_SAVE, key.agent_id, result=AuditResult.SUCCESS
+                )
+            )
+        return updated

@@ -82,7 +82,11 @@ class SQLiteAgents:
         )
 
     def get_draft(self, agent_id: str, version: int) -> Draft | None:
-        row = self._transaction.connection.execute(
+        connection = self._transaction.connection
+        # 超出 SQLite 有符号整数范围的修订不可能存在，也不能作为参数绑定。
+        if not 1 <= version < 2**63:
+            return None
+        row = connection.execute(
             "SELECT * FROM agent_versions WHERE agent_id = ? AND version = ?", (agent_id, version)
         ).fetchone()
         if row is None:

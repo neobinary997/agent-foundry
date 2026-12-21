@@ -9,6 +9,7 @@ from .framework.agents import AgentService, Draft
 from .framework.authorization import CallContext
 from .framework.authorization.service import GrantService
 from .framework.execution import RuntimeRegistry
+from .framework.interfaces.agents import DraftChanges
 from .framework.interfaces.storage import Storage
 from .framework.resources import ResourceCatalog
 from .runtimes.simulated import SimulatedRuntime
@@ -51,6 +52,9 @@ class Application[Host]:
 
     def create_agent(self, name: str, context: CallContext) -> Draft:
         return AgentService(self.storage).create_agent(name, context)
+
+    def save_draft(self, draft: Draft, changes: DraftChanges, context: CallContext) -> Draft:
+        return AgentService(self.storage).save_draft(draft, changes, context)
 
     def dispatch[Message, Result](
         self,

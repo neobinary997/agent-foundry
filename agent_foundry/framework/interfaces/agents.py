@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, TypedDict
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,6 +18,15 @@ class Draft:
     instructions: str | None = None
     engine: str | None = None
     resources: tuple[tuple[str, int], ...] = ()
+
+
+class DraftConflict(RuntimeError):
+    """草稿已被修改，请基于最新修订重试。"""
+
+
+class DraftChanges(TypedDict, total=False):
+    instructions: str | None
+    engine: str | None
 
 
 class AgentStore(Protocol):

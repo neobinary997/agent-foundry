@@ -16,6 +16,7 @@ class AuditAction(StrEnum):
     AGENT_GRANT = "agent.grant"
     AGENT_REVOKE = "agent.revoke"
     AGENT_CREATE = "agent.create"
+    DRAFT_SAVE = "draft.save"
     AUDIT_READ = "audit.read"
     PROVIDER_SAVE = "provider.save"
     PROVIDER_READ = "provider.read"
@@ -37,6 +38,7 @@ class AuditReason(StrEnum):
     INVALID_CONFIG = "invalid_config"
     STORAGE_FAILURE = "storage_failure"
     NOT_FOUND = "not_found"
+    CONFLICT = "conflict"
 
 
 @dataclass(frozen=True, slots=True)
