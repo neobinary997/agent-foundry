@@ -8,7 +8,7 @@ AgentFoundry 是通用基座与未来管理平台的项目名，OpsPilot 是基�
 
 本文记录目标设计。架构边界和验收条件用于评审，示例中的 API、目录及配置格式允许演进。当前完成度见第六节。
 
-[术语表](../GLOSSARY.md) · [架构决策 ADR 0001](adr/0001-agent-framework.md) · [现有 SRE MVP 路线图](https://github.com/neobinary997/agent-foundry/issues/73)
+[术语表](../GLOSSARY.md) · [架构决策 ADR 0001](adr/0001-agent-framework.md) · [总路线图 #92](https://github.com/neobinary997/agent-foundry/issues/92) · [基座任务与依赖 #93](https://github.com/neobinary997/agent-foundry/issues/93)
 
 ## 1. 五层架构
 
@@ -27,7 +27,7 @@ AgentFoundry 是通用基座与未来管理平台的项目名，OpsPilot 是基�
 <tr><td colspan="3" align="center">OpenAI　·　Anthropic　·　DeepSeek　·　千问　·　其他兼容服务</td></tr>
 </table>
 
-图中从上到下表示调用关系。每个业务 Agent 可以选择兼容的引擎和供应商，同一列之间没有固定绑定。客服助手展示未来扩展方向，第一阶段只用运维和订单两个场景验证。
+图中从上到下表示调用关系。每个业务 Agent 可以选择兼容的引擎和供应商，同一列之间没有固定绑定。第一阶段用合成定义验证基座，第二阶段用运维和模拟订单场景验收。客服助手展示未来扩展方向。
 
 | 层次 | 负责的决定 | 边界示例 |
 |---|---|---|
@@ -103,8 +103,7 @@ src/
     order/                   订单查询与业务解释
 config/
   framework.toml             全局默认值和资源限制
-  providers.toml             按资源 ID 注册的模型连接
-  mcp.toml                   受信任的 MCP 服务与工具授权上限
+  resources.toml             供应商、MCP 服务及工具上限、技能目录
   agents/
     sre/                     agent.toml、instructions.md
     order/                   agent.toml、instructions.md
@@ -114,10 +113,12 @@ tests/
 
 **公共资源按 ID 注册，业务 Agent 显式引用。** 同一家供应商的不同协议可以分别注册。当前 Codex 适配器使用 Responses，Claude Code 适配器使用 Anthropic Messages。供应商名称相同不保证协议、工具调用和会话能力兼容。
 
-以下配置仅说明目标引用关系，不应直接粘贴到当前单 Agent 配置中。服务和模型均为占位示例。
+下列示例分别对应 `ResourceCatalog.load(path)` 和 `AgentRegistry.load(paths)`。前者读取一个资源文件，后者读取多份定义。每个业务 ID 用字符串 `version` 区分版本，必须恰有一个版本标记 `current = true`。指令路径相对于定义文件，技能目录相对于资源文件。
+
+示例中的服务、模型、角色指令和订单技能用于说明装配关系。当前 CLI 仍读取单引擎配置 `agent-foundry.toml`，尚未接入这两个加载器。
 
 ```toml
-# config/providers.toml
+# config/resources.toml
 [providers.ops-model]
 protocol = "responses"
 model = "example-ops"
@@ -129,10 +130,7 @@ protocol = "anthropic-messages"
 model = "example-business"
 base_url = "https://models.example.invalid/anthropic"
 api_key_env = "BUSINESS_MODEL_KEY"
-```
 
-```toml
-# config/mcp.toml
 [servers.metrics]
 transport = "http"
 url = "https://metrics.example.invalid/mcp"
@@ -142,12 +140,16 @@ tools = ["query_metrics"]
 transport = "http"
 url = "https://orders.example.invalid/mcp"
 tools = ["get_order", "get_order_history", "get_shipping_address"]
+
+[skills]
+directories = ["../skills"]
 ```
 
 ```toml
 # config/agents/sre/agent.toml
 id = "opspilot"
-name = "OpsPilot"
+version = "1"
+current = true
 runtime = "codex"
 provider = "ops-model"
 instructions = "instructions.md"
@@ -162,7 +164,8 @@ metrics = ["query_metrics"]
 ```toml
 # config/agents/order/agent.toml
 id = "order-assistant"
-name = "订单排查助手"
+version = "1"
+current = true
 runtime = "claude"
 provider = "business-model"
 instructions = "instructions.md"
@@ -176,7 +179,7 @@ orders = ["get_order", "get_order_history"]
 
 订单助手只获得两项查询能力。即使订单服务注册了地址查询，助手仍无权调用。角色指令规定用业务语言说明当前状态、已知原因和下一步；技能说明如何核对订单状态机。原始地址、客户隐私和内部堆栈不应出现在回复里。
 
-加载时检查重复 ID、缺失引用、协议不匹配、越权工具及缺失技能。无效定义不得悄悄切换供应商、扩大工具范围或以空技能继续发布。凭据只引用环境变量名。只有可信配置可以定义 stdio 启动命令和服务地址，用户消息不能修改它们。
+定义加载器检查字段、版本唯一性和指令文件，资源目录分别校验供应商、服务与技能。跨文件的引用、协议兼容性和工具上限由待实现的实例工厂统一校验。无效定义不得悄悄切换供应商、扩大工具范围或以空技能继续发布。凭据只引用环境变量名。只有可信配置可以定义 stdio 启动命令和服务地址，用户消息不能修改它们。
 
 ## 4. 权限、会话与隔离
 
@@ -207,19 +210,25 @@ orders = ["get_order", "get_order_history"]
 
 ## 6. 当前实现与迁移路线
 
-当前仓库已接入两种执行引擎，支持共享 MCP 和 Skills。业务 Agent 与平台会话接口仍待实现。
+第一阶段沿用官方 SDK 的推理循环，不引入多 Agent 协作或拆分部署要求。
 
-| 现有位置 | 已有能力与缺口 | 迁移方向 |
+本仓库已实现 [#96](https://github.com/neobinary997/agent-foundry/issues/96)～[#99](https://github.com/neobinary997/agent-foundry/issues/99) 的四项独立能力。应用还不能通过第 2.3 节的统一接口执行任务。开发顺序、直接前置和阶段验收以[基座路线图 #93](https://github.com/neobinary997/agent-foundry/issues/93)为准。
+
+| 入口 | 当前行为 | 后续衔接 |
 |---|---|---|
-| [公共类型](../agent_foundry/__init__.py) 与 [SDK 公共层](../agent_foundry/sdk.py) | 当前 Agent 接口实际描述执行引擎，直接暴露原生会话 ID | 下移为 Runtime 契约；在上层新增业务 Agent、平台会话与执行记录。 |
-| [Codex](../agent_foundry/codex.py) 与 [Claude Code](../agent_foundry/claude.py) | 已通过官方 SDK 执行、流式返回和续聊。持久化目录分别依赖供应商或技能内容 | 保留适配器，补齐按主体隔离、工具事件和能力差异处理。 |
-| [配置加载](../agent_foundry/config.py) 与 [模型配置](../agent_foundry/provider.py) | 当前 agent 字段选择引擎，供应商按引擎名查找 | 将引擎注册、供应商资源和多份业务定义分开，再由工厂组装。 |
-| [MCP](../agent_foundry/mcp.py) 与 [Skills](../agent_foundry/skills.py) | 当前使用全局资源列表。两个 SDK 已用本机模拟模型验证同一技能及工具 | 保留传输和加载逻辑，增加按 Agent 绑定与按主体收窄权限。 |
-| [CLI](../agent_foundry/__main__.py) | 运维问题、证据输入与初诊指令写在入口中 | CLI 负责路由与呈现，业务指令和证据规则归 SRE 应用。 |
+| [Runtime 与 RuntimeRegistry](../agent_foundry/runtime.py) | [启动入口](../agent_foundry/config.py)按引擎名注册 [Codex](../agent_foundry/codex.py) 和 [Claude Code](../agent_foundry/claude.py)。核心契约可独立导入。[SDK 公共层](../agent_foundry/sdk.py)支持执行、流式输出和启用持久化后的原生续聊。 | 原生会话 ID 留在引擎侧，平台会话映射待接入。 |
+| [AgentDefinition 与 AgentRegistry](../agent_foundry/definitions.py) | 按业务 ID 获取当前定义或指定版本，保留指令、资源引用与执行策略的不可变快照。 | 工厂按版本解析资源并检查能力。 |
+| [ResourceCatalog](../agent_foundry/resources.py) | 按 ID 查询[供应商](../agent_foundry/provider.py)、[MCP 服务](../agent_foundry/mcp.py)和[技能](../agent_foundry/skills.py)。加载时不启动服务。 | 执行时只绑定本次获准的资源。 |
+| [CallContext 与 Authorization](../agent_foundry/authorization.py) | 可信调用方提供身份和范围。每次读取有效工具或通过 `Access.invoke` 调用时，重新计算三方权限交集，且不能超过授权时的上限。 | 受信工具负责校验对象归属。SDK 的实际工具调用与目录隔离仍待接入。 |
+| [CLI](../agent_foundry/__main__.py) | `--agent` 仍选择引擎，入口仍组织 SRE 初诊指令及证据。 | [#108](https://github.com/neobinary997/agent-foundry/issues/108) 将 CLI 切换为按业务 ID 调用，领域逻辑归应用。 |
+
+### 自动检查与手动联调
+
+[Offline checks](../.github/workflows/ci.yml) 在推送到 `main` 或提交 PR 时运行。同步锁定依赖后，依次检查格式、Lint、类型和离线单元测试。本地命令见 [AGENTS.md](../AGENTS.md)。常规检查不启动双 SDK 模拟服务。
 
 ### 双 SDK 回归基线
 
-按 [AGENTS.md](../AGENTS.md) 同步锁定依赖并完成离线检查后，在仓库根目录显式运行 `uv run --locked --no-env-file python -m unittest tests.sdk_smoke`。该测试使用临时 HOME、模拟凭据和本机回环服务，不需要个人配置或真实模型。一个测试包含 8 组子测试，覆盖 Codex 和 Claude Code、stdio 和 Streamable HTTP、允许和拒绝。两端都应读到 `pool-check` 正文，只有获准时模拟模型才能收到 `pool_snapshot` 数据。
+改动引擎、MCP 或 Skills 后，在仓库根目录运行 `uv run --locked --offline --no-env-file python -m unittest -v tests.sdk_smoke`，或在 GitHub Actions 中手动运行 [SDK smoke](../.github/workflows/sdk-smoke.yml)。该测试使用临时 HOME、模拟凭据和本机回环服务，不需要个人配置或真实模型。一个测试包含 8 组子测试，覆盖 Codex 和 Claude Code、stdio 和 Streamable HTTP、允许和拒绝。两端都应读到 `pool-check` 正文，只有获准时模拟模型才能收到 `pool_snapshot` 数据。
 
 - **版本范围**：已在 macOS ARM64、Python 3.12.13、`openai-codex` 和 `openai-codex-cli-bin` 0.179.0、`claude-agent-sdk` 0.2.200 上通过。升级 SDK 或替换 CLI 后需复验。模拟联调未覆盖真实供应商认证。
 - **隔离与认证**：Codex 启用 MCP 或 Skills 时同时隔离 `CODEX_HOME` 和 `HOME`，不能假定个人目录的登录态可用。临时目录随执行结束清理。使用自定义供应商时通过 `api_key_env` 引用环境变量，Claude Code 要求该变量已设置。仓库中的自定义供应商、MCP 和 Skills 示例默认关闭。
@@ -227,13 +236,13 @@ orders = ["get_order", "get_order_history"]
 
 ### 阶段一 · 让基座可独立复用
 
-1. 基于 [#74](https://github.com/neobinary997/agent-foundry/issues/74) 的双 SDK 回归基线，区分现有 Runtime 和未来业务 Agent，确保现有单助手调用有迁移路径。
-2. 建立公共资源注册、定义加载与工厂，支持同一进程内按 ID 获取多个业务 Agent。定义与实例组装不依赖 HTTP、飞书或数据库。
-3. 增加可信调用上下文、会话映射、执行事件、超时与取消，验证并发隔离。补齐最小持久化，验证重启后查记录和恢复受权会话。
+1. 在 [#74](https://github.com/neobinary997/agent-foundry/issues/74) 的双 SDK 基线上，分别推进[实例组装 #100](https://github.com/neobinary997/agent-foundry/issues/100)、[执行隔离 #101](https://github.com/neobinary997/agent-foundry/issues/101)和[统一事件 #102](https://github.com/neobinary997/agent-foundry/issues/102)。
+2. 基于统一事件实现[执行状态机 #103](https://github.com/neobinary997/agent-foundry/issues/103)，在 [#104](https://github.com/neobinary997/agent-foundry/issues/104) 串联受权调用、会话创建、事件订阅和记录查询。
+3. 补齐追问、超时取消、持久化和 CLI 接入，通过双引擎并发验证及[基座综合验收 #110](https://github.com/neobinary997/agent-foundry/issues/110)后进入第二阶段。
 
 ### 阶段二 · 双场景验收
 
-用 SRE 和模拟订单助手验收以下条件。原有 SRE MVP 仍是业务交付目标。
+按 [#94](https://github.com/neobinary997/agent-foundry/issues/94) 先接入最小只读 OpsPilot，记录基座、适配器与应用的版本，再增加模拟订单助手。完整的 Alertmanager、Prometheus、Loki 与飞书运维闭环另行规划。
 
 - [ ] 新增订单助手无需改通用基座、已有适配器或 SRE 逻辑。
 - [ ] 两个助手能同时运行，也能使用同一 Runtime 和同一模型。切换兼容 Runtime 时业务调用接口保持不变。
@@ -243,15 +252,7 @@ orders = ["get_order", "get_order_history"]
 
 ### 阶段三 · 管理平台
 
-在前两阶段通过后，再建设可视化创建、资源绑定、在线调试、版本发布、渠道接入、权限治理、审计和用量查询。可以逐步引入数据库作为定义来源，保持调用方接口稳定。第一阶段不自研推理循环、不引入多 Agent 协作，不以独立部署每个模块为目标。
-
-### 现有任务如何归属
-
-以下是拆分建议，未变更 GitHub 上的任务和依赖。
-
-- [#77](https://github.com/neobinary997/agent-foundry/issues/77) 和 [#79](https://github.com/neobinary997/agent-foundry/issues/79) 分出通用请求、会话和执行记录；调查、证据与告警关联保留在 SRE。
-- [#83](https://github.com/neobinary997/agent-foundry/issues/83) 分出通用执行控制，告警去重和恢复通知归 SRE。[#84](https://github.com/neobinary997/agent-foundry/issues/84) 通过基座调用 SRE 助手。
-- [#85](https://github.com/neobinary997/agent-foundry/issues/85) 把飞书身份与消息路由做成可复用渠道。指标、日志、运维技能和故障验收继续归属 [SRE MVP](https://github.com/neobinary997/agent-foundry/issues/73)。
+按 [#95](https://github.com/neobinary997/agent-foundry/issues/95) 复用已验收的公共接口，建设可视化创建、资源绑定、在线调试、版本发布、渠道接入、权限治理、审计和用量查询。可以逐步引入数据库作为定义来源，保持调用方接口稳定。
 
 ## 7. 防止目标漂移的评审规则
 
@@ -261,4 +262,4 @@ orders = ["get_order", "get_order_history"]
 2. **换一个执行引擎，业务代码需要修改吗？** SDK 参数、事件格式、原生会话差异由适配器消化。能力不足时明确拒绝或说明降级。
 3. **新增配置能否让已有会话意外获得更多权限？** 若可能，先补授权和隔离测试，再发布配置。
 
-跨群共享会话的具体授权规则、历史定义保留多久、旧版配置兼容期限和平台界面均待相应阶段确定。变更五层职责、依赖方向或授权原则时，应先说明原因、影响和替代方案，更新架构决策与验收场景，再调整实现。
+跨群共享会话的具体授权规则、历史定义保留多久和平台界面均待相应阶段确定。变更五层职责、依赖方向或授权原则时，应先说明原因、影响和替代方案，更新架构决策与验收场景，再调整实现。
