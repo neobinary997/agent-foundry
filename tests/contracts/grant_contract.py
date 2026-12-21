@@ -2,7 +2,9 @@ import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from agent_foundry.framework.agents import AgentService
 from agent_foundry.framework.audit import (
@@ -283,3 +285,231 @@ class GrantContract(unittest.TestCase):
                 self.assertRaises(ValueError),
             ):
                 AuditEvent(caller, action, target, result=result, grant=grant)
+
+    def test_expiry_and_revocation_do_not_restore_old_actions(self) -> None:
+        now = datetime(2030, 1, 1, tzinfo=UTC)
+        service = GrantService(self.storage, clock=lambda: now)
+        expiry = now + timedelta(seconds=10)
+        first = service.grant(
+            self.manager,
+            self.agent_id,
+            PrincipalKind.USER,
+            "alice",
+            frozenset({AgentAction.EDIT}),
+            expires_at=expiry,
+        )
+        self.assertEqual(service.current_grant(self.alice, self.agent_id), first)
+        with self.storage.transaction() as tx:
+            self.assertEqual(tx.grants.get_grant(first.key, at=now), first)
+            self.assertIsNone(tx.grants.get_grant(first.key, at=expiry))
+        now = expiry
+        self.assertIsNone(service.current_grant(self.alice, self.agent_id))
+        now += timedelta(seconds=1)
+        self.assertIsNone(service.current_grant(self.alice, self.agent_id))
+        second = service.grant(
+            self.manager,
+            self.agent_id,
+            PrincipalKind.USER,
+            "alice",
+            frozenset({AgentAction.DEBUG}),
+        )
+        self.assertEqual(second.grant_id, first.grant_id)
+        self.assertEqual(second.actions, {AgentAction.DEBUG})
+        service.revoke(self.manager, self.agent_id, PrincipalKind.USER, "alice")
+        self.assertIsNone(service.current_grant(self.alice, self.agent_id))
+        with self.storage.transaction() as tx:
+            self.assertIsNone(tx.grants.get_grant(second.key))
+            self.assertEqual(tx.grants.get_grant_record(second.key), replace(second, revoked=True))
+        third = service.grant(
+            self.manager,
+            self.agent_id,
+            PrincipalKind.USER,
+            "alice",
+            frozenset({AgentAction.INVOKE}),
+        )
+        self.assertEqual(third.grant_id, first.grant_id)
+        self.assertEqual(third.actions, {AgentAction.INVOKE})
+        self.assertEqual(service.current_grant(self.alice, self.agent_id), third)
+        results = [
+            event
+            for event in self.storage.query_audit(context("audit.read"))
+            if event.grant_id == first.grant_id
+        ]
+        self.assertEqual(
+            [
+                (event.granted_actions, event.grant_expires_at, event.grant_revoked)
+                for event in results
+            ],
+            [
+                (first.actions, expiry, False),
+                (second.actions, None, False),
+                (second.actions, None, True),
+                (third.actions, None, False),
+            ],
+        )
+
+    def test_revoke_audit_failure_rolls_back_and_increment_preserves_expiry(self) -> None:
+        now = datetime(2030, 1, 1, tzinfo=UTC)
+        service = GrantService(self.storage, clock=lambda: now)
+        expiry = now + timedelta(hours=1)
+        first = service.grant(
+            self.manager,
+            self.agent_id,
+            PrincipalKind.USER,
+            "alice",
+            frozenset({AgentAction.EDIT}),
+            expires_at=expiry,
+        )
+        second = service.grant(
+            self.manager,
+            self.agent_id,
+            PrincipalKind.USER,
+            "alice",
+            frozenset({AgentAction.DEBUG}),
+        )
+        self.assertEqual(second.expires_at, first.expires_at)
+        with self.assertRaises(ValueError):
+            service.grant(
+                context("grant.manage"),
+                self.agent_id,
+                PrincipalKind.USER,
+                "alice",
+                frozenset({AgentAction.INVOKE}),
+                expires_at=expiry + timedelta(days=1),
+            )
+        self.assertEqual(service.current_grant(self.alice, self.agent_id), second)
+        transaction = self.storage.transaction
+
+        @contextmanager
+        def fail_revoke() -> Iterator[Transaction]:
+            with transaction() as tx:
+                append = tx.audit.append
+
+                def fail(event: AuditEvent) -> None:
+                    append(event)
+                    if (
+                        event.action == AuditAction.AGENT_REVOKE
+                        and event.result == AuditResult.SUCCESS
+                    ):
+                        raise OSError("撤权审计故障")
+
+                with patch.object(tx.audit, "append", fail):
+                    yield tx
+
+        caller = context("grant.manage")
+        with patch.object(self.storage, "transaction", fail_revoke), self.assertRaises(OSError):
+            service.revoke(caller, self.agent_id, PrincipalKind.USER, "alice")
+        self.assertEqual(service.current_grant(self.alice, self.agent_id), second)
+        decision, failure = self.storage.query_audit(
+            context("audit.read"), request_id=caller.request_id
+        )
+        self.assertEqual(decision.decision, AuditDecision.ALLOW)
+        self.assertEqual(failure.result, AuditResult.FAILURE)
+        caller = context("grant.manage")
+        service.revoke(caller, self.agent_id, PrincipalKind.USER, "alice")
+        _, success = self.storage.query_audit(context("audit.read"), request_id=caller.request_id)
+        self.assertEqual(success.action, AuditAction.AGENT_REVOKE)
+        self.assertEqual(success.grant_id, second.grant_id)
+
+    def test_revoke_decision_failure_preserves_grant_even_without_permission(self) -> None:
+        previous = self.grants.grant(
+            self.manager, self.agent_id, PrincipalKind.USER, "alice", frozenset({AgentAction.EDIT})
+        )
+        transaction = self.storage.transaction
+        failed = False
+
+        @contextmanager
+        def fail_once() -> Iterator[Transaction]:
+            nonlocal failed
+            with transaction() as tx:
+                append = tx.audit.append
+
+                def fail(event: AuditEvent) -> None:
+                    nonlocal failed
+                    if event.decision is not None and not failed:
+                        failed = True
+                        raise PermissionError("决定审计故障")
+                    append(event)
+
+                with patch.object(tx.audit, "append", fail):
+                    yield tx
+
+        for caller in (context("grant.manage"), context("agent.create")):
+            failed = False
+            with (
+                patch.object(self.storage, "transaction", fail_once),
+                self.assertLogs("agent_foundry.framework.audit", level="ERROR"),
+                self.assertRaisesRegex(PermissionError, "决定审计故障"),
+            ):
+                self.grants.revoke(caller, self.agent_id, PrincipalKind.USER, "alice")
+            self.assertEqual(self.grants.current_grant(self.alice, self.agent_id), previous)
+            (failure,) = self.storage.query_audit(
+                context("audit.read"), request_id=caller.request_id
+            )
+            self.assertEqual(failure.reason_code, AuditReason.STORAGE_FAILURE)
+
+    def test_expiry_audit_excludes_caller_timezone_label(self) -> None:
+        now = datetime(2030, 1, 1, tzinfo=UTC)
+        service = GrantService(self.storage, clock=lambda: now)
+        zone = timezone(timedelta(hours=1), "synthetic-body")
+        service.grant(
+            self.manager,
+            self.agent_id,
+            PrincipalKind.USER,
+            "alice",
+            frozenset({AgentAction.EDIT}),
+            expires_at=datetime(2030, 1, 1, 2, tzinfo=zone),
+        )
+        events = self.storage.query_audit(context("audit.read"), request_id=self.manager.request_id)
+        self.assertNotIn("synthetic-body", repr(events))
+        self.assertEqual(events[1].grant_expires_at, now + timedelta(hours=1))
+
+    def test_changing_timezone_cannot_reactivate_an_expired_grant(self) -> None:
+        class MutableZone(tzinfo):
+            offset = timedelta(hours=1)
+
+            def utcoffset(self, dt: datetime | None) -> timedelta:
+                return self.offset
+
+            def dst(self, dt: datetime | None) -> timedelta:
+                return timedelta(0)
+
+            def tzname(self, dt: datetime | None) -> str:
+                return "test-zone"
+
+        zone = MutableZone()
+        now = datetime(2030, 1, 1, tzinfo=UTC)
+        service = GrantService(self.storage, clock=lambda: now)
+        service.grant(
+            self.manager,
+            self.agent_id,
+            PrincipalKind.USER,
+            "alice",
+            frozenset({AgentAction.EDIT}),
+            expires_at=datetime(2030, 1, 1, 2, tzinfo=zone),
+        )
+        now += timedelta(hours=1)
+        self.assertIsNone(service.current_grant(self.alice, self.agent_id))
+        zone.offset = timedelta(0)
+        self.assertIsNone(service.current_grant(self.alice, self.agent_id))
+        _, event = self.storage.query_audit(
+            context("audit.read"), request_id=self.manager.request_id
+        )
+        self.assertEqual(event.grant_expires_at, now)
+
+    def test_expiry_compares_instants_across_dst_fold(self) -> None:
+        zone = ZoneInfo("America/New_York")
+        now = datetime(2030, 11, 3, 1, 45, tzinfo=zone, fold=0)
+        expiry = datetime(2030, 11, 3, 1, 15, tzinfo=zone, fold=1)
+        service = GrantService(self.storage, clock=lambda: now)
+        grant = service.grant(
+            self.manager,
+            self.agent_id,
+            PrincipalKind.USER,
+            "alice",
+            frozenset({AgentAction.EDIT}),
+            expires_at=expiry,
+        )
+        self.assertEqual(service.current_grant(self.alice, self.agent_id), grant)
+        now = expiry
+        self.assertIsNone(service.current_grant(self.alice, self.agent_id))

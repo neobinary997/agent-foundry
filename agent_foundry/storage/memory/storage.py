@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from threading import Lock
 
 from agent_foundry.framework.audit import AuditedStorage, AuditEvent
@@ -45,14 +46,19 @@ class _Transaction:
     def grants(self) -> GrantStore:
         return self
 
-    def get_grant(self, key: GrantKey) -> AgentGrant | None:
+    def get_grant(self, key: GrantKey, *, at: datetime | None = None) -> AgentGrant | None:
+        grant = self.get_grant_record(key)
+        now = at if at is not None else datetime.now(UTC)
+        return grant if grant is not None and grant.active_at(now) else None
+
+    def get_grant_record(self, key: GrantKey) -> AgentGrant | None:
         self._check_open()
         return self._grant_updates.get(key, self._grants.get(key))
 
     def save_grant(self, grant: AgentGrant) -> None:
         if self._definition(grant.key.agent_id) is None:
             raise LookupError("Agent 不存在")
-        previous = self.get_grant(grant.key)
+        previous = self.get_grant_record(grant.key)
         if previous is not None and previous.grant_id != grant.grant_id:
             raise ValueError("同一授权不能更换 ID")
         self._grant_updates[grant.key] = grant
