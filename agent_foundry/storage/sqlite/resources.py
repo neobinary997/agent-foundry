@@ -43,7 +43,10 @@ class SQLiteResources:
         return self._read(scope, resource_id, None)
 
     def _read(self, scope: str, resource_id: str, revision: int | None) -> ProviderRevision | None:
-        row = self._transaction.connection.execute(
+        connection = self._transaction.connection
+        if revision is not None and not 1 <= revision < 2**63:
+            return None
+        row = connection.execute(
             """
             SELECT v.*, r.enabled FROM resource_versions v
             JOIN resources r USING (resource_id)

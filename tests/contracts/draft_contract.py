@@ -19,7 +19,9 @@ from agent_foundry.framework.authorization import AgentAction, CallContext, Prin
 from agent_foundry.framework.authorization.service import GrantService
 from agent_foundry.framework.interfaces.agents import Draft, DraftConflict
 from agent_foundry.framework.interfaces.storage import Storage, Transaction
+from agent_foundry.framework.resources import ResourceCatalog
 from tests.contracts.audit_contract import context
+from tests.contracts.provider_contract import CONFIG
 
 
 class DraftContract(unittest.TestCase):
@@ -212,3 +214,93 @@ class DraftContract(unittest.TestCase):
         self.assertEqual(events[-1].result, AuditResult.FAILURE)
         self.assertEqual(events[-1].reason_code, AuditReason.STORAGE_FAILURE)
         self.assertFalse(any(event.result == AuditResult.SUCCESS for event in events))
+
+    def test_bound_model_revision_is_preserved_after_update(self) -> None:
+        catalog = ResourceCatalog(self.storage)
+        model = catalog.save_provider(context("resource.manage"), "model", "模型", CONFIG)
+        bound = self.service.save_draft(
+            self.draft, {"resources": ((model.resource_id, model.revision),)}, self.editor
+        )
+        catalog.save_provider(
+            context("resource.manage"), "model", "新版", replace(CONFIG, model="next")
+        )
+        inherited = self.service.save_draft(bound, {"instructions": "新指令"}, self.editor)
+        cleared = self.service.save_draft(inherited, {"resources": ()}, self.editor)
+        self.assertEqual(cleared.resources, ())
+        with self.storage.transaction() as tx:
+            self.assertEqual(tx.agents.get_draft(bound.agent_id, bound.version), bound)
+            self.assertEqual(inherited.resources, (("model", 1),))
+            self.assertEqual(
+                tx.resources.get_provider(self.editor.scope, *bound.resources[0]), model
+            )
+
+    def test_invalid_bindings_do_not_create_revision(self) -> None:
+        catalog = ResourceCatalog(self.storage)
+        catalog.save_provider(context("resource.manage"), "model", "模型", CONFIG)
+        catalog.save_provider(
+            context("resource.manage"), "model", "新版", replace(CONFIG, model="next")
+        )
+        cases = (
+            ((("model", 1), ("model", 1)), ValueError, AuditReason.INVALID_CONFIG),
+            ((("model", 1), ("model", 2)), ValueError, AuditReason.INVALID_CONFIG),
+            ((("model", 3),), LookupError, AuditReason.NOT_FOUND),
+            ((("model", 2**63),), ValueError, AuditReason.INVALID_CONFIG),
+            ((("model", True),), ValueError, AuditReason.INVALID_CONFIG),
+            ((("bad id", 1),), ValueError, AuditReason.INVALID_CONFIG),
+            (json.loads('[["model", 1]]'), ValueError, AuditReason.INVALID_CONFIG),
+        )
+        for bindings, error, reason in cases:
+            caller = context("editor")
+            with self.subTest(bindings=bindings), self.assertRaises(error):
+                self.service.save_draft(self.draft, {"resources": bindings}, caller)
+            _, failure = self.storage.query_audit(
+                context("audit.read"), request_id=caller.request_id
+            )
+            self.assertEqual(failure.reason_code, reason)
+            with self.storage.transaction() as tx:
+                self.assertIsNone(tx.agents.get_draft(self.draft.agent_id, 2))
+
+    def test_store_rejects_invalid_bindings_before_writing_the_revision(self) -> None:
+        ResourceCatalog(self.storage).save_provider(
+            context("resource.manage"), "model", "模型", CONFIG
+        )
+        for bindings in (
+            (("missing", 1),),
+            (("model", 1), ("missing", 1)),
+            (("model", 1), ("model", 1)),
+            json.loads('[["model", 1]]'),
+            (json.loads('["model", 1]'),),
+            (("\ud800", 1),),
+            (("model", True),),
+            (("model", 2**63),),
+        ):
+            with self.subTest(bindings=bindings), self.storage.transaction() as tx:
+                with self.assertRaises(ValueError):
+                    tx.agents.append_draft(replace(self.draft, version=2, resources=bindings))
+                self.assertIsNone(tx.agents.get_draft(self.draft.agent_id, 2))
+
+    def test_out_of_range_provider_lookup_still_requires_an_open_transaction(self) -> None:
+        with self.storage.transaction() as tx:
+            resources = tx.resources
+            self.assertIsNone(resources.get_provider("team-a", "missing", 2**63))
+        with self.assertRaises(RuntimeError):
+            resources.get_provider("team-a", "missing", 2**63)
+
+    def test_other_scope_cannot_inherit_bound_resources(self) -> None:
+        catalog = ResourceCatalog(self.storage)
+        catalog.save_provider(context("resource.manage"), "model", "模型", CONFIG)
+        bound = self.service.save_draft(self.draft, {"resources": (("model", 1),)}, self.editor)
+        other = context("editor", scope="team-b")
+        GrantService(self.storage).grant(
+            context("grant.manage", scope=other.scope),
+            bound.agent_id,
+            other.principal_kind,
+            other.principal_id,
+            frozenset({AgentAction.EDIT}),
+        )
+        with self.assertRaises(LookupError):
+            self.service.save_draft(bound, {"instructions": "修改"}, other)
+        with self.storage.transaction() as tx:
+            self.assertIsNone(tx.agents.get_draft(bound.agent_id, 3))
+        cleared = self.service.save_draft(bound, {"resources": ()}, other)
+        self.assertEqual(cleared.resources, ())

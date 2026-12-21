@@ -106,6 +106,11 @@ class _Transaction:
             raise ValueError("Agent 不存在")
         if draft.version != len(definition.drafts) + 1:
             raise ValueError("草稿修订不连续")
+        draft.validate_resources()
+        for resource_id, revision in draft.resources:
+            versions = self._versions(resource_id)
+            if revision > len(versions):
+                raise ValueError("资源修订不存在")
         self._agent_updates[draft.agent_id] = replace(
             definition, drafts=(*definition.drafts, draft)
         )

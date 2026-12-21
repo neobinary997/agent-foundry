@@ -25,6 +25,17 @@ AGENT_SCHEMA = {
             PRIMARY KEY (agent_id, version)
         )
     """,
+    "agent_resources": """
+        CREATE TABLE agent_resources (
+            agent_id TEXT NOT NULL,
+            version INTEGER NOT NULL,
+            resource_id TEXT NOT NULL,
+            revision INTEGER NOT NULL,
+            PRIMARY KEY (agent_id, version, resource_id),
+            FOREIGN KEY (agent_id, version) REFERENCES agent_versions(agent_id, version),
+            FOREIGN KEY (resource_id, revision) REFERENCES resource_versions(resource_id, revision)
+        )
+    """,
 }
 
 
@@ -51,8 +62,6 @@ class SQLiteAgents:
         )
 
     def append_draft(self, draft: Draft) -> None:
-        if draft.resources:
-            raise NotImplementedError("SQLite 尚未接入版本资源绑定")
         if self.get_agent(draft.agent_id) is None:
             raise ValueError("Agent 不存在")
         connection = self._transaction.connection
@@ -61,10 +70,26 @@ class SQLiteAgents:
         ).fetchone()[0]
         if draft.version != (latest + 1 if latest is not None else 1):
             raise ValueError("草稿修订不连续")
+        draft.validate_resources()
+        for resource_id, revision in draft.resources:
+            exists = connection.execute(
+                "SELECT 1 FROM resource_versions WHERE resource_id = ? AND revision = ?",
+                (resource_id, revision),
+            ).fetchone()
+            if exists is None:
+                raise ValueError("资源修订不存在")
         connection.execute(
             """INSERT INTO agent_versions (agent_id, version, instructions, engine)
             VALUES (?, ?, ?, ?)""",
             (draft.agent_id, draft.version, draft.instructions, draft.engine),
+        )
+        connection.executemany(
+            """INSERT INTO agent_resources (agent_id, version, resource_id, revision)
+            VALUES (?, ?, ?, ?)""",
+            (
+                (draft.agent_id, draft.version, resource_id, revision)
+                for resource_id, revision in draft.resources
+            ),
         )
 
     def get_agent(self, agent_id: str) -> Agent | None:
@@ -91,4 +116,15 @@ class SQLiteAgents:
         ).fetchone()
         if row is None:
             return None
-        return Draft(row["agent_id"], row["version"], row["instructions"], row["engine"])
+        bindings = connection.execute(
+            """SELECT resource_id, revision FROM agent_resources
+            WHERE agent_id = ? AND version = ? ORDER BY rowid""",
+            (agent_id, version),
+        ).fetchall()
+        return Draft(
+            row["agent_id"],
+            row["version"],
+            row["instructions"],
+            row["engine"],
+            tuple((binding["resource_id"], binding["revision"]) for binding in bindings),
+        )

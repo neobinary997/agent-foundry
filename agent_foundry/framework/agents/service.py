@@ -132,9 +132,10 @@ class AgentService:
         if not isinstance(changes, dict):
             raise _InvalidChanges("草稿变更字段无效")
         patch = changes.copy()
-        if not patch or set(patch) - {"instructions", "engine"}:
+        if not patch or set(patch) - {"instructions", "engine", "resources"}:
             raise _InvalidChanges("草稿变更字段无效")
-        for value in patch.values():
+        for field in ("instructions", "engine"):
+            value = patch.get(field)
             if value is None:
                 continue
             if not isinstance(value, str):
@@ -158,7 +159,15 @@ class AgentService:
                 version=stored.version + 1,
                 instructions=patch.get("instructions", stored.instructions),
                 engine=patch.get("engine", stored.engine),
+                resources=patch.get("resources", stored.resources),
             )
+            try:
+                updated.validate_resources()
+            except ValueError as error:
+                raise _InvalidChanges("资源绑定无效") from error
+            for resource_id, revision in updated.resources:
+                if tx.resources.get_provider(context.scope, resource_id, revision) is None:
+                    raise LookupError("资源修订不存在或不属于当前范围")
             tx.agents.append_draft(updated)
             tx.audit.append(
                 AuditEvent(

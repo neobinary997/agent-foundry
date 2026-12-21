@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from typing import Protocol, TypedDict
 
+from agent_foundry.framework.authorization.grants import valid_identifier
+
 
 @dataclass(frozen=True, slots=True)
 class Agent:
@@ -19,6 +21,23 @@ class Draft:
     engine: str | None = None
     resources: tuple[tuple[str, int], ...] = ()
 
+    def validate_resources(self) -> None:
+        if type(self.resources) is not tuple:
+            raise ValueError("资源绑定类型无效")
+        seen: set[str] = set()
+        for binding in self.resources:
+            if type(binding) is not tuple or len(binding) != 2:
+                raise ValueError("资源绑定无效")
+            resource_id, revision = binding
+            if (
+                not valid_identifier(resource_id)
+                or type(revision) is not int
+                or not 1 <= revision < 2**63
+                or resource_id in seen
+            ):
+                raise ValueError("资源绑定无效")
+            seen.add(resource_id)
+
 
 class DraftConflict(RuntimeError):
     """草稿已被修改，请基于最新修订重试。"""
@@ -27,6 +46,7 @@ class DraftConflict(RuntimeError):
 class DraftChanges(TypedDict, total=False):
     instructions: str | None
     engine: str | None
+    resources: tuple[tuple[str, int], ...]
 
 
 class AgentStore(Protocol):
