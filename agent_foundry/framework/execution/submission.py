@@ -320,6 +320,7 @@ class PendingRuns:
         tx.runs.insert_run(
             Run(handle.id, handle.session_id, context.request_id, now, binding.engine, model),
             self._capacity,
+            context,
         )
         tx.runs.append_event(RunEvent(handle.id, 1, now))
         if retained is not None:

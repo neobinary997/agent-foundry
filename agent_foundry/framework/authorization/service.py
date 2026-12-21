@@ -11,6 +11,7 @@ from agent_foundry.framework.audit import (
     AuditResult,
     record_audit,
 )
+from agent_foundry.framework.interfaces.grants import GrantStore
 from agent_foundry.framework.interfaces.storage import Storage
 
 from .context import CallContext, PrincipalKind
@@ -23,6 +24,16 @@ from .grants import (
     valid_identifier,
     validate_actions,
 )
+
+
+def has_agent_action(
+    grants: GrantStore, context: CallContext, agent_id: str, action: AgentAction
+) -> bool:
+    key = GrantKey(context.principal_kind, context.principal_id, context.scope, agent_id)
+    if action.covers_all_agents(context):
+        return True
+    grant = grants.get_grant(key)
+    return grant is not None and action in grant.actions
 
 
 class GrantService:

@@ -2,16 +2,18 @@ import unittest
 
 from agent_foundry.applications import Handler
 from agent_foundry.bootstrap import StorageBackend, start
+from agent_foundry.channels import MockIdentitySource
 from agent_foundry.framework.interfaces.runtime import NativeHistoryUnavailable, Request
 from agent_foundry.runtimes.simulated import SimulatedRuntime, SimulationPlan
-from tests.contracts.audit_contract import context
-from tests.contracts.submission_contract import configure
+from tests.contracts.provider_contract import CONFIG
+from tests.mock_accounts import configure_agent, login
 
 
 class ResumeTests(unittest.IsolatedAsyncioTestCase):
     async def test_two_turns_share_pinned_configuration_and_history_only(self) -> None:
         app = start(
             StorageBackend.MEMORY,
+            identity_source=MockIdentitySource(),
             retain_messages=True,
             retain_native_history=True,
             pending_capacity=1,
@@ -23,9 +25,11 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
         runtime.enqueue(SimulationPlan(reply="来自附录"))
         app.runtimes.register("report", runtime)
         app.handlers.register("report-v1", Handler("整理{}".format, "核验{}".format))
-        user = context("debug")
+        user = login(app, "web:tester")
         draft = app.save_draft(
-            configure(app), {"engine": "report", "application_revision": "report-v1"}, user
+            configure_agent(app, "simulated", CONFIG),
+            {"engine": "report", "application_revision": "report-v1"},
+            login(app, "developer"),
         )
         entry = app.get_draft_agent(draft, user)
         first = await entry.execute("材料", user)
@@ -34,11 +38,13 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
             original = tx.sessions.get_recovery_mapping(first.session_id)
             assert original is not None
         app.save_draft(
-            draft, {"instructions": "新指令", "application_revision": "generic-v1"}, user
+            draft,
+            {"instructions": "新指令", "application_revision": "generic-v1"},
+            login(app, "developer"),
         )
         follow = app.get_session_agent(first.session_id, user)
         self.assertEqual(follow.configuration_fingerprint, entry.configuration_fingerprint)
-        caller = context("debug")
+        caller = login(app, "feishu:tester")
         second = await follow.resume(first.session_id, "依据", caller)
         self.assertEqual(second.session_id, first.session_id)
         self.assertNotEqual(first.id, second.id)
@@ -78,17 +84,23 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(
             original.native_session_id,
             repr(
-                (follow, second, result, requests, app.storage.query_audit(context("audit.read")))
+                (follow, second, result, requests, app.storage.query_audit(login(app, "auditor")))
             ),
         )
 
     async def test_only_explicit_native_history_retention_allows_continuation(self) -> None:
         for history in (False, True):
             with self.subTest(history=history):
-                app = start(StorageBackend.MEMORY, retain_native_history=history)
+                app = start(
+                    StorageBackend.MEMORY,
+                    identity_source=MockIdentitySource(),
+                    retain_native_history=history,
+                )
                 self.addCleanup(app.close)
-                user = context("debug")
-                first = await app.get_draft_agent(configure(app), user).execute("材料", user)
+                user = login(app, "web:tester")
+                first = await app.get_draft_agent(
+                    configure_agent(app, "simulated", CONFIG), user
+                ).execute("材料", user)
                 self.assertIsNone((await app.wait(first.id, user)).reply)
                 if history:
                     entry = app.get_session_agent(first.session_id, user)

@@ -7,20 +7,29 @@ from unittest.mock import patch
 
 from agent_foundry.applications import Handler
 from agent_foundry.bootstrap import StorageBackend, start
+from agent_foundry.channels import MockIdentitySource
 from agent_foundry.framework.authorization import AgentAction, PrincipalKind
 from agent_foundry.framework.interfaces.storage import Transaction
 from agent_foundry.runtimes.simulated import SimulatedRuntime, SimulationPause, SimulationPlan
 from tests.contracts.audit_contract import context
+from tests.contracts.provider_contract import CONFIG
 from tests.contracts.submission_contract import configure
+from tests.mock_accounts import configure_agent, login
 
 
 class FirstTurnTests(unittest.IsolatedAsyncioTestCase):
     async def test_auto_start_and_pinned_verification_before_delivery(self) -> None:
-        app = start(StorageBackend.MEMORY, retain_messages=True)
+        app = start(
+            StorageBackend.MEMORY, identity_source=MockIdentitySource(), retain_messages=True
+        )
         self.addCleanup(app.close)
-        user = context("debug")
+        user = login(app, "tester")
         app.handlers.register("report", Handler(str, lambda text: f"已核验 {text}"))
-        draft = app.save_draft(configure(app), {"application_revision": "report"}, user)
+        draft = app.save_draft(
+            configure_agent(app, "simulated", CONFIG),
+            {"application_revision": "report"},
+            login(app, "developer"),
+        )
         entry = app.get_draft_agent(draft, user)
         engine = app.runtimes.resolve("simulated")
         assert isinstance(engine, SimulatedRuntime)
@@ -28,7 +37,7 @@ class FirstTurnTests(unittest.IsolatedAsyncioTestCase):
         engine.enqueue(SimulationPlan(reply="结论", pause=pause, pause_after_events=1))
         first = await entry.execute("材料", user)
         self.assertEqual(app.get_run(first.id, user).status, "PENDING")
-        app.save_draft(draft, {"application_revision": "generic-v1"}, user)
+        app.save_draft(draft, {"application_revision": "generic-v1"}, login(app, "developer"))
         try:
             await asyncio.wait_for(pause.reached.wait(), timeout=1)
             self.assertEqual(app.get_run(first.id, user).status, "RUNNING")
@@ -56,10 +65,10 @@ class FirstTurnTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(tx.sessions.list_sessions()[0].active_run_id)
 
     async def test_capacity_counts_pending_only_and_wait_cancellation_is_local(self) -> None:
-        app = start(StorageBackend.MEMORY, pending_capacity=1)
+        app = start(StorageBackend.MEMORY, identity_source=MockIdentitySource(), pending_capacity=1)
         self.addCleanup(app.close)
-        user = context("debug")
-        entry = app.get_draft_agent(configure(app), user)
+        user = login(app, "tester")
+        entry = app.get_draft_agent(configure_agent(app, "simulated", CONFIG), user)
         engine = app.runtimes.resolve("simulated")
         assert isinstance(engine, SimulatedRuntime)
         pause = SimulationPause()
@@ -84,15 +93,21 @@ class FirstTurnTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await app.wait(third.id, user)).status, "COMPLETED")
 
     async def test_engine_and_verification_errors_are_single_sanitized_failures(self) -> None:
-        app = start(StorageBackend.MEMORY, retain_messages=True)
+        app = start(
+            StorageBackend.MEMORY, identity_source=MockIdentitySource(), retain_messages=True
+        )
         self.addCleanup(app.close)
-        user = context("debug")
+        user = login(app, "tester")
 
         def reject(reply: str) -> str:
             raise ValueError(reply)
 
         app.handlers.register("reject", Handler(str, reject))
-        draft = app.save_draft(configure(app), {"application_revision": "reject"}, user)
+        draft = app.save_draft(
+            configure_agent(app, "simulated", CONFIG),
+            {"application_revision": "reject"},
+            login(app, "developer"),
+        )
         entry = app.get_draft_agent(draft, user)
         engine = app.runtimes.resolve("simulated")
         assert isinstance(engine, SimulatedRuntime)
@@ -115,7 +130,7 @@ class FirstTurnTests(unittest.IsolatedAsyncioTestCase):
                         [m for m in tx.sessions.list_messages() if m.role == "assistant"]
                     )
                     self.assertNotIn("敏感信息", repr((tx.runs.list_runs(), tx.runs.list_events())))
-                logs = app.storage.query_audit(context("audit.read"))
+                logs = app.storage.query_audit(login(app, "auditor"))
                 self.assertNotIn("敏感信息", repr(logs))
                 self.assertEqual(
                     [e.reason_code for e in logs if e.run_id == first.id and e.result == "failure"],
@@ -164,10 +179,10 @@ class FirstTurnTests(unittest.IsolatedAsyncioTestCase):
             await app.wait(first.id, user)
 
     async def test_revocation_after_start_commit_blocks_engine(self) -> None:
-        app = start(StorageBackend.MEMORY)
+        app = start(StorageBackend.MEMORY, identity_source=MockIdentitySource())
         self.addCleanup(app.close)
-        user = context("debug")
-        draft = configure(app)
+        user = login(app, "tester")
+        draft = configure_agent(app, "simulated", CONFIG)
         entry = app.get_draft_agent(draft, user)
         transaction = app.storage.transaction
         revoked = asyncio.Event()
@@ -180,7 +195,7 @@ class FirstTurnTests(unittest.IsolatedAsyncioTestCase):
                 after = tx.runs.list_events()
             if before != after and after[-1].kind == "RUNNING":
                 app.grants.revoke(
-                    context("grant.manage"), draft.agent_id, user.principal_kind, user.principal_id
+                    login(app, "admin"), draft.agent_id, user.principal_kind, user.principal_id
                 )
                 revoked.set()
 
@@ -194,10 +209,10 @@ class FirstTurnTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 [e.kind for e in tx.runs.list_events()], ["PENDING", "RUNNING", "FAILED"]
             )
-        logs = app.storage.query_audit(context("audit.read"))
+        logs = app.storage.query_audit(login(app, "auditor"))
         self.assertTrue(any(e.run_id == first.id and e.decision == "deny" for e in logs))
         app.grants.grant(
-            context("grant.manage"),
+            login(app, "admin"),
             draft.agent_id,
             user.principal_kind,
             user.principal_id,
@@ -211,12 +226,13 @@ class FirstTurnTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(messages=messages, history=history):
                     app = start(
                         StorageBackend.MEMORY,
+                        identity_source=MockIdentitySource(),
                         retain_messages=messages,
                         retain_native_history=history,
                     )
                     self.addCleanup(app.close)
-                    user = context("debug")
-                    entry = app.get_draft_agent(configure(app), user)
+                    user = login(app, "tester")
+                    entry = app.get_draft_agent(configure_agent(app, "simulated", CONFIG), user)
                     engine = app.runtimes.resolve("simulated")
                     assert isinstance(engine, SimulatedRuntime)
                     engine.enqueue(SimulationPlan(reply="合成结论\ntoken=DEMO_VALUE"))
@@ -257,5 +273,5 @@ class FirstTurnTests(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(await engine.has_native_history("another", native))
                     self.assertNotIn(
                         native,
-                        repr((public, mapping, app.storage.query_audit(context("audit.read")))),
+                        repr((public, mapping, app.storage.query_audit(login(app, "auditor")))),
                     )

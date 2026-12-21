@@ -12,7 +12,7 @@ from agent_foundry.framework.audit import (
     AuditReason,
     AuditResult,
 )
-from agent_foundry.framework.authorization import AgentAction, AgentGrant, GrantKey
+from agent_foundry.framework.authorization import AgentAction, AgentGrant, CallContext, GrantKey
 from agent_foundry.framework.interfaces.agents import Agent, AgentStore, Draft, DraftConflict
 from agent_foundry.framework.interfaces.grants import GrantStore
 from agent_foundry.framework.interfaces.resources import ProviderRevision, ResourceStore
@@ -141,6 +141,7 @@ class _Transaction:
         self._consumed: dict[str, RecoveryMapping] = {}
         self._releases: dict[str, _Release] = {}
         self._capacity: int | None = None
+        self._actors: dict[str, CallContext] = {}
         self._grants = grants
         self._grant_updates: _Grants = {}
         self._grant_reads: set[GrantKey] = set()
@@ -234,7 +235,7 @@ class _Transaction:
         if sum(r.status == "PENDING" for r in self.list_runs()) >= capacity:
             raise CapacityExceeded("排队容量已满")
 
-    def insert_run(self, run: Run, capacity: int) -> None:
+    def insert_run(self, run: Run, capacity: int, actor: CallContext) -> None:
         if type(run) is not Run or run.status != "PENDING":
             raise ValueError("只能提交 PENDING 执行")
         self.check_capacity(capacity)
@@ -246,6 +247,7 @@ class _Transaction:
             for s in self.list_sessions()
         ):
             raise ValueError("未占用会话")
+        self._actors[run.run_id] = actor
         self._delta = replace(self._delta, runs=(*self._delta.runs, run))
 
     def append_message(self, message: Message) -> None:
@@ -390,12 +392,13 @@ class _Transaction:
             session = self.get_session(run.session_id)
             if session is None or session.active_run_id != run.run_id:
                 raise ValueError("执行未占用会话")
-            key = GrantKey(
-                session.principal_kind,
-                session.principal_id,
-                session.scope,
-                session.agent_id,
-            )
+            # 管理员追问时，提交权限来自实际操作者，会话仍归原员工。
+            actor = self._actors[run.run_id]
+            if not session.allows_actor(actor):
+                raise SubmissionDenied("无权访问会话")
+            if AgentAction.DEBUG.covers_all_agents(actor):
+                continue
+            key = GrantKey(actor.principal_kind, actor.principal_id, actor.scope, session.agent_id)
             grant = grants.get(key)
             if (
                 grant is None

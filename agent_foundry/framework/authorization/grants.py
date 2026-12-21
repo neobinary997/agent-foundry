@@ -31,6 +31,9 @@ class AgentAction(StrEnum):
     DEBUG = "agent.debug"
     READ_OWN_HISTORY = "history.read_own"
 
+    def covers_all_agents(self, context: CallContext) -> bool:
+        return f"{self.value}.all" in context.permissions
+
 
 @dataclass(frozen=True, slots=True)
 class GrantKey:

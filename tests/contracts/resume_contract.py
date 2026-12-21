@@ -57,6 +57,7 @@ class ResumeContract(TurnLifecycle):
                     self.original_run.model,
                 ),
                 1,
+                self.user,
             )
             tx.runs.append_event(RunEvent("next", 1, self.original_run.queued_at))
         with self.app.storage.transaction() as tx:

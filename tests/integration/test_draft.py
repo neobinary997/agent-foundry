@@ -9,27 +9,22 @@ from threading import Barrier
 from unittest.mock import patch
 
 from agent_foundry.bootstrap import Application, StorageBackend, start
+from agent_foundry.channels import MockIdentitySource
 from agent_foundry.framework.agents import Draft
 from agent_foundry.framework.audit import AuditDecision, AuditReason, AuditResult
 from agent_foundry.framework.authorization import AgentAction, CallContext
 from agent_foundry.framework.interfaces.agents import DraftConflict
 from tests.contracts.audit_contract import context
 from tests.contracts.provider_contract import CONFIG
+from tests.mock_accounts import login
 
 
 class DraftApplicationTests(unittest.TestCase):
     def test_application_saves_without_publishing(self) -> None:
-        app = start(StorageBackend.MEMORY)
+        app = start(StorageBackend.MEMORY, identity_source=MockIdentitySource())
         self.addCleanup(app.close)
-        draft = app.create_agent("助手", context("agent.create"))
-        editor = context("editor")
-        app.grants.grant(
-            context("grant.manage"),
-            draft.agent_id,
-            editor.principal_kind,
-            editor.principal_id,
-            frozenset({AgentAction.EDIT}),
-        )
+        draft = app.create_agent("助手", login(app, "developer"))
+        editor = login(app, "developer")
         saved = app.save_draft(draft, {"engine": "simulated"}, editor)
         with app.storage.transaction() as tx:
             agent = tx.agents.get_agent(draft.agent_id)

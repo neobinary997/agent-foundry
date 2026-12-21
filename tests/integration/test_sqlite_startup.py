@@ -4,22 +4,23 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from agent_foundry.bootstrap import StorageBackend, start
-from agent_foundry.channels import MockIdentitySource, TrustedIdentity
+from agent_foundry.channels import MockIdentitySource
 from agent_foundry.framework.agents import AgentCreationDenied
 from agent_foundry.framework.audit import AuditDecision, AuditResult
-from agent_foundry.framework.authorization import PrincipalKind
-from tests.contracts.audit_contract import context
 from tests.contracts.provider_contract import CONFIG
+from tests.mock_accounts import login
 
 
 class SQLiteStartupTests(unittest.TestCase):
     def test_authorized_creation_cannot_silently_fall_back_to_memory(self) -> None:
         database = Path(self.enterContext(TemporaryDirectory())) / "test.sqlite"
-        app = start(StorageBackend.SQLITE, sqlite_path=database)
+        app = start(
+            StorageBackend.SQLITE, sqlite_path=database, identity_source=MockIdentitySource()
+        )
         self.addCleanup(app.close)
-        creator = context("agent.create")
+        creator = login(app, "developer")
         draft = app.create_agent("报告助手", creator)
-        (event,) = app.storage.query_audit(context("audit.read"), request_id=creator.request_id)
+        (event,) = app.storage.query_audit(login(app, "auditor"), request_id=creator.request_id)
         self.assertEqual(event.result, AuditResult.SUCCESS)
         app.close()
         reopened = start(StorageBackend.SQLITE, sqlite_path=database)
@@ -29,17 +30,7 @@ class SQLiteStartupTests(unittest.TestCase):
 
     def test_reopen_preserves_revisions_and_denial_without_request_body(self) -> None:
         database = Path(self.enterContext(TemporaryDirectory())) / "test.sqlite"
-        source = MockIdentitySource(
-            {
-                "user": TrustedIdentity(PrincipalKind.USER, "user", "reports"),
-                "manager": TrustedIdentity(
-                    PrincipalKind.USER, "manager", "reports", frozenset({"resource.manage"})
-                ),
-                "auditor": TrustedIdentity(
-                    PrincipalKind.USER, "auditor", "reports", frozenset({"audit.read"})
-                ),
-            }
-        )
+        source = MockIdentitySource()
         app = start(StorageBackend.SQLITE, sqlite_path=database, identity_source=source)
         try:
             with self.assertRaises(AgentCreationDenied) as rejected:
@@ -48,7 +39,7 @@ class SQLiteStartupTests(unittest.TestCase):
                 )
             saved = [
                 app.dispatch(
-                    "manager",
+                    "admin",
                     config,
                     lambda ctx, value: app.resources.save_provider(ctx, "reports", "报告", value),
                 )
@@ -65,7 +56,7 @@ class SQLiteStartupTests(unittest.TestCase):
         self.assertNotIn("synthetic-private-name", repr(denied))
         for revision in saved:
             read = reopened.dispatch(
-                "manager",
+                "admin",
                 revision.revision,
                 lambda ctx, number: reopened.resources.get_provider(ctx, "reports", number),
             )

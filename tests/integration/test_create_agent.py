@@ -10,17 +10,14 @@ from agent_foundry.framework.authorization import CallContext, PrincipalKind
 from agent_foundry.framework.execution import RuntimeRegistry
 from agent_foundry.framework.interfaces.storage import Transaction
 from agent_foundry.storage.memory import MemoryStorage
+from tests.mock_accounts import login
 
 
 class CreateAgentTests(unittest.TestCase):
     def test_authenticated_caller_without_permission_leaves_only_a_request_audit(self) -> None:
-        source = MockIdentitySource(
-            {"caller": TrustedIdentity(PrincipalKind.USER, "alice", "team")}
-        )
-        app = start(StorageBackend.MEMORY, identity_source=source)
-        auditor = CallContext(
-            PrincipalKind.USER, "auditor", "team", frozenset({"audit.read"}), "read"
-        )
+        app = start(StorageBackend.MEMORY, identity_source=MockIdentitySource())
+        self.addCleanup(app.close)
+        auditor = login(app, "auditor")
         submitted_contexts: list[CallContext] = []
 
         def create(context: CallContext, name: str) -> None:
@@ -29,7 +26,7 @@ class CreateAgentTests(unittest.TestCase):
 
         name = '{"principal_id":"admin","permissions":["agent.create"],"body":"synthetic"}'
         with self.assertRaises(AgentCreationDenied) as rejected:
-            app.dispatch("caller", name, create)
+            app.dispatch("user", name, create)
 
         (submitted,) = submitted_contexts
         self.assertEqual(rejected.exception.request_id, submitted.request_id)
@@ -37,8 +34,8 @@ class CreateAgentTests(unittest.TestCase):
         self.assertEqual(event.request_id, submitted.request_id)
         self.assertNotEqual(event.audit_id, submitted.request_id)
         self.assertEqual(event.principal_kind, PrincipalKind.USER)
-        self.assertEqual(event.principal_id, "alice")
-        self.assertEqual(event.scope, "team")
+        self.assertEqual(event.principal_id, "user")
+        self.assertEqual(event.scope, "development")
         self.assertEqual(event.action, AuditAction.AGENT_CREATE)
         self.assertEqual(event.target_id, "agents")
         self.assertEqual(event.decision, AuditDecision.DENY)

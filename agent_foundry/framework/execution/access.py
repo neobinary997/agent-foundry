@@ -11,8 +11,9 @@ from agent_foundry.framework.audit import (
     append_audit,
     record_audit,
 )
-from agent_foundry.framework.authorization import AgentAction, CallContext, GrantKey
+from agent_foundry.framework.authorization import AgentAction, CallContext
 from agent_foundry.framework.authorization.grants import valid_identifier
+from agent_foundry.framework.authorization.service import has_agent_action
 from agent_foundry.framework.interfaces.storage import Storage, Transaction
 from agent_foundry.framework.interfaces.submission import Run, RunEvent, RunView, SubmissionDenied
 
@@ -36,18 +37,10 @@ class RunAccess:
         run = next((r for r in tx.runs.list_runs() if r.run_id == self.run_id), None)
         if run is None:
             return None
-        session = next(s for s in tx.sessions.list_sessions() if s.session_id == run.session_id)
-        if (
-            self.context.principal_kind is not session.principal_kind
-            or self.context.principal_id != session.principal_id
-            or self.context.scope != session.scope
-        ):
+        session = tx.sessions.get_session(run.session_id)
+        if session is None or not session.allows_actor(self.context):
             return None
-        key = GrantKey(
-            session.principal_kind, session.principal_id, session.scope, session.agent_id
-        )
-        grant = tx.grants.get_grant(key)
-        if grant is None or AgentAction.DEBUG not in grant.actions:
+        if not has_agent_action(tx.grants, self.context, session.agent_id, AgentAction.DEBUG):
             return None
         if self.action == AuditAction.RUN_EXECUTE:
             agent = tx.agents.get_agent(session.agent_id)

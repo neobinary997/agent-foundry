@@ -4,19 +4,22 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from agent_foundry.bootstrap import StorageBackend, start
+from agent_foundry.channels import MockIdentitySource
 from agent_foundry.framework.authorization import AgentAction, PrincipalKind
 from agent_foundry.runtimes.simulated import SimulatedRuntime
 from tests.contracts.audit_contract import context
+from tests.contracts.provider_contract import CONFIG
 from tests.contracts.submission_contract import configure
+from tests.mock_accounts import configure_agent, login
 
 
 class ExecuteTests(unittest.IsolatedAsyncioTestCase):
     async def test_awaiting_first_turn_commits_an_occupied_debug_session(self) -> None:
-        app = start(StorageBackend.MEMORY)
+        app = start(StorageBackend.MEMORY, identity_source=MockIdentitySource())
         self.addCleanup(app.close)
-        draft = configure(app)
-        entry = app.get_draft_agent(draft, context("debug"))
-        user = context("debug")
+        draft = configure_agent(app, "simulated", CONFIG)
+        entry = app.get_draft_agent(draft, login(app, "tester"))
+        user = login(app, "tester")
         first = await entry.execute("报告正文", user)
         with app.storage.transaction() as tx:
             (session,) = tx.sessions.list_sessions()
@@ -35,7 +38,7 @@ class ExecuteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((run.status, run.request_id), ("PENDING", user.request_id))
         self.assertEqual((event.run_id, event.sequence, event.kind), (first.id, 1, "PENDING"))
         decision, result = app.storage.query_audit(
-            context("audit.read"), request_id=user.request_id
+            login(app, "auditor"), request_id=user.request_id
         )
         self.assertEqual((decision.action, decision.decision), ("run.submit", "allow"))
         self.assertEqual(
@@ -93,13 +96,13 @@ class ExecuteTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([run.run_id for run in tx.runs.list_runs()], [first.id])
 
     async def test_subjects_and_turns_have_independent_workspaces_until_close(self) -> None:
-        app = start(StorageBackend.MEMORY)
+        app = start(StorageBackend.MEMORY, identity_source=MockIdentitySource())
         self.addCleanup(app.close)
-        draft = configure(app)
-        user = context("debug")
-        other = replace(context("debug"), principal_id="other")
+        draft = configure_agent(app, "simulated", CONFIG)
+        user = login(app, "tester")
+        other = login(app, "user")
         app.grants.grant(
-            context("grant.manage"),
+            login(app, "admin"),
             draft.agent_id,
             other.principal_kind,
             other.principal_id,
@@ -131,21 +134,29 @@ class ExecuteTests(unittest.IsolatedAsyncioTestCase):
 
         for bad in ("0", "-1", "false", "true", "1.5"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
-                start(StorageBackend.MEMORY, pending_capacity=json.loads(bad)).close()
+                start(
+                    StorageBackend.MEMORY,
+                    identity_source=MockIdentitySource(),
+                    pending_capacity=json.loads(bad),
+                ).close()
         for bad in ('"false"', "1"):
             with self.assertRaises(ValueError):
-                start(StorageBackend.MEMORY, retain_messages=json.loads(bad)).close()
+                start(
+                    StorageBackend.MEMORY,
+                    identity_source=MockIdentitySource(),
+                    retain_messages=json.loads(bad),
+                ).close()
 
     async def test_sqlite_rejects_submission_without_fallback(self) -> None:
         path = Path(self.enterContext(TemporaryDirectory())) / "pending.sqlite"
-        app = start(StorageBackend.SQLITE, sqlite_path=path)
+        app = start(StorageBackend.SQLITE, sqlite_path=path, identity_source=MockIdentitySource())
         self.addCleanup(app.close)
-        entry = app.get_draft_agent(configure(app), context("debug"))
-        user = context("debug")
+        entry = app.get_draft_agent(configure_agent(app, "simulated", CONFIG), login(app, "tester"))
+        user = login(app, "tester")
         with self.assertRaisesRegex(NotImplementedError, "SQLite"):
             await entry.execute("材料", user)
         decision, failure = app.storage.query_audit(
-            context("audit.read"), request_id=user.request_id
+            login(app, "auditor"), request_id=user.request_id
         )
         self.assertEqual((decision.decision, failure.result), ("allow", "failure"))
         self.assertIsNone(failure.run_id)

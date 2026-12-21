@@ -7,9 +7,9 @@ from importlib.metadata import version
 from uuid import uuid4
 
 from agent_foundry.bootstrap import StorageBackend, start
-from agent_foundry.framework.authorization import AgentAction
+from agent_foundry.channels import MockIdentitySource
 from agent_foundry.framework.interfaces.resources import ProviderConfig
-from tests.contracts.audit_contract import context
+from tests.mock_accounts import configure_agent, login
 
 
 class DeepSeekLive(unittest.IsolatedAsyncioTestCase):
@@ -29,28 +29,12 @@ class DeepSeekLive(unittest.IsolatedAsyncioTestCase):
             StorageBackend.MEMORY,
             retain_messages=True,
             retain_native_history=True,
+            identity_source=MockIdentitySource(),
             provider_credentials={endpoint: config.credential_ref},
         )
         self.addCleanup(app.close)
-        user = context("debug")
-        draft = app.create_agent("合成报告", context("agent.create"))
-        app.grants.grant(
-            context("grant.manage"),
-            draft.agent_id,
-            user.principal_kind,
-            user.principal_id,
-            frozenset({AgentAction.EDIT, AgentAction.DEBUG}),
-        )
-        app.resources.save_provider(context("resource.manage"), "model", "开发联调", config)
-        draft = app.save_draft(
-            draft,
-            {
-                "instructions": "按用户要求只输出答案，不加解释。",
-                "engine": engine,
-                "resources": (("model", 1),),
-            },
-            user,
-        )
+        draft = configure_agent(app, engine, config, "按用户要求只输出答案，不加解释。")
+        user = login(app, "web:tester")
         code = uuid4().hex[:8].upper()
         first = await app.get_draft_agent(draft, user).execute(
             f"本次报告代号为 {code}。一组 12 件，二组 8 件。请只输出合计数字。", user
@@ -59,7 +43,7 @@ class DeepSeekLive(unittest.IsolatedAsyncioTestCase):
         print(f"{engine} {version(package)} {one.model} {one.run_id} {one.status}", flush=True)
         self.assertEqual((one.status, one.model), ("COMPLETED", config.model))
         self.assertTrue(one.reply and one.reply.strip() == "20", "首轮合计不符")
-        caller = context("debug")
+        caller = login(app, "feishu:tester")
         second = await app.get_session_agent(first.session_id, caller).resume(
             first.session_id, "上一轮报告的代号是什么？只输出代号。", caller
         )

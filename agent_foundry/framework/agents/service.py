@@ -11,6 +11,7 @@ from agent_foundry.framework.audit import (
 )
 from agent_foundry.framework.authorization import AgentAction, CallContext, GrantKey
 from agent_foundry.framework.authorization.grants import valid_identifier
+from agent_foundry.framework.authorization.service import has_agent_action
 from agent_foundry.framework.interfaces.agents import Agent, Draft, DraftChanges, DraftConflict
 from agent_foundry.framework.interfaces.storage import Storage
 
@@ -98,8 +99,7 @@ class AgentService:
                 raise _InvalidChanges("草稿修订无效")
             key = GrantKey(context.principal_kind, context.principal_id, context.scope, target)
             with self._storage.transaction() as tx:
-                grant = tx.grants.get_grant(key)
-            allowed = grant is not None and AgentAction.EDIT in grant.actions
+                allowed = has_agent_action(tx.grants, context, target, AgentAction.EDIT)
             record_audit(
                 self._storage.transaction,
                 AuditEvent(
@@ -151,8 +151,7 @@ class AgentService:
                 raise _InvalidChanges("草稿变更包含无效字符") from error
         with self._storage.transaction() as tx:
             # 决定审计独立提交，写入前仍需核对当前授权。
-            grant = tx.grants.get_grant(key)
-            if grant is None or AgentAction.EDIT not in grant.actions:
+            if not has_agent_action(tx.grants, context, key.agent_id, AgentAction.EDIT):
                 raise _EditDenied("缺少 agent.edit 授权")
             stored = tx.agents.get_draft(key.agent_id, version)
             if stored is None:

@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Literal, Protocol
 
 from agent_foundry.framework.audit import AuditReason
-from agent_foundry.framework.authorization import GrantKey, PrincipalKind
+from agent_foundry.framework.authorization import CallContext, GrantKey, PrincipalKind
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +22,16 @@ class Session:
     initial_tools: frozenset[tuple[str, str]] = field(init=False, default=frozenset())
     experiment_id: None = field(init=False, default=None)
     release_seq: None = field(init=False, default=None)
+
+    def allows_actor(self, actor: CallContext) -> bool:
+        if actor.scope != self.scope:
+            return False
+        if actor.principal_kind == self.principal_kind and actor.principal_id == self.principal_id:
+            return True
+        return (
+            self.principal_kind == actor.principal_kind == PrincipalKind.USER
+            and "session.manage_all" in actor.permissions
+        )
 
     @property
     def owner(self) -> GrantKey:
@@ -140,7 +150,7 @@ class CapacityExceeded(RuntimeError):
 class RunStore(Protocol):
     def check_capacity(self, capacity: int) -> None: ...
 
-    def insert_run(self, run: Run, capacity: int) -> None: ...
+    def insert_run(self, run: Run, capacity: int, actor: CallContext) -> None: ...
 
     def start_run(self, run_id: str, at: datetime) -> None: ...
 

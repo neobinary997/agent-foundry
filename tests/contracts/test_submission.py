@@ -119,7 +119,7 @@ class MemorySubmissionTests(submission_contract.SubmissionContract):
         run = replace(before.runs[0], session_id="new", run_id="next")
         with self.assertRaises(ValueError), self.app.storage.transaction() as tx:
             tx.sessions.insert_session(session)
-            tx.runs.insert_run(run, 2)
+            tx.runs.insert_run(run, 2, self.user)
         self.assertEqual(self.snapshot(), before)
         with self.assertRaises(ValueError), self.app.storage.transaction() as tx:
             tx.sessions.insert_session(session)
@@ -154,7 +154,7 @@ class MemorySubmissionTests(submission_contract.SubmissionContract):
                 replace(target, **json.loads(invalid))
         with self.assertRaises(ValueError), self.app.storage.transaction() as tx:
             tx.sessions.insert_session(session)
-            tx.runs.insert_run(run, 2)
+            tx.runs.insert_run(run, 2, self.user)
             tx.runs.append_event(replace(before.events[0], run_id="next", sequence=True))
         self.assertEqual(self.snapshot(), before)
 
@@ -169,7 +169,7 @@ class MemoryResumeTests(resume_contract.ResumeContract):
             stale.sessions.claim_session(self.mapping, "stale")
             run = self.original_run
             stale.runs.insert_run(
-                Run("stale", self.sid, "old", run.queued_at, run.engine, run.model), 1
+                Run("stale", self.sid, "old", run.queued_at, run.engine, run.model), 1, self.user
             )
             stale.runs.append_event(RunEvent("stale", 1, run.queued_at))
             handle = await self.submit("新一轮", context("debug"))

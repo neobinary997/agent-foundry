@@ -16,19 +16,27 @@ class ReportHost:
 
 
 class StartupTests(unittest.TestCase):
-    def test_explicit_mock_uses_one_developer_without_bypassing_permissions(self) -> None:
+    def test_mock_accounts_are_stable_across_channels_and_ignore_message_claims(self) -> None:
         app = start(StorageBackend.MEMORY, identity_source=MockIdentitySource())
-        spoofed = {"principal_id": "admin", "permissions": ["audit.read"]}
-        first = app.dispatch(None, spoofed, lambda context, _: context)
-        second = app.dispatch("admin", "", lambda context, _: context)
-        for caller in (first, second):
-            self.assertEqual(caller.principal_kind, PrincipalKind.USER)
-            self.assertEqual(caller.principal_id, "dev-user")
-            self.assertEqual(caller.scope, "development")
-            self.assertEqual(caller.permissions, frozenset())
-        self.assertNotEqual(first.request_id, second.request_id)
-        with self.assertRaises(PermissionError):
-            app.storage.query_audit(first)
+        self.addCleanup(app.close)
+        spoofed = {"principal_id": "admin", "permissions": ["audit.read"], "scope": "other"}
+        for account in ("admin", "developer", "tester", "user", "auditor"):
+            callers = [
+                app.dispatch(host, spoofed, lambda ctx, _: ctx)
+                for host in (account, f"web:{account}", f"feishu:{account}")
+            ]
+            self.assertEqual(len({c.request_id for c in callers}), 3)
+            self.assertEqual(
+                {(c.principal_kind, c.principal_id, c.scope) for c in callers},
+                {(PrincipalKind.USER, account, "development")},
+            )
+            self.assertEqual(len({c.permissions for c in callers}), 1)
+            self.assertEqual(
+                "audit.read" in callers[0].permissions, account in {"admin", "auditor"}
+            )
+        for unknown in (None, "", "guest", "web:unknown", "email:admin", "web:feishu:admin"):
+            with self.assertRaises(IdentityRejected):
+                app.dispatch(unknown, spoofed, lambda ctx, _: ctx)
 
     def test_requests_share_the_selected_store_only_within_one_instance(self) -> None:
         app = start(StorageBackend.MEMORY, identity_source=ReportHost())

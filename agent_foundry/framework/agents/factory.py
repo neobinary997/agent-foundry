@@ -17,6 +17,7 @@ from agent_foundry.framework.audit import (
 )
 from agent_foundry.framework.authorization import AgentAction, CallContext, GrantKey
 from agent_foundry.framework.authorization.grants import InvalidGrant, valid_identifier
+from agent_foundry.framework.authorization.service import has_agent_action
 from agent_foundry.framework.execution import RuntimeRegistry
 from agent_foundry.framework.execution.submission import (
     PendingRuns,
@@ -88,9 +89,7 @@ class AgentFactory:
 
     @staticmethod
     def _can_invoke(tx: Transaction, context: CallContext, agent_id: str) -> bool:
-        key = GrantKey(context.principal_kind, context.principal_id, context.scope, agent_id)
-        grant = tx.grants.get_grant(key)
-        return grant is not None and AgentAction.INVOKE in grant.actions
+        return has_agent_action(tx.grants, context, agent_id, AgentAction.INVOKE)
 
     def list_agents(self, context: CallContext) -> tuple[str, ...]:
         with self._storage.transaction() as tx:
@@ -145,21 +144,17 @@ class AgentFactory:
         try:
             with self._storage.transaction() as tx:
                 agent_id = target
+                session_allowed = True
                 if action == AuditAction.SESSION_GET:
                     session = tx.sessions.get_session(target)
+                    session_allowed = session is not None and session.allows_actor(context)
                     if session is not None:
                         agent_id = session.agent_id
-                        owner = session.owner
                 key = GrantKey(
                     context.principal_kind, context.principal_id, context.scope, agent_id
                 )
-                grant = tx.grants.get_grant(key)
-            allowed = (
-                (action != AuditAction.SESSION_GET or owner is not None)
-                and (owner is None or owner == key)
-                and grant is not None
-                and AgentAction.DEBUG in grant.actions
-            )
+                can_debug = has_agent_action(tx.grants, context, agent_id, AgentAction.DEBUG)
+            allowed = session_allowed and (owner is None or owner == key) and can_debug
             record_audit(
                 self._storage.transaction,
                 AuditEvent(
@@ -213,7 +208,7 @@ class AgentFactory:
             raise DraftConfigurationError(AuditReason.INVALID_CONFIG, "草稿标识无效")
         with self._debug_access(context, AuditAction.DRAFT_DEBUG, draft.agent_id) as key:
             with self._storage.transaction() as tx:
-                entry = self._resolve(tx, key, draft.version).binding
+                entry = self._resolve(tx, context, key, draft.version).binding
             record_audit(
                 self._storage.transaction,
                 AuditEvent(
@@ -232,9 +227,9 @@ class AgentFactory:
         with self._debug_access(context, AuditAction.SESSION_GET, target) as key:
             with self._storage.transaction() as tx:
                 session = tx.sessions.get_session(session_id)
-                if session is None or session.owner != key:
+                if session is None or not session.allows_actor(context):
                     raise _AccessRevoked("无权访问会话")
-                binding = self._resolve(tx, key, session.version).binding
+                binding = self._resolve(tx, context, key, session.version).binding
                 if (
                     session.purpose != "debug"
                     or session.application_revision != binding.application_revision
@@ -330,7 +325,11 @@ class AgentFactory:
                     != owner
                 ):
                     raise _AccessRevoked("调试入口不属于当前主体或范围")
-                current = self._resolve(tx, key, binding.version)
+                if session_id is not None:
+                    session = tx.sessions.get_session(session_id)
+                    if session is None or not session.allows_actor(context):
+                        raise _AccessRevoked("无权访问会话")
+                current = self._resolve(tx, context, key, binding.version)
                 if not matches or current.binding != binding:
                     raise DraftConfigurationError(AuditReason.INVALID_CONFIG, "调试入口绑定不匹配")
                 return current
@@ -359,10 +358,11 @@ class AgentFactory:
                 self._storage, owner, context, prepared, runtime, resolve, self._verify, mapping
             )
 
-    def _resolve(self, tx: Transaction, key: GrantKey, version: int) -> ResolvedDraft[DraftAgent]:
+    def _resolve(
+        self, tx: Transaction, context: CallContext, key: GrantKey, version: int
+    ) -> ResolvedDraft[DraftAgent]:
         # 访问决定已独立提交，读取配置前再次核对有效授权。
-        grant = tx.grants.get_grant(key)
-        if grant is None or AgentAction.DEBUG not in grant.actions:
+        if not has_agent_action(tx.grants, context, key.agent_id, AgentAction.DEBUG):
             raise _AccessRevoked("缺少 agent.debug 授权")
         stored = AgentRegistry(tx.agents).resolve_draft(key.agent_id, version)
         return self._assemble(tx, stored, key.scope)
