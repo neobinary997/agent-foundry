@@ -82,6 +82,8 @@ class _Transaction:
         return self._agent_updates.get(agent_id, self._definitions.get(agent_id))
 
     def insert_agent(self, agent: Agent) -> None:
+        if agent.active_plan_id is not None or agent.current_release_seq is not None:
+            raise ValueError("创建 Agent 时不能引用方案或发布")
         if self._definition(agent.agent_id) is not None:
             raise ValueError("Agent ID 重复")
         self._agent_updates[agent.agent_id] = _Definition(agent)

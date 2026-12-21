@@ -5,10 +5,10 @@ from pathlib import Path
 from threading import RLock
 
 from agent_foundry.framework.audit import AuditedStorage, AuditEvent
-from agent_foundry.framework.interfaces.agents import AgentStore
 from agent_foundry.framework.interfaces.grants import GrantStore
 from agent_foundry.framework.interfaces.storage import Transaction
 
+from .agents import SQLiteAgents
 from .audit import SQLiteAudit, restore_event
 from .resources import SQLiteResources
 from .schema import SQLiteInitializationError, initialize
@@ -18,11 +18,8 @@ class _Transaction:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection: sqlite3.Connection | None = connection
         self.audit = SQLiteAudit(self)
+        self.agents = SQLiteAgents(self)
         self.resources = SQLiteResources(self)
-
-    @property
-    def agents(self) -> AgentStore:
-        raise NotImplementedError("SQLite 尚未接入 Agent 存储")
 
     @property
     def grants(self) -> GrantStore:

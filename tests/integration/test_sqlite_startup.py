@@ -18,10 +18,14 @@ class SQLiteStartupTests(unittest.TestCase):
         app = start(StorageBackend.SQLITE, sqlite_path=database)
         self.addCleanup(app.close)
         creator = context("agent.create")
-        with self.assertRaisesRegex(NotImplementedError, "SQLite"):
-            app.create_agent("报告助手", creator)
+        draft = app.create_agent("报告助手", creator)
         (event,) = app.storage.query_audit(context("audit.read"), request_id=creator.request_id)
-        self.assertEqual(event.result, AuditResult.FAILURE)
+        self.assertEqual(event.result, AuditResult.SUCCESS)
+        app.close()
+        reopened = start(StorageBackend.SQLITE, sqlite_path=database)
+        self.addCleanup(reopened.close)
+        with reopened.storage.transaction() as tx:
+            self.assertEqual(tx.agents.get_draft(draft.agent_id, 1), draft)
 
     def test_reopen_preserves_revisions_and_denial_without_request_body(self) -> None:
         database = Path(self.enterContext(TemporaryDirectory())) / "test.sqlite"

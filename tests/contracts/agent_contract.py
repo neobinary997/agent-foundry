@@ -12,7 +12,7 @@ from agent_foundry.framework.audit import (
     AuditReason,
     AuditResult,
 )
-from agent_foundry.framework.interfaces.agents import Agent
+from agent_foundry.framework.interfaces.agents import Agent, Draft
 from agent_foundry.framework.interfaces.storage import Storage, Transaction
 from tests.contracts.audit_contract import context
 
@@ -160,3 +160,19 @@ class AgentCreationContract(unittest.TestCase):
 
     def test_unavailable_audit_warns_and_never_returns_success(self) -> None:
         self.check_creation_failure("unavailable")
+
+    def test_store_rejects_invalid_agent_references_and_drafts(self) -> None:
+        with self.storage.transaction() as tx:
+            for agent in (
+                Agent("a", "助手", active_plan_id="missing"),
+                Agent("a", "助手", current_release_seq=1),
+            ):
+                with self.assertRaises(ValueError):
+                    tx.agents.insert_agent(agent)
+            tx.agents.insert_agent(Agent("a", "助手"))
+            with self.assertRaises(ValueError):
+                tx.agents.insert_agent(Agent("a", "助手"))
+            with self.assertRaises(ValueError):
+                tx.agents.append_draft(Draft("missing", 1))
+            with self.assertRaises(ValueError):
+                tx.agents.append_draft(Draft("a", 2))
