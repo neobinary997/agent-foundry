@@ -6,10 +6,10 @@ from dataclasses import dataclass, field, replace
 
 from .authorization import CallContext
 from .factory import AgentFactory, AgentInstance
-from .runs import AgentRun, MemoryRunStore, RunEvent, RunStatus, RunStore
+from .runs import AgentRun, MemoryRunStore, RunEvent, RunStatus, RunStore, StorageError
 from .runtime import AgentTimeout, Event, ProtocolError, Request, Runtime, UnsupportedCapability
 from .scheduler import Scheduler
-from .sessions import MemorySessionStore, Session, SessionStore
+from .sessions import Session, SessionStore
 
 
 @dataclass(frozen=True)
@@ -39,9 +39,12 @@ class AgentFramework:
         queue_timeout: float = 30,
     ) -> None:
         self._factory = factory
-        self._store = store if store is not None else MemoryRunStore()
-        self._sessions = sessions if sessions is not None else MemorySessionStore()
+        if store is not None and sessions is not None:
+            raise ValueError("自定义执行存储必须使用配套会话存储")
+        self._store = store if store is not None else MemoryRunStore(sessions=sessions)
+        self._sessions = self._store.sessions
         self._changed: dict[str, asyncio.Event] = {}
+        self._unavailable: set[str] = set()
         self._scheduler = Scheduler(max_concurrency, max_queue, queue_timeout, self._expire)
 
     def list_agents(self, context: CallContext) -> tuple[str, ...]:
@@ -61,9 +64,17 @@ class AgentFramework:
         self._stop(run_id, RunStatus.TIMEOUT, "执行超时")
 
     def _stop(self, run_id: str, status: RunStatus, error: str | None = None) -> None:
-        if self._store.finish(run_id, status, error=error):
+        if self._finish_error(run_id, status, error):
             self._scheduler.cancel(run_id)
             self._changed[run_id].set()
+
+    def _finish_error(self, run_id: str, status: RunStatus, error: str | None = None) -> bool:
+        try:
+            return self._store.finish(run_id, status, error=error)
+        except StorageError:
+            # Wake waiters even if the disk cannot record a terminal event.
+            self._unavailable.add(run_id)
+            return True
 
     def _submit(
         self,
@@ -119,9 +130,9 @@ class AgentFramework:
             self._store.observe(run.id, event)
             changed.set()
 
-        self._store.start(run.id)
-        changed.set()
         try:
+            self._store.start(run.id)
+            changed.set()
             self._check(run.session_id, session.owner)
             if not runtime.capabilities.stream:
                 raise UnsupportedCapability("需要流式执行能力")
@@ -138,20 +149,24 @@ class AgentFramework:
                 raise AgentTimeout("执行超时")
             if not result.text.strip():
                 raise ProtocolError("空结果")
-            if self._store.finish(run.id, RunStatus.COMPLETED, result=result) and session.persist:
-                self._sessions.save_native_id(run.session_id, result.native_session_id)
+            self._store.finish(run.id, RunStatus.COMPLETED, result=result)
         except asyncio.CancelledError:
-            self._store.finish(run.id, RunStatus.CANCELLED)
+            self._finish_error(run.id, RunStatus.CANCELLED)
             raise
+        except StorageError:
+            pending = self._store.get(run.id).status == RunStatus.PENDING
+            self._finish_error(
+                run.id, RunStatus.CANCELLED if pending else RunStatus.FAILED, "执行记录存储失败"
+            )
         except (AgentTimeout, TimeoutError):
-            self._store.finish(run.id, RunStatus.TIMEOUT, error="执行超时")
+            self._finish_error(run.id, RunStatus.TIMEOUT, "执行超时")
         except UnsupportedCapability:
-            self._store.finish(run.id, RunStatus.FAILED, error="引擎不支持所需能力")
+            self._finish_error(run.id, RunStatus.FAILED, "引擎不支持所需能力")
         except PermissionError:
-            self._store.finish(run.id, RunStatus.FAILED, error="授权失效")
+            self._finish_error(run.id, RunStatus.FAILED, "授权失效")
         except Exception:
             # Adapter failures may include upstream payloads or credentials.
-            self._store.finish(run.id, RunStatus.FAILED, error="执行失败")
+            self._finish_error(run.id, RunStatus.FAILED, "执行失败")
         finally:
             changed.set()
 
@@ -175,6 +190,8 @@ class AgentFramework:
         except KeyError:
             raise PermissionError("无权访问执行记录") from None
         self._check(run.session_id, context)
+        if run_id in self._unavailable:
+            raise StorageError("执行记录存储失败，请检查存储并重启恢复")
         return run
 
     async def events(self, run_id: str, context: CallContext) -> AsyncIterator[RunEvent]:

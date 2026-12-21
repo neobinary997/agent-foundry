@@ -9,7 +9,12 @@ from threading import Lock
 from typing import Protocol
 from uuid import uuid4
 
-from .runtime import Event, Result, ToolEvent, Usage
+from .runtime import AgentError, Event, Result, ToolEvent, Usage
+from .sessions import MemorySessionStore, SessionStore
+
+
+class StorageError(AgentError):
+    """An execution record could not be committed."""
 
 
 class RunStatus(StrEnum):
@@ -52,6 +57,8 @@ class AgentRun:
 
 
 class RunStore(Protocol):
+    sessions: SessionStore
+
     def create(self, session_id: str, message: str) -> AgentRun: ...
     def get(self, run_id: str) -> AgentRun: ...
     def start(self, run_id: str) -> None: ...
@@ -77,7 +84,13 @@ def redact_credentials(text: str) -> str:
 
 
 class MemoryRunStore:
-    def __init__(self, redact: Callable[[str], str] = redact_credentials) -> None:
+    def __init__(
+        self,
+        redact: Callable[[str], str] = redact_credentials,
+        *,
+        sessions: SessionStore | None = None,
+    ) -> None:
+        self.sessions: SessionStore = sessions if sessions is not None else MemorySessionStore()
         self._redact = redact
         self._lock = Lock()
         self._runs: dict[str, AgentRun] = {}
@@ -90,42 +103,52 @@ class MemoryRunStore:
             run_id, session_id, RunStatus.PENDING, datetime.now(UTC), self._redact(message)
         )
         with self._lock:
-            self._runs[run_id] = run
-            self._events[run_id] = [RunEvent(run_id, 1, "pending")]
+            self._record(run, "pending")
         return self.get(run_id)
 
     def get(self, run_id: str) -> AgentRun:
         with self._lock:
             return replace(self._runs[run_id], events=tuple(self._events[run_id]))
 
-    def _append(
+    def _record(
         self,
-        run_id: str,
+        run: AgentRun,
         kind: str,
         text: str = "",
         tool: ToolEvent | None = None,
         usage: Usage | None = None,
+        *,
+        native_id: str | None = None,
     ) -> None:
-        history = self._events[run_id]
-        history.append(RunEvent(run_id, len(history) + 1, kind, text, tool, usage))
+        history = self._events.setdefault(run.id, [])
+        event = RunEvent(run.id, len(history) + 1, kind, text, tool, usage)
+        self._write(run, event, native_id)
+        self._runs[run.id] = run
+        history.append(event)
+
+    def _write(self, run: AgentRun, event: RunEvent, native_id: str | None) -> None:
+        if run.status == RunStatus.COMPLETED and self.sessions.get(run.session_id) is not None:
+            self.sessions.save_native_id(run.session_id, native_id)
 
     def start(self, run_id: str) -> None:
         with self._lock:
             run = self._runs[run_id]
             if run.status != RunStatus.PENDING:
                 raise ValueError("只有排队中的执行可以启动")
-            self._runs[run_id] = replace(
-                run, status=RunStatus.RUNNING, started_at=datetime.now(UTC)
+            self._record(
+                replace(run, status=RunStatus.RUNNING, started_at=datetime.now(UTC)), "started"
             )
-            self._append(run_id, "started")
 
     def observe(self, run_id: str, event: Event) -> None:
         with self._lock:
             if self._runs[run_id].status != RunStatus.RUNNING:
                 return
+            run = self._runs[run_id]
             if event.usage is not None:
-                self._runs[run_id] = replace(self._runs[run_id], usage=event.usage)
+                run = replace(run, usage=event.usage)
             if event.kind not in ("message", "tool_call", "tool_result", "usage"):
+                if event.usage is not None and self._runs[run_id].usage != event.usage:
+                    self._record(run, "usage", usage=event.usage)
                 return
             tool = event.tool
             if tool:
@@ -145,7 +168,7 @@ class MemoryRunStore:
                     self._message_tail[run_id] = None
                 else:
                     self._message_tail[run_id] = (tail + text)[-64:]
-            self._append(run_id, event.kind, text, tool, event.usage)
+            self._record(run, event.kind, text, tool, event.usage)
 
     def finish(
         self,
@@ -172,7 +195,7 @@ class MemoryRunStore:
                 raise ValueError("执行结果与终态不匹配")
             output = self._redact(result.text) if result else None
             error = self._redact(error) if error else None
-            self._runs[run_id] = replace(
+            final = replace(
                 run,
                 status=status,
                 ended_at=datetime.now(UTC),
@@ -181,6 +204,11 @@ class MemoryRunStore:
                 usage=result.usage if result and result.usage else run.usage,
                 tool_count=result.tool_count if result else None,
             )
-            self._append(run_id, status.lower(), output or error or "")
+            self._record(
+                final,
+                status.lower(),
+                output or error or "",
+                native_id=result.native_session_id if result else None,
+            )
             self._message_tail.pop(run_id, None)
             return True
