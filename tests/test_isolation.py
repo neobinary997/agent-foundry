@@ -10,7 +10,13 @@ from agent_foundry.claude import ClaudeCodeRuntime
 from agent_foundry.codex import CodexRuntime
 from agent_foundry.isolation import Isolation
 from agent_foundry.mcp import HttpServer
-from agent_foundry.runtime import AgentError, ModelProvider, Request, UnsupportedCapability
+from agent_foundry.runtime import (
+    AgentError,
+    ModelProvider,
+    ProtocolError,
+    Request,
+    UnsupportedCapability,
+)
 from agent_foundry.skills import Skill
 
 
@@ -46,6 +52,18 @@ class IsolationTests(unittest.IsolatedAsyncioTestCase):
                     await adapter(isolation=isolation(), provider=provider).execute(Request("test"))
         self.codex.assert_not_called()
         self.claude.assert_not_called()
+
+    async def test_missing_session_directory_cannot_start_a_fresh_thread(self):
+        self.codex.side_effect = AssertionError("missing native state")
+        self.claude.side_effect = AssertionError("missing native state")
+        for adapter in (CodexRuntime, ClaudeCodeRuntime):
+            provider = ModelProvider(
+                "demo", "demo", "https://test.invalid", "KEY", next(iter(adapter.protocols))
+            )
+            runtime = adapter(isolation=isolation(), provider=provider, persist=True)
+            with self.assertRaisesRegex(ProtocolError, "会话目录"):
+                await runtime.resume("0199a213-81c0-7800-8aa1-bbab2a035a53", Request("test"))
+        self.assertFalse((self.home / ".agent-foundry").exists())
 
     async def test_parallel_homes_and_skills_are_private_and_temporary(self):
         for adapter in (CodexRuntime, ClaudeCodeRuntime):

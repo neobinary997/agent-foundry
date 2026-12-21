@@ -108,7 +108,9 @@ class SdkRuntime(Runtime):
 
     async def _perform(self, request: Request, notify: EventHandler, session: str | None) -> Result:
         try:
-            async with asyncio.timeout(self.timeout):
+            # 调度器已设置执行期限时，SDK 层再次取消可能打断进程清理。
+            managed = self.isolation is not None and self.isolation.managed_timeout
+            async with asyncio.timeout(None if managed else self.timeout):
                 with TemporaryDirectory() as directory:
                     result = await self._dispatch(request.prompt, notify, session, Path(directory))
         except TimeoutError:
@@ -150,7 +152,11 @@ class SdkRuntime(Runtime):
                 )
                 namespace = hashlib.sha256(repr(identity).encode()).hexdigest()
                 cwd = Path.home() / ".agent-foundry" / "sessions" / namespace
-                cwd.mkdir(mode=0o700, parents=True, exist_ok=True)
+                if session is not None:
+                    if not await asyncio.to_thread(cwd.is_dir):
+                        raise ProtocolError("原生会话目录缺失，无法恢复")
+                else:
+                    cwd.mkdir(mode=0o700, parents=True, exist_ok=True)
             # 纯文本技能随请求提供，避免为读取技能开放任意文件读取或 shell。
             prompt = "\n\n".join([s.document for s in self.skills] + [prompt])
             runtime = replace(self, skills=(), servers=servers, executable=executable)

@@ -10,6 +10,7 @@ from .isolation import Isolation
 from .mcp import Server
 from .resources import ResourceCatalog
 from .runtime import Runtime, RuntimeRegistry
+from .sessions import Session
 from .skills import Skill
 
 
@@ -28,17 +29,19 @@ class AgentInstance:
     _skills: tuple[Skill, ...]
     _authorization: Authorization
 
-    def prepare(self, context: CallContext) -> PreparedRun:
+    def prepare(self, context: CallContext, *, session: Session | None = None) -> PreparedRun:
         access = self._authorization.authorize(
             context, self.definition.id, ceiling=self.definition.tools
         )
+        if session is not None:
+            access = access.restrict(session.tools)
         tools = access.tools
         servers = tuple(
             replace(server, tools=tuple(sorted(tools[server.name])))
             for server in self._servers
             if server.name in tools
         )
-        session_id = str(uuid4())
+        session_id = session.id if session is not None else str(uuid4())
         runtime = replace(
             self._runtime,
             servers=servers,

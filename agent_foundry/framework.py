@@ -2,24 +2,14 @@
 
 import asyncio
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
-from .authorization import CallContext, Tools
+from .authorization import CallContext
 from .factory import AgentFactory, AgentInstance
-from .provider import ModelProvider
 from .runs import AgentRun, MemoryRunStore, RunEvent, RunStatus, RunStore
 from .runtime import AgentTimeout, Event, ProtocolError, Request, Runtime, UnsupportedCapability
-
-
-@dataclass
-class _Session:
-    owner: CallContext
-    agent_id: str
-    version: str
-    runtime: str
-    provider: ModelProvider | None
-    tools: Tools
-    native_id: str | None = field(default=None, repr=False)
+from .scheduler import Scheduler
+from .sessions import MemorySessionStore, Session, SessionStore
 
 
 @dataclass(frozen=True)
@@ -31,14 +21,28 @@ class Agent:
         """Return the initial record before starting the Runtime."""
         return self._framework._submit(self._instance, message, context)
 
+    async def resume(self, session_id: str, message: str, context: CallContext) -> AgentRun:
+        """Submit a follow-up using the original Agent version and platform session."""
+        session = self._framework._check(session_id, context, self._instance.definition.id)
+        return self._framework._submit(self._instance, message, context, session)
+
 
 class AgentFramework:
-    def __init__(self, factory: AgentFactory, store: RunStore | None = None) -> None:
+    def __init__(
+        self,
+        factory: AgentFactory,
+        store: RunStore | None = None,
+        *,
+        sessions: SessionStore | None = None,
+        max_concurrency: int = 4,
+        max_queue: int = 64,
+        queue_timeout: float = 30,
+    ) -> None:
         self._factory = factory
         self._store = store if store is not None else MemoryRunStore()
-        self._sessions: dict[str, _Session] = {}
+        self._sessions = sessions if sessions is not None else MemorySessionStore()
         self._changed: dict[str, asyncio.Event] = {}
-        self._tasks: set[asyncio.Task[None]] = set()
+        self._scheduler = Scheduler(max_concurrency, max_queue, queue_timeout, self._expire)
 
     def list_agents(self, context: CallContext) -> tuple[str, ...]:
         return self._factory.list_agents(context)
@@ -46,31 +50,69 @@ class AgentFramework:
     def get_agent(self, agent_id: str, context: CallContext) -> Agent:
         return Agent(self, self._factory.get_agent(agent_id, context))
 
-    def _submit(self, instance: AgentInstance, message: str, context: CallContext) -> AgentRun:
-        prepared = instance.prepare(context)
+    async def cancel(self, run_id: str, context: CallContext) -> AgentRun:
+        run = self.get_run(run_id, context)
+        if run.status.terminal:
+            return run
+        self._stop(run_id, RunStatus.CANCELLED)
+        return self.get_run(run_id, context)
+
+    def _expire(self, run_id: str) -> None:
+        self._stop(run_id, RunStatus.TIMEOUT, "执行超时")
+
+    def _stop(self, run_id: str, status: RunStatus, error: str | None = None) -> None:
+        if self._store.finish(run_id, status, error=error):
+            self._scheduler.cancel(run_id)
+            self._changed[run_id].set()
+
+    def _submit(
+        self,
+        instance: AgentInstance,
+        message: str,
+        context: CallContext,
+        previous: Session | None = None,
+    ) -> AgentRun:
+        if previous is not None:
+            if not previous.persist:
+                raise ValueError("恢复会话需要开启 persist")
+            if self._scheduler.busy(previous.id):
+                raise RuntimeError("该会话已有待处理或运行中的执行")
+            instance = self._factory.get_agent(previous.agent_id, context, version=previous.version)
+        prepared = instance.prepare(context, session=previous)
         if not message.strip():
             raise ValueError("消息不能为空")
         definition = instance.definition
         session_id = prepared.session_id
         runtime = prepared.runtime
-        session = _Session(
-            context,
-            definition.id,
-            definition.version,
-            definition.runtime,
-            runtime.provider,
-            {server.name: frozenset(server.tools) for server in runtime.servers},
-        )
+        session = Session.bind(session_id, context, definition, runtime)
         request = Request(definition.instructions + "\n\n" + message)
+        self._scheduler.check_capacity()
+        native_id = None
+        if previous is None:
+            self._sessions.create(session)
+        else:
+            if session != previous:
+                raise ValueError("原会话配置已变化，无法恢复")
+            if not runtime.capabilities.resume:
+                raise UnsupportedCapability("当前 Runtime 不支持恢复会话")
+            native_id = self._sessions.native_id(session_id)
+            if not native_id or not native_id.strip():
+                raise ValueError("缺少原生会话映射")
         run = self._store.create(session_id, message)
-        self._sessions[session_id] = session
         self._changed[run.id] = asyncio.Event()
-        task = asyncio.create_task(self._drive(run, runtime, request))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self._scheduler.submit(
+            run, runtime.timeout, lambda: self._drive(run, runtime, request, session, native_id)
+        )
         return run
 
-    async def _drive(self, run: AgentRun, runtime: Runtime, request: Request) -> None:
+    async def _drive(
+        self,
+        run: AgentRun,
+        runtime: Runtime,
+        request: Request,
+        session: Session,
+        native_id: str | None,
+    ) -> None:
         changed = self._changed[run.id]
 
         def emit(event: Event) -> None:
@@ -79,16 +121,25 @@ class AgentFramework:
 
         self._store.start(run.id)
         changed.set()
-        session = self._sessions[run.session_id]
         try:
             self._check(run.session_id, session.owner)
             if not runtime.capabilities.stream:
                 raise UnsupportedCapability("需要流式执行能力")
-            result = await runtime.stream(request, emit)
+            if runtime.isolation is not None:
+                runtime = replace(
+                    runtime, isolation=replace(runtime.isolation, managed_timeout=True)
+                )
+            if native_id is None:
+                result = await runtime.stream(request, emit)
+            else:
+                result = await runtime.resume(native_id, request, emit)
+            # Ready tasks may run before an overdue timer in the same event-loop tick.
+            if self._scheduler.expired(run.id):
+                raise AgentTimeout("执行超时")
             if not result.text.strip():
                 raise ProtocolError("空结果")
-            if self._store.finish(run.id, RunStatus.COMPLETED, result=result):
-                session.native_id = result.native_session_id
+            if self._store.finish(run.id, RunStatus.COMPLETED, result=result) and session.persist:
+                self._sessions.save_native_id(run.session_id, result.native_session_id)
         except asyncio.CancelledError:
             self._store.finish(run.id, RunStatus.CANCELLED)
             raise
@@ -104,9 +155,9 @@ class AgentFramework:
         finally:
             changed.set()
 
-    def _check(self, session_id: str, context: CallContext) -> None:
+    def _check(self, session_id: str, context: CallContext, agent_id: str | None = None) -> Session:
         session = self._sessions.get(session_id)
-        if session and session.owner == context:
+        if session and session.owner == context and agent_id in (None, session.agent_id):
             try:
                 current = self._factory.authorization.authorize(context, session.agent_id).tools
             except PermissionError:
@@ -115,7 +166,7 @@ class AgentFramework:
                 names <= current.get(service, frozenset())
                 for service, names in session.tools.items()
             ):
-                return
+                return session
         raise PermissionError("无权访问执行记录")
 
     def get_run(self, run_id: str, context: CallContext) -> AgentRun:

@@ -1,7 +1,7 @@
 """The caller supplies authenticated identity and grants, never message content."""
 
 from collections.abc import Callable, Mapping, Set
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Literal
 
@@ -56,6 +56,9 @@ class Access:
     @property
     def tools(self) -> Tools:
         return _intersection(self._ceiling, self._current())
+
+    def restrict(self, ceiling: Tools) -> "Access":
+        return replace(self, _ceiling=_intersection(self._ceiling, ceiling))
 
     def invoke[T, R](
         self, service: str, tool: str, handler: Callable[[CallContext, T], R], target: T

@@ -9,6 +9,7 @@ from .authorization import Access
 class Isolation:
     access: Access
     session_id: str
+    managed_timeout: bool = False
 
     def __post_init__(self) -> None:
         if not self.session_id.strip():

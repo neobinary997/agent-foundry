@@ -1,5 +1,7 @@
+import asyncio
 import json
 import os
+from contextlib import AsyncExitStack
 from pathlib import Path
 
 from openai_codex import ApprovalMode, AsyncCodex, CodexConfig, CodexError, Sandbox
@@ -119,7 +121,14 @@ class CodexRuntime(SdkRuntime):
             codex_bin=self.executable, cwd=str(cwd), env=env, config_overrides=tuple(overrides)
         )
         try:
-            async with AsyncCodex(config) as client:
+            async with AsyncExitStack() as stack:
+                sdk = AsyncCodex(config)
+                try:
+                    client = await stack.enter_async_context(sdk)
+                except asyncio.CancelledError:
+                    # 初始化会先启动子进程。进入上下文前被取消不会触发 __aexit__。
+                    await sdk.close()
+                    raise
                 if session:
                     thread = await client.thread_resume(
                         session,

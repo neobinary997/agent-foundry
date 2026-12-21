@@ -165,6 +165,23 @@ class SdkTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(AgentTimeout):
             await CodexRuntime(timeout=0.05).execute(TASK)
 
+    async def test_cancel_during_codex_initialization_closes_the_started_client(self):
+        started = asyncio.Event()
+
+        async def initialize(*args):
+            started.set()
+            await asyncio.Event().wait()
+
+        sdk = self.codex.return_value
+        sdk.__aenter__.side_effect = initialize
+        task = asyncio.create_task(CodexRuntime().execute(TASK))
+        await asyncio.wait_for(started.wait(), 2)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 2)
+        sdk.close.assert_awaited_once()
+        self.client.thread_start.assert_not_awaited()
+
     async def test_health(self):
         for cls in (ClaudeCodeRuntime, CodexRuntime):
             self.assertTrue(await cls().health_check())
