@@ -7,7 +7,7 @@ from agent_foundry.config import builtin_runtimes, load_runtime
 from agent_foundry.runtime import AgentError, Request, Runtime, RuntimeRegistry, WireProtocol
 
 
-async def main(agent: Runtime | None = None, *, registry: RuntimeRegistry | None = None) -> int:
+async def main(runtime: Runtime | None = None, *, registry: RuntimeRegistry | None = None) -> int:
     registry = registry or builtin_runtimes()
     parser = argparse.ArgumentParser(description="从标准输入读取脱敏证据并交给 Agent 初诊")
     parser.add_argument("question", help="故障问题")
@@ -21,9 +21,9 @@ async def main(agent: Runtime | None = None, *, registry: RuntimeRegistry | None
     parser.add_argument("--api-key-env", help="密钥环境变量名")
     parser.add_argument("--protocol", choices=list(WireProtocol))
     args = parser.parse_args()
-    if agent is None:
+    if runtime is None:
         try:
-            agent = load_runtime(
+            runtime = load_runtime(
                 args.config,
                 registry=registry,
                 agent=args.agent,
@@ -38,11 +38,11 @@ async def main(agent: Runtime | None = None, *, registry: RuntimeRegistry | None
         except (AgentError, ValueError, OSError) as exc:
             parser.error(str(exc))
     elif any(value is not None for key, value in vars(args).items() if key != "question"):
-        parser.error("已注入 Agent，不能重复指定配置")
+        parser.error("已注入 Runtime，不能重复指定配置")
     question = args.question.strip()
     if not question:
         parser.error("问题不能为空")
-    can_query = bool(agent.servers)
+    can_query = runtime.capabilities.mcp and bool(runtime.servers)
     evidence = "" if can_query and sys.stdin.isatty() else sys.stdin.read().strip()
     if not evidence and not can_query:
         parser.error("请通过标准输入提供脱敏证据")
@@ -53,7 +53,7 @@ async def main(agent: Runtime | None = None, *, registry: RuntimeRegistry | None
         f"问题：{question}\n现场证据：\n{evidence}"
     )
     try:
-        result = await agent.execute(Request(prompt))
+        result = await runtime.execute(Request(prompt))
     except AgentError as exc:
         print(exc, file=sys.stderr)
         return 1

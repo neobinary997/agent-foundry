@@ -1,7 +1,8 @@
 import re
 from dataclasses import dataclass
 from enum import StrEnum
-from urllib.parse import urlsplit
+
+from .endpoint import valid_endpoint
 
 
 class WireProtocol(StrEnum):
@@ -31,16 +32,5 @@ class ModelProvider:
             r"[a-zA-Z_][a-zA-Z0-9_]*", self.api_key_env
         ):
             raise ValueError("请指定密钥的环境变量名")
-        url = urlsplit(self.base_url)
-        loopback = url.hostname in {"localhost", "127.0.0.1", "::1"}
-        if (
-            not url.hostname
-            or url.username is not None
-            or url.query
-            or url.fragment
-            or any(c.isspace() or c == "\\" for c in self.base_url)
-            or not self.base_url.isprintable()
-            or url.port == 0
-            or (url.scheme != "https" and not (loopback and url.scheme == "http"))
-        ):
+        if not valid_endpoint(self.base_url):
             raise ValueError("模型地址须为 HTTPS 或本机回环 HTTP，不能包含凭据、查询或片段")

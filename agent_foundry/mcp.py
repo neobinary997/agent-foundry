@@ -1,15 +1,16 @@
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlsplit
+
+from .endpoint import valid_endpoint
 
 
 @dataclass(frozen=True)
 class StdioServer:
     name: str
     tools: tuple[str, ...]
-    command: str
-    args: tuple[str, ...]
+    command: str = field(repr=False)
+    args: tuple[str, ...] = field(repr=False)
     cwd: Path
 
 
@@ -66,17 +67,7 @@ def load_servers(config: object, root: Path) -> tuple[Server, ...]:
             url = fields.get("url")
             if extra != {"url"} or not isinstance(url, str):
                 raise ValueError(f"MCP {name} 需要 HTTP 地址")
-            parts = urlsplit(url)
-            local = parts.hostname in {"localhost", "127.0.0.1", "::1"}
-            if (
-                not parts.hostname
-                or parts.username is not None
-                or parts.query
-                or parts.fragment
-                or parts.port == 0
-                or any(c.isspace() or c == "\\" for c in url)
-                or not (parts.scheme == "https" or (local and parts.scheme == "http"))
-            ):
+            if not valid_endpoint(url):
                 raise ValueError(f"MCP {name} 仅允许 HTTPS 或回环 HTTP，不允许内嵌凭据")
             servers.append(HttpServer(name, tuple(tools), url))
         else:

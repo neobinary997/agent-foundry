@@ -57,6 +57,8 @@ class Capabilities:
     stream: bool = False
     resume: bool = False
     health_check: bool = False
+    mcp: bool = False
+    skills: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -70,6 +72,10 @@ class Runtime(ABC):
     protocols: ClassVar[frozenset[WireProtocol]] = frozenset()
 
     def __post_init__(self) -> None:
+        if self.servers and not self.capabilities.mcp:
+            raise UnsupportedCapability("当前 Runtime 不支持 MCP")
+        if self.skills and not self.capabilities.skills:
+            raise UnsupportedCapability("当前 Runtime 不支持 Skills")
         if self.provider and self.provider.protocol not in self.protocols:
             raise UnsupportedCapability(
                 f"{type(self).__name__} 不支持 {self.provider.protocol.value} 协议"

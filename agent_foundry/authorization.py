@@ -22,7 +22,19 @@ class CallContext:
 
 
 type Tools = Mapping[str, Set[str]]
-type ResolveGrants = Callable[[CallContext, str], Tools | None]
+
+
+@dataclass(frozen=True)
+class ToolPolicy:
+    platform: Tools
+    declared: Tools
+    principal: Tools
+
+    def effective(self) -> Tools:
+        return _intersection(_intersection(self.platform, self.declared), self.principal)
+
+
+type ResolvePolicy = Callable[[CallContext, str], ToolPolicy | None]
 
 
 def _intersection(left: Tools, right: Tools) -> Tools:
@@ -39,14 +51,11 @@ class Access:
     context: CallContext
     agent_id: str
     _ceiling: Tools
-    _resolve: ResolveGrants
+    _current: Callable[[], Tools]
 
     @property
     def tools(self) -> Tools:
-        grants = self._resolve(self.context, self.agent_id)
-        if grants is None:
-            raise PermissionError("无权使用该 Agent")
-        return _intersection(self._ceiling, grants)
+        return _intersection(self._ceiling, self._current())
 
     def invoke[T, R](
         self, service: str, tool: str, handler: Callable[[CallContext, T], R], target: T
@@ -58,16 +67,19 @@ class Access:
 
 
 class Authorization:
-    def __init__(self, resolve: ResolveGrants) -> None:
+    """Resolve all three grant sources together on each use. None denies Agent access."""
+
+    def __init__(self, resolve: ResolvePolicy) -> None:
         self._resolve = resolve
 
-    def authorize(
-        self, context: CallContext, agent_id: str, platform: Tools, declared: Tools
-    ) -> Access:
+    def authorize(self, context: CallContext, agent_id: str) -> Access:
         if not isinstance(context, CallContext) or not agent_id.strip():
             raise PermissionError("缺少可信调用上下文或 Agent ID")
-        grants = self._resolve(context, agent_id)
-        if grants is None:
-            raise PermissionError("无权使用该 Agent")
-        ceiling = _intersection(_intersection(platform, declared), grants)
-        return Access(context, agent_id, ceiling, self._resolve)
+
+        def current() -> Tools:
+            policy = self._resolve(context, agent_id)
+            if policy is None:
+                raise PermissionError("无权使用该 Agent")
+            return policy.effective()
+
+        return Access(context, agent_id, current(), current)

@@ -27,7 +27,9 @@ class SdkRuntime(Runtime):
 
     @property
     def capabilities(self) -> Capabilities:
-        return Capabilities(stream=True, resume=self.persist, health_check=True)
+        return Capabilities(
+            stream=True, resume=self.persist, health_check=True, mcp=True, skills=True
+        )
 
     async def execute(self, request: Request) -> Result:
         return await self._run(request, None, None)

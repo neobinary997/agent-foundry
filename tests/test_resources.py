@@ -80,6 +80,8 @@ base_url = "https://example.invalid/v1"
         for invalid in (
             provider + provider,
             provider.replace("example", "synthetic@example"),
+            provider.replace("invalid/v1", "invalid:synthetic/v1"),
+            '[servers.demo]\ntransport="http"\nurl="https://example.invalid:synthetic"\ntools=["read"]',
             provider.replace("responses", "synthetic"),
             provider + 'api_key = "synthetic"',
             'providers = "synthetic"',
@@ -105,3 +107,14 @@ base_url = "https://example.invalid/v1"
         self.config.write_text('[skills]\ndirectories=["skills", "skills"]')
         with self.assertRaises(ValueError):
             ResourceCatalog.load(self.config)
+
+    def test_server_summary_omits_command_arguments(self):
+        self.config.write_text("""
+[servers.demo]
+transport = "stdio"
+command = "./synthetic"
+args = ["synthetic"]
+tools = ["read"]
+""")
+        server = ResourceCatalog.load(self.config).server("demo")
+        self.assertNotIn("synthetic", repr(server))

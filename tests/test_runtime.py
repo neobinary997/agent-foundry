@@ -21,7 +21,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     def test_import_without_sdk_packages(self):
         subprocess.run(
-            [sys.executable, "-S", "-c", "import agent_foundry.runtime"],
+            [sys.executable, "-S", "-c", "import agent_foundry.runtime, agent_foundry.config"],
             check=True,
         )
 
@@ -46,3 +46,12 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(protocol, adapter.protocols)
             self.assertTrue(adapter(persist=True).capabilities.resume)
             self.assertTrue(adapter().capabilities.stream)
+
+    def test_runtime_without_extension_support_rejects_config_before_execution(self):
+        from agent_foundry.mcp import HttpServer
+        from agent_foundry.skills import Skill
+
+        with self.assertRaises(UnsupportedCapability):
+            Echo(servers=(HttpServer("one", ("read",), "http://localhost/mcp"),))
+        with self.assertRaises(UnsupportedCapability):
+            Echo(skills=(Skill("demo", "text"),))
