@@ -35,12 +35,12 @@ class Local(BaseHTTPRequestHandler):
 
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["content-length"])))
-        if self.path == "/mcp":
+        if self.path.endswith("/mcp"):
             if "id" not in data:
                 self.send_response(202)
                 self.end_headers()
                 return
-            result = respond(data["method"], data.get("params", {}), self.server.logfile)
+            result = self.mcp(data["method"], data.get("params", {}))
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -48,6 +48,12 @@ class Local(BaseHTTPRequestHandler):
                 json.dumps({"jsonrpc": "2.0", "id": data["id"], "result": result}).encode()
             )
             return
+        self.model(data)
+
+    def mcp(self, method, params):
+        return respond(method, params, self.server.logfile)
+
+    def model(self, data):
         # 记录模型实际收到的内容，不把模拟模型的最终回答当作取证成功的依据。
         if self.server.isolated and (
             "outside-sentinel" in str(data)
@@ -75,6 +81,9 @@ class Local(BaseHTTPRequestHandler):
                 ("pool-check" in str(data), "等待请求数大于零" in str(data), SNAPSHOT in str(data))
             )
             n = len(self.server.steps) - 1
+        self.reply(n)
+
+    def reply(self, n, answer="OK", service="demo"):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -83,7 +92,7 @@ class Local(BaseHTTPRequestHandler):
                 "id": "msg_1",
                 "type": "message",
                 "role": "assistant",
-                "content": [{"type": "output_text", "text": "OK", "annotations": []}],
+                "content": [{"type": "output_text", "text": answer, "annotations": []}],
             }
             stream = [
                 {"type": "response.created", "response": {"id": "resp_1"}},
@@ -114,7 +123,7 @@ class Local(BaseHTTPRequestHandler):
                 {
                     "type": "content_block_delta",
                     "index": 0,
-                    "delta": {"type": "text_delta", "text": "OK"},
+                    "delta": {"type": "text_delta", "text": answer},
                 },
                 {"type": "content_block_stop", "index": 0},
                 {
@@ -139,7 +148,7 @@ class Local(BaseHTTPRequestHandler):
                         "type": "function_call",
                         "id": "fc_2",
                         "call_id": "call_2",
-                        "namespace": "mcp__demo",
+                        "namespace": f"mcp__{service}",
                         "name": "pool_snapshot",
                         "arguments": "{}",
                     }
@@ -149,7 +158,7 @@ class Local(BaseHTTPRequestHandler):
                 stream[1]["content_block"] = {
                     "type": "tool_use",
                     "id": "tool_" + str(n),
-                    "name": self.server.native if n == 0 else "mcp__demo__pool_snapshot",
+                    "name": self.server.native if n == 0 else f"mcp__{service}__pool_snapshot",
                     "input": {},
                 }
                 stream[2]["delta"] = {
@@ -170,16 +179,10 @@ def scope(agent, user, grants):
     return replace(agent, isolation=Isolation(access, "new"))
 
 
-class RuntimeSmoke(unittest.IsolatedAsyncioTestCase):
-    async def test_shared_extensions(self):
-        await self.run_matrix(False)
-
-    async def test_isolated_extensions(self):
-        await self.run_matrix(True)
-
-    def loopback(self):
+class LoopbackCase(unittest.IsolatedAsyncioTestCase):
+    def loopback(self, handler=Local):
         home = self.enterContext(tempfile.TemporaryDirectory())
-        server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), Local))
+        server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), handler))
         self.enterContext(
             patch.dict(
                 os.environ,
@@ -197,6 +200,14 @@ class RuntimeSmoke(unittest.IsolatedAsyncioTestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
         return home, server
+
+
+class RuntimeSmoke(LoopbackCase):
+    async def test_shared_extensions(self):
+        await self.run_matrix(False)
+
+    async def test_isolated_extensions(self):
+        await self.run_matrix(True)
 
     async def test_framework_drives_both_bundled_engines(self):
         home, server = self.loopback()
