@@ -82,7 +82,26 @@ final = await framework.wait(run.id, context)
 record = framework.get_run(run.id, context)
 ```
 
-`list_agents(context)` 只列出已授权的业务 ID。提交返回初始记录，订阅从头回放并跟随新事件，等待和查询共用同一次执行。一次提交新建一个平台会话。当前要求 Runtime 支持流式执行。追问、主动取消及跨重启恢复留待后续任务。
+`list_agents(context)` 只列出已授权的业务 ID。`execute` 新建平台会话，返回初始记录。订阅从头回放并跟随新事件，等待和查询共用同一次执行。Runtime 必须支持流式执行。
+
+以下示例使用已授权、启用 `persist = true` 且支持续聊的定义。启动程序提供可信的 `factory`、`agent_id`、`context` 和私有目录中的数据库路径 `history_path`。第 3 节的离线 CLI 示例仅演示单次调用。
+
+```python
+from agent_foundry.storage import SQLiteRunStore
+
+with SQLiteRunStore(history_path) as store:
+    framework = AgentFramework(factory, store=store)
+    agent = framework.get_agent(agent_id, context)
+    first = await agent.execute("列出已有结果", context)
+    result = await framework.wait(first.id, context)
+    if result.status == "COMPLETED":
+        followup = await agent.resume(first.session_id, "第一项的依据是什么？", context)
+        final = await framework.wait(followup.id, context)
+```
+
+追问沿用平台会话 ID，每次生成独立执行 ID。按原主体、范围、业务 ID、版本、资源和原有授权上限校验，授权收窄、配置变化、旧版本或原生历史缺失时拒绝恢复。共享会话存储的框架也不能同时追问同一会话。
+
+用 `await framework.cancel(run.id, context)` 取消指定执行。重复取消返回原终态。终态可先于底层清理完成，运行中的会话和并发名额在清理结束后才释放。排队取消不启动引擎。
 
 ## 3. 配置和资源装配
 
@@ -230,18 +249,22 @@ CLI 不再自动读取 `agent-foundry.toml`，移除了覆盖配置、供应商�
 
 第一阶段沿用官方 SDK 的推理循环，不引入多 Agent 协作或拆分部署要求。
 
-已实现 [#96](https://github.com/neobinary997/agent-foundry/issues/96)～[#104](https://github.com/neobinary997/agent-foundry/issues/104) 的首条授权执行路径。后续安排见[基座路线图 #93](https://github.com/neobinary997/agent-foundry/issues/93)。
+已按[基座路线图 #93](https://github.com/neobinary997/agent-foundry/issues/93) 实现 #96～#109 的通用执行路径。阶段一验收结果见本节下方。
 
 | 入口 | 当前行为 |
 |---|---|
 | [AgentFactory](../agent_foundry/factory.py) | 按业务 ID 和版本解析定义、资源和 Runtime。校验协议和能力，每次调用重新计算授权。 |
 | [AgentFramework](../agent_foundry/framework.py) | 单个 asyncio 事件循环内提交、订阅、等待和查询。会话绑定主体、范围、版本、引擎、供应商和内部原生映射。权限撤销后拒绝读取，包含执行时工具权限收窄的情况。 |
-| [RunStore](../agent_foundry/runs.py) | 内存保存有序事件和唯一终态，原生 ID 不进入执行记录。默认遮蔽常见凭据字段，应用仍须提供脱敏数据，并可注入领域脱敏函数。记录和会话随进程退出丢失。 |
+| [Scheduler](../agent_foundry/scheduler.py) | 每个框架默认最多同时执行 4 项，另有 64 个排队名额，排队限时 30 秒。队满在创建记录前抛出 `asyncio.QueueFull`。取得名额后单独计算定义中的 `timeout`。 |
+| [RunStore](../agent_foundry/runs.py) | 默认在内存保存有序事件和唯一终态。原生 ID、工具参数和原始工具返回值不写入执行事件。默认遮蔽常见凭据字段，应用仍须提供脱敏数据，并可注入领域脱敏函数。 |
+| [SQLiteRunStore](../agent_foundry/storage.py) | 按需启用，单实例独占本地文件。`persist = false` 的记录仅留在内存。持久化会话的状态、事件与原生映射在同一事务中更新。 |
 | [SDK 适配层](../agent_foundry/sdk.py) | 统一消息、可观测工具及结果、用量和失败事件。工具参数与原始返回值不写入工具事件。未知用量与次数保留为 None。 |
 | [MCP 网关](../agent_foundry/gateway.py) | 隔离模式通过临时回环地址转发到获准的 stdio 或 HTTP 服务。工具发现、调用和返回均复核权限。对象归属仍需可信工具或服务端独立校验。 |
 | [CLI](../agent_foundry/__main__.py) | 按业务 ID 选择已授权的定义，使用统一入口提交并只打印一次最终结果。迁移说明见第 3 节。 |
 
 通过基座运行两个内置 SDK 时，必须显式配置供应商，使用内置程序。每次执行隔离环境和工作目录，持久化目录按主体、范围、Agent、平台会话和资源配置分开。授权的纯文本技能随请求传入，禁用原生文件、命令和网络工具。这些限制依赖当前 SDK 行为，无法替代操作系统对不可信进程的隔离。只连接可信的开发服务。
+
+SQLite 文件应放在可信私有目录，新建权限为 `0600`。数据库未加密，原生映射单独保存，授权通过后才读取。SDK 自己的原生历史另存于隔离目录，恢复时需一并保留。启动时将记录和事件载入内存，适合小规模开发。重启后排队中的执行记为 `CANCELLED`，运行中的记为 `FAILED` 并清除不确定的原生映射，均不自动重试。引擎已执行但写入结果失败时同样禁用该映射。
 
 ### 自动检查与手动联调
 
@@ -249,7 +272,19 @@ CLI 不再自动读取 `agent-foundry.toml`，移除了覆盖配置、供应商�
 
 ### 双 SDK 回归基线
 
-改动引擎、MCP 或 Skills 后，运行 `uv run --locked --offline --no-env-file python -m unittest -v tests.sdk_smoke tests.gateway_smoke` 或手动运行 [SDK smoke](../.github/workflows/sdk-smoke.yml)。使用临时 HOME、模拟凭据和回环服务。原生模式和隔离模式各有 8 组组合，覆盖两个 SDK、两种传输及允许和拒绝。模拟服务记录实际工具调用，拒绝时要求零次。隔离模式另测并发主体、个人扩展、越界读取和网络请求。网关用例验证撤权、并发发现、连接清理和后端变更。另用两份合成定义，通过 AgentFramework 并发驱动两个内置 SDK，验证各自只调用一次模拟模型。
+改动引擎、MCP 或 Skills 后，使用临时 HOME、模拟凭据和回环服务联调。手动运行 [SDK smoke](../.github/workflows/sdk-smoke.yml) 或在仓库根目录执行以下命令。
+
+```sh
+uv run --locked --offline --no-env-file python -m unittest -v \
+  tests.sdk_smoke tests.gateway_smoke tests.lifecycle_smoke tests.persistence_smoke
+```
+
+| 测试模块 | 阶段一结果 | 验证依据 |
+|---|---|---|
+| [sdk_smoke](../tests/sdk_smoke.py) | 3/3 通过 | 保留 #74。原生模式和隔离模式各 8 组，覆盖两个 SDK、两种传输及允许和拒绝。核对实际工具调用、个人扩展隔离、越界读取、网络请求及两份定义并发驱动不同 SDK。 |
+| [gateway_smoke](../tests/gateway_smoke.py) | 4/4 通过 | 核对撤权、并发发现、连接清理和后端变更。 |
+| [lifecycle_smoke](../tests/lifecycle_smoke.py) | 6/6 通过 | #109 在两个 SDK 上分别用同一引擎和模型并发运行两份定义。核对技能、同名工具、流式事件、独立文件和原生历史。拒绝时工具调用为零。跨主体、跨群和撤权后均拒绝访问，取消一方后另一方能继续追问，超时后回环连接关闭。 |
+| [persistence_smoke](../tests/persistence_smoke.py) | 2/2 通过 | #107 对两个 SDK 分别重开 SQLite 并重建框架。核对原执行记录、平台及原生会话 ID，再从模拟模型收到的请求确认首轮输入与工具结果得以恢复。 |
 
 - **版本范围**：已在 macOS ARM64、Python 3.12.13、`openai-codex` 和 `openai-codex-cli-bin` 0.179.0、`claude-agent-sdk` 0.2.200 上通过。升级 SDK 或替换 CLI 后需复验。模拟联调未覆盖真实供应商认证。
 - **隔离与认证**：Codex 启用 MCP 或 Skills 时同时隔离 `CODEX_HOME` 和 `HOME`，不能假定个人目录的登录态可用。临时目录随执行结束清理。使用自定义供应商时通过 `api_key_env` 引用环境变量，Claude Code 要求该变量已设置。仓库中的自定义供应商、MCP 和 Skills 示例默认关闭。
@@ -257,7 +292,37 @@ CLI 不再自动读取 `agent-foundry.toml`，移除了覆盖配置、供应商�
 
 ### 阶段一 · 让基座可独立复用
 
-下一步基于 #104 并行推进[追问 #105](https://github.com/neobinary997/agent-foundry/issues/105)、[执行控制 #106](https://github.com/neobinary997/agent-foundry/issues/106)和 [CLI 接入 #108](https://github.com/neobinary997/agent-foundry/issues/108)。补齐持久化和双引擎并发验证，通过[基座综合验收 #110](https://github.com/neobinary997/agent-foundry/issues/110)后进入第二阶段。
+[基座综合验收 #110](https://github.com/neobinary997/agent-foundry/issues/110) 在本地干净检出 `1c42bcb87a514ff69a3ef6ada9e4097254a7cd32` 上通过。以下结果对应该提交及其 `uv.lock`，不代表远程工单已关闭。除上述版本外，使用 uv 0.12.1、Ruff 0.17.8、mypy 2.5.0、MCP 2.4.0、h11 0.16.0。
+
+```sh
+uv sync --locked --offline
+uv run --locked --offline --no-env-file ruff format --check .
+uv run --locked --offline --no-env-file ruff check .
+uv run --locked --offline --no-env-file mypy
+uv run --locked --offline --no-env-file python -m unittest discover -s tests
+uv run --locked --offline --no-env-file python -S -m examples.offline
+uv run --locked --offline --no-env-file python -S -m agent_foundry --agent uppercase Hello
+printf 'Hello' | uv run --locked --offline --no-env-file python -S -m agent_foundry --agent lowercase -
+```
+
+离线同步使用本机已有的依赖缓存。Ruff 格式检查 54 个文件，Lint 通过，mypy 严格检查通过 24 个源文件。离线测试 108 项、上方双 SDK 联调 15 项全部通过，无失败或跳过。示例依次输出执行事件和终态、`HELLO`、`hello`。执行前后检出目录均干净。
+
+| 任务 | 验收结论 |
+|---|---|
+| #96～#100 | 按业务 ID 和版本组装定义、资源、引擎与授权。协议不兼容、资源缺失、工具越权均在执行前拒绝。 |
+| #101～#104 | 核对双引擎隔离、按序订阅、唯一终态和授权查询。缺失的用量或工具次数保留为 `None`。 |
+| #105～#107 | 首次执行后连续两次追问，三个结果可独立查询。共享会话存储时拒绝并发追问。覆盖旧版本、撤权、排队、取消、超时、跨进程锁、中断写入和重启。禁用持久化或缺少恢复能力时明确拒绝。 |
+| #108～#109 | [合成定义测试](../tests/test_cli.py) 增加第三份定义并为相同 ID 切换兼容引擎，调用接口保持不变。核心无领域分支，CLI 不导入具体 SDK，内置适配器在启动入口注册。双 SDK 联调结果见上表。 |
+
+尚未验证真实供应商认证和计费、真实业务服务、生产部署及多实例调度。当前验收范围为合成开发场景，可进入 #94。
+
+#### Standards
+
+从 `13cbb22` 起的 P1 改动未发现违反仓库明确约定的情况。审查提出 4 项维护性建议，均已处理。离线演示改按可信 ID 处理原始消息，消除了对指令文案和换行数的依赖。超时管理移出隔离配置，两种会话存储只共用索引和并发控制，存储编解码与授权查询也改用明确的名称。
+
+#### Spec
+
+审查发现 5 项行为缺陷和 1 项验收记录缺口。#107 修复了重复打开导致的跨进程锁失效、第三方 Runtime 工具原文进入记录、追问写入失败后仍可恢复旧映射。#105 让共享存储的框架互斥追问。#106 在调用引擎前重新检查期限，并补测了超时回调延迟时引擎抛错的竞态。#109 的矩阵、版本、警告和限制见上文。
 
 ### 阶段二 · 双场景验收
 
