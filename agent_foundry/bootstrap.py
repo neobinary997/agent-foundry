@@ -2,9 +2,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import overload
+from typing import Never, overload
 
 from .channels import IdentitySource, dispatch
+from .framework.agents import AgentService
 from .framework.authorization import CallContext
 from .framework.execution import RuntimeRegistry
 from .framework.interfaces.storage import Storage
@@ -37,6 +38,9 @@ class Application[Host]:
 
     def close(self) -> None:
         self.storage.close()
+
+    def create_agent(self, name: str, context: CallContext) -> Never:
+        AgentService(self.storage).create_agent(name, context)
 
     def dispatch[Message, Result](
         self,
