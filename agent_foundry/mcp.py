@@ -23,16 +23,16 @@ class HttpServer:
 type Server = StdioServer | HttpServer
 
 
+def valid_name(name: str) -> bool:
+    return bool(re.fullmatch(r"[a-zA-Z0-9_-]+", name)) and "__" not in name
+
+
 def load_servers(config: object, root: Path) -> tuple[Server, ...]:
     if not isinstance(config, dict):
         raise ValueError("mcp 必须按服务名配置")
     servers: list[Server] = []
     for name, fields in config.items():
-        if (
-            not re.fullmatch(r"[a-zA-Z0-9_-]+", name)
-            or "__" in name
-            or not isinstance(fields, dict)
-        ):
+        if not valid_name(name) or not isinstance(fields, dict):
             raise ValueError("无效的 MCP 服务名或配置")
         enabled = fields.get("enabled", True)
         if not isinstance(enabled, bool):
@@ -43,10 +43,7 @@ def load_servers(config: object, root: Path) -> tuple[Server, ...]:
         if (
             not isinstance(tools, list)
             or not tools
-            or not all(
-                isinstance(t, str) and re.fullmatch(r"[a-zA-Z0-9_-]+", t) and "__" not in t
-                for t in tools
-            )
+            or not all(isinstance(t, str) and valid_name(t) for t in tools)
         ):
             raise ValueError(f"MCP {name} 需要显式的只读工具白名单")
         extra = fields.keys() - {"enabled", "transport", "tools"}
