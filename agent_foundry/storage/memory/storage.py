@@ -4,10 +4,13 @@ from dataclasses import dataclass, replace
 from threading import Lock
 
 from agent_foundry.framework.audit import AuditedStorage, AuditEvent
+from agent_foundry.framework.authorization import AgentGrant, GrantKey
 from agent_foundry.framework.interfaces.agents import Agent, AgentStore, Draft
+from agent_foundry.framework.interfaces.grants import GrantStore
 from agent_foundry.framework.interfaces.resources import ProviderRevision, ResourceStore
 from agent_foundry.framework.interfaces.storage import AuditStore, Transaction
 
+type _Grants = dict[GrantKey, AgentGrant]
 type _History = dict[str, tuple[ProviderRevision, ...]]
 
 
@@ -18,7 +21,11 @@ class _Definition:
 
 
 class _Transaction:
-    def __init__(self, snapshot: _History, definitions: dict[str, _Definition]) -> None:
+    def __init__(
+        self, snapshot: _History, definitions: dict[str, _Definition], grants: _Grants
+    ) -> None:
+        self._grants = grants
+        self._grant_updates: _Grants = {}
         self._snapshot = snapshot
         self._updates: _History = {}
         self._definitions = definitions
@@ -33,6 +40,22 @@ class _Transaction:
     @property
     def agents(self) -> AgentStore:
         return self
+
+    @property
+    def grants(self) -> GrantStore:
+        return self
+
+    def get_grant(self, key: GrantKey) -> AgentGrant | None:
+        self._check_open()
+        return self._grant_updates.get(key, self._grants.get(key))
+
+    def save_grant(self, grant: AgentGrant) -> None:
+        if self._definition(grant.key.agent_id) is None:
+            raise LookupError("Agent 不存在")
+        previous = self.get_grant(grant.key)
+        if previous is not None and previous.grant_id != grant.grant_id:
+            raise ValueError("同一授权不能更换 ID")
+        self._grant_updates[grant.key] = grant
 
     @property
     def audit(self) -> AuditStore:
@@ -104,6 +127,7 @@ class MemoryStorage(AuditedStorage):
     def __init__(self) -> None:
         self._events: dict[str, AuditEvent] = {}
         self._providers: _History = {}
+        self._grants: _Grants = {}
         self._definitions: dict[str, _Definition] = {}
         self._lock = Lock()
         self._closed = False
@@ -116,6 +140,7 @@ class MemoryStorage(AuditedStorage):
         with self._lock:
             self._closed = True
             self._providers = {}
+            self._grants = {}
             self._definitions = {}
             self._events.clear()
 
@@ -127,7 +152,7 @@ class MemoryStorage(AuditedStorage):
     def transaction(self) -> Iterator[Transaction]:
         with self._lock:
             self._check_open()
-            tx = _Transaction(self._providers, self._definitions)
+            tx = _Transaction(self._providers, self._definitions, self._grants)
         try:
             yield tx
             with self._lock:
@@ -141,13 +166,22 @@ class MemoryStorage(AuditedStorage):
                 for key in tx._agent_updates:
                     if self._definitions.get(key) is not tx._definitions.get(key):
                         raise RuntimeError("Agent 已被并发修改")
+                for grant_key in tx._grant_updates:
+                    if self._grants.get(grant_key) is not tx._grants.get(grant_key):
+                        raise RuntimeError("授权已被并发修改")
                 definitions = self._definitions
                 providers = self._providers
                 if tx._agent_updates:
                     definitions = definitions | tx._agent_updates
                 if tx._updates:
                     providers = providers | tx._updates
+                grants = self._grants
+                if tx._grant_updates:
+                    grants = grants | tx._grant_updates
+                    if len({grant.grant_id for grant in grants.values()}) != len(grants):
+                        raise ValueError("授权 ID 重复")
                 self._events.update(tx._events)
+                self._grants = grants
                 self._definitions = definitions
                 self._providers = providers
         finally:

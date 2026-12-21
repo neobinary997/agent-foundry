@@ -6,6 +6,7 @@ from threading import RLock
 
 from agent_foundry.framework.audit import AuditedStorage, AuditEvent
 from agent_foundry.framework.interfaces.agents import AgentStore
+from agent_foundry.framework.interfaces.grants import GrantStore
 from agent_foundry.framework.interfaces.storage import Transaction
 
 from .audit import SQLiteAudit, restore_event
@@ -22,6 +23,10 @@ class _Transaction:
     @property
     def agents(self) -> AgentStore:
         raise NotImplementedError("SQLite 尚未接入 Agent 存储")
+
+    @property
+    def grants(self) -> GrantStore:
+        raise NotImplementedError("SQLite 尚未接入授权存储")
 
     @property
     def connection(self) -> sqlite3.Connection:

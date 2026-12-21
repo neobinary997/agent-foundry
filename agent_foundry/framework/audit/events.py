@@ -4,10 +4,16 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from uuid import uuid4
 
-from agent_foundry.framework.authorization import CallContext, PrincipalKind
+from agent_foundry.framework.authorization import (
+    AgentAction,
+    AgentGrant,
+    CallContext,
+    PrincipalKind,
+)
 
 
 class AuditAction(StrEnum):
+    AGENT_GRANT = "agent.grant"
     AGENT_CREATE = "agent.create"
     AUDIT_READ = "audit.read"
     PROVIDER_SAVE = "provider.save"
@@ -42,6 +48,9 @@ class AuditEvent:
     reason_code: AuditReason | None = None
     session_id: str | None = None
     run_id: str | None = None
+    grant: InitVar[AgentGrant | None] = field(kw_only=True, default=None)
+    grant_id: str | None = field(init=False, default=None)
+    granted_actions: frozenset[AgentAction] = field(init=False, default=frozenset())
     audit_id: str = field(kw_only=True, default_factory=lambda: uuid4().hex)
     occurred_at: datetime = field(kw_only=True, default_factory=lambda: datetime.now(UTC))
     principal_kind: PrincipalKind = field(init=False)
@@ -49,7 +58,7 @@ class AuditEvent:
     scope: str = field(init=False)
     request_id: str = field(init=False)
 
-    def __post_init__(self, context: CallContext) -> None:
+    def __post_init__(self, context: CallContext, grant: AgentGrant | None) -> None:
         if (self.decision is None) == (self.result is None):
             raise ValueError("每条审计仅记录一次授权决定或操作结果")
         if (
@@ -59,6 +68,18 @@ class AuditEvent:
             or (self.result is not None and not isinstance(self.result, AuditResult))
         ):
             raise ValueError("审计只接受预定义的动作、原因码、决定和结果")
+        if self.action == AuditAction.AGENT_GRANT and self.result == AuditResult.SUCCESS:
+            if (
+                not isinstance(grant, AgentGrant)
+                or grant.key.scope != context.scope
+                or grant.key.agent_id != self.target_id
+            ):
+                raise ValueError("授权成功审计须关联当前范围和 Agent 的授权快照")
+            # 通过稳定的授权 ID 追溯主体，不复制管理请求中的受授主体原文。
+            object.__setattr__(self, "grant_id", grant.grant_id)
+            object.__setattr__(self, "granted_actions", grant.actions)
+        elif grant is not None:
+            raise ValueError("只有授权成功审计可关联授权快照")
         if self.occurred_at.utcoffset() is None:
             raise ValueError("审计时间必须包含时区")
         for identifier in (self.audit_id, self.target_id, self.session_id, self.run_id):

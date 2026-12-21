@@ -27,10 +27,6 @@ class IdentityRejected(PermissionError):
         super().__init__(reason)
 
 
-def _valid_identifier(value: object) -> bool:
-    return isinstance(value, str) and bool(value) and value == value.strip()
-
-
 def resolve_call_context[Host](source: IdentitySource[Host], host_context: Host) -> CallContext:
     request_id = uuid4().hex
     try:
@@ -41,13 +37,13 @@ def resolve_call_context[Host](source: IdentitySource[Host], host_context: Host)
         raise IdentityRejected(request_id, "unauthenticated")
     if not isinstance(identity, TrustedIdentity) or (
         not isinstance(identity.principal_kind, PrincipalKind)
-        or not _valid_identifier(identity.principal_id)
+        or not CallContext.valid_identity_field(identity.principal_id)
     ):
         raise IdentityRejected(request_id, "invalid_principal")
-    if not _valid_identifier(identity.scope):
+    if not CallContext.valid_identity_field(identity.scope):
         raise IdentityRejected(request_id, "invalid_scope")
     if not isinstance(identity.permissions, frozenset) or not all(
-        _valid_identifier(permission) for permission in identity.permissions
+        CallContext.valid_identity_field(permission) for permission in identity.permissions
     ):
         raise IdentityRejected(request_id, "invalid_permissions")
     return CallContext(

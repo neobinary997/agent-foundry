@@ -7,6 +7,7 @@ from typing import overload
 from .channels import IdentitySource, dispatch
 from .framework.agents import AgentService, Draft
 from .framework.authorization import CallContext
+from .framework.authorization.service import GrantService
 from .framework.execution import RuntimeRegistry
 from .framework.interfaces.storage import Storage
 from .framework.resources import ResourceCatalog
@@ -36,6 +37,10 @@ class Application[Host]:
     storage: Storage
     runtimes: RuntimeRegistry
     identity_source: IdentitySource[Host]
+
+    @property
+    def grants(self) -> GrantService:
+        return GrantService(self.storage)
 
     @property
     def resources(self) -> ResourceCatalog:

@@ -14,3 +14,7 @@ class CallContext:
     scope: str
     permissions: frozenset[str]
     request_id: str
+
+    @staticmethod
+    def valid_identity_field(value: object) -> bool:
+        return isinstance(value, str) and bool(value) and value == value.strip()

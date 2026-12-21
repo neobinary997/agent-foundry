@@ -47,6 +47,8 @@ class SQLiteAudit:
 
 
 def append_event(connection: sqlite3.Connection, event: AuditEvent) -> None:
+    if event.grant_id is not None:
+        raise NotImplementedError("SQLite 尚未接入授权快照审计")
     try:
         connection.execute(
             """
