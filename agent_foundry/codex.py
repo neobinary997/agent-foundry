@@ -10,13 +10,20 @@ from openai_codex.generated.v2_all import (
     TurnStatus,
 )
 
-from agent_foundry import AgentError, Event, EventHandler, ProtocolError, Result, WireProtocol
 from agent_foundry.mcp import StdioServer
-from agent_foundry.sdk import SdkAgent, runtime_available
+from agent_foundry.runtime import (
+    AgentError,
+    Event,
+    EventHandler,
+    ProtocolError,
+    Result,
+    WireProtocol,
+)
+from agent_foundry.sdk import SdkRuntime, runtime_available
 from agent_foundry.skills import install_skills
 
 
-class CodexAgent(SdkAgent):
+class CodexRuntime(SdkRuntime):
     protocols = frozenset({WireProtocol.OPENAI_RESPONSES})
 
     async def health_check(self) -> bool:

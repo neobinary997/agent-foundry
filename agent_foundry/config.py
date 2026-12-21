@@ -2,20 +2,26 @@ import math
 import tomllib
 from pathlib import Path
 
-from agent_foundry import Agent, ModelProvider, WireProtocol
-from agent_foundry.claude import ClaudeCodeAgent
-from agent_foundry.codex import CodexAgent
+from agent_foundry.claude import ClaudeCodeRuntime
+from agent_foundry.codex import CodexRuntime
 from agent_foundry.mcp import load_servers
-from agent_foundry.sdk import SdkAgent
+from agent_foundry.runtime import ModelProvider, Runtime, RuntimeRegistry, WireProtocol
 from agent_foundry.skills import load_skills
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "agent-foundry.toml"
-AGENTS: dict[str, type[Agent]] = {"codex": CodexAgent, "claude": ClaudeCodeAgent}
 
 
-def load_agent(
+def builtin_runtimes() -> RuntimeRegistry:
+    registry = RuntimeRegistry()
+    registry.register("codex", CodexRuntime)
+    registry.register("claude", ClaudeCodeRuntime)
+    return registry
+
+
+def load_runtime(
     path: Path | None = None,
     *,
+    registry: RuntimeRegistry | None = None,
     agent: str | None = None,
     timeout: float | None = None,
     persist: bool | None = None,
@@ -24,7 +30,7 @@ def load_agent(
     base_url: str | None = None,
     api_key_env: str | None = None,
     protocol: str | None = None,
-) -> Agent:
+) -> Runtime:
     """按内置默认值、TOML、显式参数的顺序合并配置。"""
     config: dict[str, object] = {}
     if path is not None or DEFAULT_CONFIG.is_file():
@@ -33,9 +39,10 @@ def load_agent(
     if config.keys() - {"agent", "timeout", "persist", "providers", "mcp", "skills"}:
         raise ValueError("存在未知的顶层配置项")
     name = agent if agent is not None else config.get("agent", "codex")
-    if not isinstance(name, str) or name not in AGENTS:
-        raise ValueError("不支持的 Agent")
-    adapter = AGENTS[name]
+    if not isinstance(name, str):
+        raise ValueError("Runtime 名称必须是字符串")
+    registry = registry or builtin_runtimes()
+    adapter = registry.get(name)
     seconds = timeout if timeout is not None else config.get("timeout", 120)
     if (
         isinstance(seconds, bool)
@@ -49,8 +56,8 @@ def load_agent(
         raise ValueError("persist 必须是布尔值")
 
     providers = config.get("providers", {})
-    if not isinstance(providers, dict) or providers.keys() - AGENTS.keys():
-        raise ValueError("providers 必须按已注册的 Agent 名称配置")
+    if not isinstance(providers, dict) or providers.keys() - set(registry.names):
+        raise ValueError("providers 必须按已注册的 Runtime 名称配置")
     fields = providers.get(name, {})
     overrides = {
         "name": provider,
@@ -84,13 +91,11 @@ def load_agent(
             fields.get("api_key_env"),
             WireProtocol(fields["protocol"]),
         )
-    if issubclass(adapter, SdkAgent):
-        root = (path or DEFAULT_CONFIG).resolve().parent
-        return adapter(
-            provider=selected,
-            timeout=seconds,
-            persist=save,
-            servers=load_servers(config.get("mcp", {}), root),
-            skills=load_skills(config.get("skills", {}), root),
-        )
-    return adapter(provider=selected)
+    root = (path or DEFAULT_CONFIG).resolve().parent
+    return adapter(
+        provider=selected,
+        timeout=seconds,
+        persist=save,
+        servers=load_servers(config.get("mcp", {}), root),
+        skills=load_skills(config.get("skills", {}), root),
+    )

@@ -7,8 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
-from agent_foundry import (
-    Agent,
+from agent_foundry.runtime import (
     AgentError,
     AgentTimeout,
     Capabilities,
@@ -17,19 +16,14 @@ from agent_foundry import (
     ProtocolError,
     Request,
     Result,
+    Runtime,
     UnsupportedCapability,
 )
-from agent_foundry.mcp import Server
-from agent_foundry.skills import Skill
 
 
 @dataclass(frozen=True)
-class SdkAgent(Agent):
+class SdkRuntime(Runtime):
     executable: str | None = None
-    timeout: float = 120
-    persist: bool = False
-    servers: tuple[Server, ...] = ()
-    skills: tuple[Skill, ...] = ()
 
     @property
     def capabilities(self) -> Capabilities:
@@ -42,11 +36,11 @@ class SdkAgent(Agent):
         return await self._run(request, emit, None)
 
     async def resume(
-        self, session_id: str, request: Request, emit: EventHandler | None = None
+        self, native_session_id: str, request: Request, emit: EventHandler | None = None
     ) -> Result:
         if not self.persist:
             raise UnsupportedCapability("恢复会话需要开启 persist")
-        return await self._run(request, emit, session_uuid(session_id))
+        return await self._run(request, emit, session_uuid(native_session_id))
 
     # 适配器负责启动 SDK 并转发 started 和 message，完成事件由共享层统一发送。
     @abstractmethod
@@ -70,7 +64,7 @@ class SdkAgent(Agent):
         if not text:
             raise ProtocolError("Agent 未返回有效结果")
         # 临时会话也可能收到 SDK 返回的编号，只有持久化会话才能交给调用方续用。
-        thread = session_uuid(result.session_id) if self.persist else None
+        thread = session_uuid(result.native_session_id) if self.persist else None
         if session and session != thread:
             raise ProtocolError("Agent 会话不匹配")
         notify(Event("completed", text))

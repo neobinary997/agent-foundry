@@ -9,7 +9,9 @@ from openai_codex import ApprovalMode, CodexError, Sandbox
 from openai_codex.generated.v2_all import ItemCompletedNotification, TurnCompletedNotification
 from openai_codex.models import Notification
 
-from agent_foundry import (
+from agent_foundry.claude import ClaudeCodeRuntime
+from agent_foundry.codex import CodexRuntime
+from agent_foundry.runtime import (
     AgentError,
     AgentTimeout,
     ModelProvider,
@@ -19,8 +21,6 @@ from agent_foundry import (
     UnsupportedCapability,
     WireProtocol,
 )
-from agent_foundry.claude import ClaudeCodeAgent
-from agent_foundry.codex import CodexAgent
 
 SESSION = "0199a213-81c0-7800-8aa1-bbab2a035a53"
 TASK = Request("任务")
@@ -69,7 +69,7 @@ class SdkTests(unittest.IsolatedAsyncioTestCase):
         self.query = self.enterContext(patch("agent_foundry.claude.query", side_effect=messages))
 
     async def test_defaults(self):
-        for agent in (CodexAgent(), ClaudeCodeAgent()):
+        for agent in (CodexRuntime(), ClaudeCodeRuntime()):
             received = []
             self.assertEqual(await agent.stream(TASK, received.append), Result("回答"))
             self.assertEqual([e.kind for e in received], ["started", "message", "completed"])
@@ -86,7 +86,7 @@ class SdkTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(options.env)
 
     async def test_codex_provider(self):
-        agent = CodexAgent(
+        agent = CodexRuntime(
             provider=ModelProvider("demo", "model-a", "https://example.invalid", "TEST_KEY"),
             persist=True,
         )
@@ -115,7 +115,7 @@ class SdkTests(unittest.IsolatedAsyncioTestCase):
             "TEST_KEY",
             WireProtocol.ANTHROPIC_MESSAGES,
         )
-        agent = ClaudeCodeAgent(provider=provider, persist=True)
+        agent = ClaudeCodeRuntime(provider=provider, persist=True)
         self.assertEqual(await agent.execute(TASK), Result("回答", SESSION))
         self.assertEqual(await agent.resume(SESSION, TASK), Result("回答", SESSION))
         options = self.query.call_args.kwargs["options"]
@@ -129,7 +129,7 @@ class SdkTests(unittest.IsolatedAsyncioTestCase):
             await agent.execute(TASK)
 
     async def test_session_boundaries(self):
-        for agent in (CodexAgent(persist=True), ClaudeCodeAgent(persist=True)):
+        for agent in (CodexRuntime(persist=True), ClaudeCodeRuntime(persist=True)):
             for value in ["--last", "00000000-0000-0000-0000-000000000000"]:
                 with self.assertRaises(ProtocolError):
                     await agent.resume(value, TASK)
@@ -137,7 +137,7 @@ class SdkTests(unittest.IsolatedAsyncioTestCase):
     async def test_sdk_errors(self):
         self.client.thread_start.side_effect = CodexError("private")
         self.query.side_effect = ClaudeSDKError("private")
-        for agent in [CodexAgent(), ClaudeCodeAgent()]:
+        for agent in [CodexRuntime(), ClaudeCodeRuntime()]:
             with self.assertRaises(AgentError) as caught:
                 await agent.execute(TASK)
             self.assertNotIn("private", str(caught.exception))
@@ -146,7 +146,7 @@ class SdkTests(unittest.IsolatedAsyncioTestCase):
         for status in ("failed", None):
             self.turn.stream.side_effect = lambda status=status: events(status)
             with self.assertRaises(AgentError):
-                await CodexAgent().execute(TASK)
+                await CodexRuntime().execute(TASK)
 
     async def test_cancel_and_timeout(self):
         ready = asyncio.Event()
@@ -156,17 +156,17 @@ class SdkTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.Event().wait()
 
         self.thread.turn.side_effect = block
-        task = asyncio.create_task(CodexAgent().execute(TASK))
+        task = asyncio.create_task(CodexRuntime().execute(TASK))
         await asyncio.wait_for(ready.wait(), 2)
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await task
         self.codex.return_value.__aexit__.assert_awaited_once()
         with self.assertRaises(AgentTimeout):
-            await CodexAgent(timeout=0.05).execute(TASK)
+            await CodexRuntime(timeout=0.05).execute(TASK)
 
     async def test_health(self):
-        for cls in (ClaudeCodeAgent, CodexAgent):
+        for cls in (ClaudeCodeRuntime, CodexRuntime):
             self.assertTrue(await cls().health_check())
             self.assertFalse(await cls(executable="/missing/agent_foundry").health_check())
 
@@ -180,5 +180,13 @@ class SdkTests(unittest.IsolatedAsyncioTestCase):
         for stream in (failed, truncated):
             self.query.side_effect = stream
             with self.assertRaises(AgentError) as caught:
-                await ClaudeCodeAgent().execute(TASK)
+                await ClaudeCodeRuntime().execute(TASK)
             self.assertNotIn("private", str(caught.exception))
+
+    async def test_empty_final_result_is_rejected(self):
+        async def empty(*, prompt, options):
+            yield ResultMessage("success", 1, 1, False, 1, SESSION, result="   ")
+
+        self.query.side_effect = empty
+        with self.assertRaises(ProtocolError):
+            await ClaudeCodeRuntime().execute(TASK)

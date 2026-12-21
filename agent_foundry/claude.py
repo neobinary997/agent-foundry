@@ -12,13 +12,20 @@ from claude_agent_sdk import (
 )
 from claude_agent_sdk.types import McpServerConfig
 
-from agent_foundry import AgentError, Event, EventHandler, ProtocolError, Result, WireProtocol
 from agent_foundry.mcp import StdioServer
-from agent_foundry.sdk import SdkAgent, runtime_available
+from agent_foundry.runtime import (
+    AgentError,
+    Event,
+    EventHandler,
+    ProtocolError,
+    Result,
+    WireProtocol,
+)
+from agent_foundry.sdk import SdkRuntime, runtime_available
 from agent_foundry.skills import install_skills
 
 
-class ClaudeCodeAgent(SdkAgent):
+class ClaudeCodeRuntime(SdkRuntime):
     protocols = frozenset({WireProtocol.ANTHROPIC_MESSAGES})
 
     async def health_check(self) -> bool:

@@ -2,10 +2,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agent_foundry import UnsupportedCapability, WireProtocol
-from agent_foundry.claude import ClaudeCodeAgent
-from agent_foundry.codex import CodexAgent
-from agent_foundry.config import load_agent
+from agent_foundry.claude import ClaudeCodeRuntime
+from agent_foundry.codex import CodexRuntime
+from agent_foundry.config import load_runtime
+from agent_foundry.runtime import UnsupportedCapability, WireProtocol
 
 
 class ConfigTests(unittest.TestCase):
@@ -28,29 +28,29 @@ api_key_env = "OTHER_KEY"
 """)
 
     def test_agent_selection(self):
-        agent = load_agent(self.path)
-        self.assertIsInstance(agent, ClaudeCodeAgent)
+        agent = load_runtime(self.path)
+        self.assertIsInstance(agent, ClaudeCodeRuntime)
         self.assertTrue(agent.persist)
         self.assertEqual(agent.timeout, 30)
         self.assertEqual(agent.provider.protocol, WireProtocol.ANTHROPIC_MESSAGES)
-        other = load_agent(self.path, agent="codex", timeout=5, persist=False, model="custom")
-        self.assertIsInstance(other, CodexAgent)
+        other = load_runtime(self.path, agent="codex", timeout=5, persist=False, model="custom")
+        self.assertIsInstance(other, CodexRuntime)
         self.assertFalse(other.persist)
         self.assertEqual(other.timeout, 5)
         self.assertEqual(other.provider.model, "custom")
         self.assertEqual(other.provider.api_key_env, "TEST_KEY")
 
     def test_endpoint_change(self):
-        agent = load_agent(self.path, agent="codex", base_url="https://other.invalid")
+        agent = load_runtime(self.path, agent="codex", base_url="https://other.invalid")
         self.assertIsNone(agent.provider.api_key_env)
 
     def test_invalid_config(self):
         with self.assertRaises(UnsupportedCapability):
-            load_agent(self.path, protocol="responses")
+            load_runtime(self.path, protocol="responses")
         for invalid in ["timeout = -1", 'persist = "false"', "[providers.codex]", "unknown = true"]:
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 self.path.write_text(invalid)
-                load_agent(self.path)
+                load_runtime(self.path)
 
     def test_shared_extensions(self):
         skill = self.path.parent / "skills" / "pool-check"
@@ -71,8 +71,8 @@ tools=["query"]
 [mcp.off]
 enabled=false
 """)
-        first = load_agent(self.path, agent="codex")
-        second = load_agent(self.path, agent="claude")
+        first = load_runtime(self.path, agent="codex")
+        second = load_runtime(self.path, agent="claude")
         self.assertEqual(first.skills, second.skills)
         self.assertEqual(first.servers, second.servers)
         self.assertEqual(first.skills[0].name, "pool-check")
@@ -88,7 +88,7 @@ enabled=false
         ]:
             self.path.write_text("[mcp.demo]\n" + fields)
             with self.subTest(fields=fields), self.assertRaises(ValueError):
-                load_agent(self.path)
+                load_runtime(self.path)
 
     def test_skills_reject_duplicates_and_invalid_metadata(self):
         folder = self.path.parent / "skills" / "demo"
@@ -101,4 +101,4 @@ enabled=false
             self.path.write_text(f"[skills]\ndirectories={directories}")
             (folder / "SKILL.md").write_text(f"---\n{metadata}\ndescription: check\n---\ncheck")
             with self.assertRaises(ValueError):
-                load_agent(self.path)
+                load_runtime(self.path)

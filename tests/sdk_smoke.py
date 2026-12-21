@@ -11,8 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from agent_foundry import Request
-from agent_foundry.config import load_agent
+from agent_foundry.config import load_runtime
+from agent_foundry.runtime import Request
 from tests.demo_mcp import SNAPSHOT, respond
 
 
@@ -172,7 +172,7 @@ tools = ["{tool}"]
                 for name in ("codex", "claude"):
                     with self.subTest(agent=name, transport=transport, allowed=allowed):
                         server.steps = []
-                        agent = load_agent(
+                        agent = load_runtime(
                             path,
                             agent=name,
                             provider="demo",
