@@ -1,0 +1,96 @@
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+from agent_foundry.framework.audit import (
+    AuditAction,
+    AuditDecision,
+    AuditEvent,
+    AuditReason,
+    AuditResult,
+    record_audit,
+)
+from agent_foundry.framework.authorization import CallContext
+from agent_foundry.framework.interfaces.resources import (
+    ProviderConfig,
+    ProviderRevision,
+    ResourceStore,
+)
+from agent_foundry.framework.interfaces.storage import Storage
+
+from .providers import InvalidConfig, config_digest, validate_provider
+
+
+class ResourceCatalog:
+    def __init__(self, storage: Storage) -> None:
+        self._storage = storage
+
+    @contextmanager
+    def _operation(
+        self, context: CallContext, action: AuditAction, resource_id: str
+    ) -> Iterator[ResourceStore]:
+        allowed = "resource.manage" in context.permissions
+        valid_id = isinstance(resource_id, str) and re.fullmatch(r"[a-zA-Z0-9_.:-]+", resource_id)
+        target = resource_id if valid_id else "providers"
+        record_audit(
+            self._storage.transaction,
+            AuditEvent(
+                context,
+                action,
+                target,
+                decision=AuditDecision.ALLOW if allowed else AuditDecision.DENY,
+                reason_code=None if allowed else AuditReason.PERMISSION_DENIED,
+            ),
+        )
+        if not allowed:
+            raise PermissionError("缺少 resource.manage 权限")
+        try:
+            if not valid_id:
+                raise InvalidConfig("模型服务标识无效")
+            with self._storage.transaction() as tx:
+                yield tx.resources
+                tx.audit.append(AuditEvent(context, action, target, result=AuditResult.SUCCESS))
+        except Exception as error:
+            match error:
+                case InvalidConfig():
+                    reason = AuditReason.INVALID_CONFIG
+                case LookupError():
+                    reason = AuditReason.NOT_FOUND
+                case PermissionError():
+                    reason = AuditReason.PERMISSION_DENIED
+                case _:
+                    reason = AuditReason.STORAGE_FAILURE
+            record_audit(
+                self._storage.transaction,
+                AuditEvent(context, action, target, result=AuditResult.FAILURE, reason_code=reason),
+            )
+            raise
+
+    def save_provider(
+        self, context: CallContext, resource_id: str, name: str, config: ProviderConfig
+    ) -> ProviderRevision:
+        with self._operation(context, AuditAction.PROVIDER_SAVE, resource_id) as resources:
+            validate_provider(name, config)
+            latest = resources.latest_provider(context.scope, resource_id)
+            provider = ProviderRevision(
+                scope=context.scope,
+                resource_id=resource_id,
+                revision=1 if latest is None else latest.revision + 1,
+                name=name,
+                config=config,
+                digest=config_digest(config),
+                enabled=latest.enabled if latest is not None else True,
+            )
+            resources.append_provider(provider)
+            return provider
+
+    def get_provider(
+        self, context: CallContext, resource_id: str, revision: int
+    ) -> ProviderRevision:
+        with self._operation(context, AuditAction.PROVIDER_READ, resource_id) as resources:
+            if type(revision) is not int or not 1 <= revision < 2**63:
+                raise InvalidConfig("模型服务修订号须为 64 位有符号正整数")
+            provider = resources.get_provider(context.scope, resource_id, revision)
+            if provider is None:
+                raise LookupError("模型服务修订不存在")
+            return provider

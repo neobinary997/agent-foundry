@@ -4,8 +4,9 @@ from agent_foundry.framework.audit import AuditEvent
 from agent_foundry.framework.authorization import CallContext, PrincipalKind
 
 from .audit import AUDIT_SCHEMA, append_event
+from .resources import RESOURCE_SCHEMA
 
-_SCHEMA = {name: sql.strip() for name, sql in AUDIT_SCHEMA.items()}
+_SCHEMA = {name: sql.strip() for name, sql in (AUDIT_SCHEMA | RESOURCE_SCHEMA).items()}
 
 
 class SQLiteInitializationError(RuntimeError):

@@ -9,6 +9,7 @@ from .framework.agents import AgentService
 from .framework.authorization import CallContext
 from .framework.execution import RuntimeRegistry
 from .framework.interfaces.storage import Storage
+from .framework.resources import ResourceCatalog
 from .runtimes.simulated import SimulatedRuntime
 from .storage.memory import MemoryStorage
 from .storage.sqlite import SQLiteInitializationError, SQLiteStorage
@@ -35,6 +36,10 @@ class Application[Host]:
     storage: Storage
     runtimes: RuntimeRegistry
     identity_source: IdentitySource[Host]
+
+    @property
+    def resources(self) -> ResourceCatalog:
+        return ResourceCatalog(self.storage)
 
     def close(self) -> None:
         self.storage.close()

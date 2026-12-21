@@ -3,6 +3,7 @@ from typing import Protocol
 
 from agent_foundry.framework.audit import AuditEvent
 from agent_foundry.framework.authorization import CallContext
+from agent_foundry.framework.interfaces.resources import ResourceStore
 
 
 class AuditStore(Protocol):
@@ -12,6 +13,9 @@ class AuditStore(Protocol):
 class Transaction(Protocol):
     @property
     def audit(self) -> AuditStore: ...
+
+    @property
+    def resources(self) -> ResourceStore: ...
 
 
 class Storage(Protocol):

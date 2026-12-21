@@ -10,6 +10,8 @@ from agent_foundry.framework.authorization import CallContext, PrincipalKind
 class AuditAction(StrEnum):
     AGENT_CREATE = "agent.create"
     AUDIT_READ = "audit.read"
+    PROVIDER_SAVE = "provider.save"
+    PROVIDER_READ = "provider.read"
 
 
 class AuditDecision(StrEnum):
@@ -25,7 +27,9 @@ class AuditResult(StrEnum):
 
 class AuditReason(StrEnum):
     PERMISSION_DENIED = "permission_denied"
+    INVALID_CONFIG = "invalid_config"
     STORAGE_FAILURE = "storage_failure"
+    NOT_FOUND = "not_found"
 
 
 @dataclass(frozen=True, slots=True)

@@ -8,6 +8,7 @@ from agent_foundry.framework.audit import AuditedStorage, AuditEvent
 from agent_foundry.framework.interfaces.storage import Transaction
 
 from .audit import SQLiteAudit, restore_event
+from .resources import SQLiteResources
 from .schema import SQLiteInitializationError, initialize
 
 
@@ -15,6 +16,7 @@ class _Transaction:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection: sqlite3.Connection | None = connection
         self.audit = SQLiteAudit(self)
+        self.resources = SQLiteResources(self)
 
     @property
     def connection(self) -> sqlite3.Connection:
