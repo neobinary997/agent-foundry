@@ -207,7 +207,7 @@ orders = ["get_order", "get_order_history"]
 
 ## 6. 当前实现与迁移路线
 
-当前仓库已经具备执行引擎接入的雏形。下表对应本次规划时的工作树，包含尚未提交的 MCP 和 Skills 改动。
+当前仓库已接入两种执行引擎，支持共享 MCP 和 Skills。业务 Agent 与平台会话接口仍待实现。
 
 | 现有位置 | 已有能力与缺口 | 迁移方向 |
 |---|---|---|
@@ -217,9 +217,17 @@ orders = ["get_order", "get_order_history"]
 | [MCP](../agent_foundry/mcp.py) 与 [Skills](../agent_foundry/skills.py) | 当前使用全局资源列表。两个 SDK 已用本机模拟模型验证同一技能及工具 | 保留传输和加载逻辑，增加按 Agent 绑定与按主体收窄权限。 |
 | [CLI](../agent_foundry/__main__.py) | 运维问题、证据输入与初诊指令写在入口中 | CLI 负责路由与呈现，业务指令和证据规则归 SRE 应用。 |
 
+### 双 SDK 回归基线
+
+按 [AGENTS.md](../AGENTS.md) 同步锁定依赖并完成离线检查后，在仓库根目录显式运行 `uv run --locked --no-env-file python -m unittest tests.sdk_smoke`。该测试使用临时 HOME、模拟凭据和本机回环服务，不需要个人配置或真实模型。一个测试包含 8 组子测试，覆盖 Codex 和 Claude Code、stdio 和 Streamable HTTP、允许和拒绝。两端都应读到 `pool-check` 正文，只有获准时模拟模型才能收到 `pool_snapshot` 数据。
+
+- **版本范围**：已在 macOS ARM64、Python 3.12.13、`openai-codex` 和 `openai-codex-cli-bin` 0.179.0、`claude-agent-sdk` 0.2.200 上通过。升级 SDK 或替换 CLI 后需复验。模拟联调未覆盖真实供应商认证。
+- **隔离与认证**：Codex 启用 MCP 或 Skills 时同时隔离 `CODEX_HOME` 和 `HOME`，不能假定个人目录的登录态可用。临时目录随执行结束清理。使用自定义供应商时通过 `api_key_env` 引用环境变量，Claude Code 要求该变量已设置。仓库中的自定义供应商、MCP 和 Skills 示例默认关闭。
+- **已知警告**：Codex SDK 退出时可能出现 `ResourceWarning: unclosed file`，资源跟踪指向 `openai_codex/client.py` 创建的子进程标准输出和错误管道。Claude Code 可能提示 `unrecognized_model`，测试模型名为 `demo`。两者均未导致本次断言失败。若嵌套沙箱报 `sandbox_apply: Operation not permitted`，应在允许 Codex 创建沙箱的开发环境复验。
+
 ### 阶段一 · 让基座可独立复用
 
-1. 固化 [#74](https://github.com/neobinary997/agent-foundry/issues/74) 的双 SDK 回归基线。区分现有 Runtime 和未来业务 Agent，确保现有单助手调用有迁移路径。
+1. 基于 [#74](https://github.com/neobinary997/agent-foundry/issues/74) 的双 SDK 回归基线，区分现有 Runtime 和未来业务 Agent，确保现有单助手调用有迁移路径。
 2. 建立公共资源注册、定义加载与工厂，支持同一进程内按 ID 获取多个业务 Agent。定义与实例组装不依赖 HTTP、飞书或数据库。
 3. 增加可信调用上下文、会话映射、执行事件、超时与取消，验证并发隔离。补齐最小持久化，验证重启后查记录和恢复受权会话。
 
