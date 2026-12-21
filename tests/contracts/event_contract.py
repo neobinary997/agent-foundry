@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from unittest.mock import patch
 
+from agent_foundry.applications import Handler
 from agent_foundry.framework.authorization import AgentAction, PrincipalKind
 from agent_foundry.framework.interfaces.storage import Transaction
 from agent_foundry.runtimes.simulated import SimulationPause, SimulationPlan
@@ -215,3 +216,12 @@ class EventContract(SubmissionFixture):
             self.assertRaises(PermissionError),
         ):
             await anext(stream)
+
+    async def test_custom_verification_does_not_publish_unchecked_text(self) -> None:
+        self.app.handlers.register("report", Handler(str, lambda _: "摘要"))
+        draft = self.app.save_draft(self.draft, {"application_revision": "report"}, self.user)
+        self.runtime.enqueue(SimulationPlan(chunks=("内部材料",), reply="内部材料"))
+        run = await self.app.get_draft_agent(draft, self.user).execute("报告", self.user)
+        events = [e async for e in self.app.events(run.id, self.user)]
+        self.assertEqual([e.text for e in events if e.kind == "DELTA"], [None])
+        self.assertEqual((await self.app.wait(run.id, self.user)).reply, "摘要")

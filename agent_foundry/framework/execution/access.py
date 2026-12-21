@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from agent_foundry.framework.audit import (
@@ -98,24 +100,14 @@ class RunAccess:
             raise RunDenied("执行访问权限已失效")
         return run
 
-    def read_event(self, sequence: int, *, opening: bool) -> tuple[RunEvent | None, bool]:
+    @contextmanager
+    def _reading(self, *, audit_success: bool = True) -> Iterator[tuple[Transaction, Run]]:
         try:
             with self.storage.transaction() as tx:
                 run = self.recheck(tx)
-                event = tx.runs.get_event(self.run_id, sequence)
-                if opening:
-                    append_audit(
-                        tx,
-                        AuditEvent(
-                            self.context,
-                            self.action,
-                            self.run_id,
-                            result=AuditResult.SUCCESS,
-                            run_id=self.run_id,
-                            session_id=run.session_id,
-                        ),
-                    )
-            return event, run.ended_at is not None
+                yield tx, run
+                if audit_success:
+                    self._record_read(tx, run)
         except (RunDenied, SubmissionDenied):
             self.failure(AuditReason.PERMISSION_DENIED)
             raise
@@ -123,37 +115,35 @@ class RunAccess:
             self.failure(AuditReason.STORAGE_FAILURE)
             raise
 
+    def _record_read(self, tx: Transaction, run: Run) -> None:
+        append_audit(
+            tx,
+            AuditEvent(
+                self.context,
+                self.action,
+                self.run_id,
+                result=AuditResult.SUCCESS,
+                run_id=self.run_id,
+                session_id=run.session_id,
+            ),
+        )
+
+    def read_event(self, sequence: int, *, opening: bool) -> tuple[RunEvent | None, bool]:
+        with self._reading(audit_success=opening) as (tx, run):
+            return tx.runs.get_event(self.run_id, sequence), run.ended_at is not None
+
     def read(self) -> RunView:
-        try:
-            with self.storage.transaction() as tx:
-                run = self.recheck(tx)
-                if self.action == AuditAction.RUN_WAIT and run.ended_at is None:
-                    raise RunInterrupted("执行中断，请核对已提交状态")
-                reply = next(
-                    (
-                        m.body
-                        for m in tx.sessions.list_messages()
-                        if m.run_id == self.run_id and m.role == "assistant"
-                    ),
-                    None,
-                )
-                append_audit(
-                    tx,
-                    AuditEvent(
-                        self.context,
-                        self.action,
-                        self.run_id,
-                        result=AuditResult.SUCCESS,
-                        run_id=self.run_id,
-                        session_id=run.session_id,
-                    ),
-                )
-        except (RunDenied, SubmissionDenied):
-            self.failure(AuditReason.PERMISSION_DENIED)
-            raise
-        except Exception:
-            self.failure(AuditReason.STORAGE_FAILURE)
-            raise
+        with self._reading() as (tx, run):
+            if self.action == AuditAction.RUN_WAIT and run.ended_at is None:
+                raise RunInterrupted("执行中断，请核对已提交状态")
+            reply = next(
+                (
+                    m.body
+                    for m in tx.sessions.list_messages()
+                    if m.run_id == self.run_id and m.role == "assistant"
+                ),
+                None,
+            )
         return RunView(
             run.run_id,
             run.session_id,

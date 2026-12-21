@@ -10,6 +10,7 @@ from agent_foundry.framework.audit import (
     append_audit,
 )
 from agent_foundry.framework.authorization import CallContext
+from agent_foundry.framework.interfaces.agents import DEFAULT_APPLICATION_REVISION
 from agent_foundry.framework.interfaces.runtime import Event, Request, Runtime
 from agent_foundry.framework.interfaces.storage import Storage
 from agent_foundry.framework.interfaces.submission import RecoveryMapping
@@ -46,10 +47,12 @@ async def _invoke(
     except Exception:
         return _Outcome(AuditReason.STORAGE_FAILURE)
 
+    # 自定义应用只核验最终回复，不能把未经核验的片段作为正文交付。
+    stream_text = retain_messages and request.application_revision == DEFAULT_APPLICATION_REVISION
     redactor = StreamRedactor()
 
     async def emit(event: Event) -> None:
-        text = redactor.fragment(event.text) if retain_messages else None
+        text = redactor.fragment(event.text) if stream_text else None
         try:
             with access.storage.transaction() as tx:
                 tx.runs.append_fragment(request.run_id, datetime.now(UTC), text)

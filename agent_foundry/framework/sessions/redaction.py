@@ -71,6 +71,12 @@ class StreamRedactor:
             return None
         start = len(self._prefix)
         self._prefix += text
+        # 普通片段无需重扫整轮；跨片段的 Bearer 前缀最多占用前六个字符。
+        if (
+            not any(c in text for c in ":=：\N{FULLWIDTH EQUALS SIGN}-")
+            and "bearer" not in self._prefix[max(0, start - 6) :].lower()
+        ):
+            return text
         field = _FIELD.search(self._prefix)
         if field is None:
             return text

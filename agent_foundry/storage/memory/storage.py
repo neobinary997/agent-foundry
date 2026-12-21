@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from threading import Lock
 from uuid import uuid4
@@ -45,7 +45,6 @@ class _Transition:
     before: Run
     after: Run
     at: datetime
-    fragment: RunEvent | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,8 +59,18 @@ class _Records:
     sessions: tuple[Session, ...] = ()
     runs: tuple[Run, ...] = ()
     messages: tuple[Message, ...] = ()
-    events: tuple[RunEvent, ...] = ()
+    events: dict[str, tuple[RunEvent, ...]] = field(default_factory=dict)
     mappings: tuple[RecoveryMapping, ...] = ()
+
+    def append(self, event: RunEvent) -> "_Records":
+        previous = self.events.get(event.run_id, ())
+        if event.sequence != len(previous) + 1:
+            raise RuntimeError("执行事件序号冲突")
+        if event.kind == "DELTA" and (
+            not previous or previous[-1].kind not in ("RUNNING", "DELTA")
+        ):
+            raise RuntimeError("执行未运行")
+        return replace(self, events=self.events | {event.run_id: (*previous, event)})
 
     def advance(self, change: _Transition) -> "_Records":
         before, after = change.before, change.after
@@ -70,14 +79,10 @@ class _Records:
         session = next(s for s in self.sessions if s.session_id == before.session_id)
         if session.active_run_id != before.run_id:
             raise RuntimeError("执行未占用会话")
-        sequence = 1 + sum(e.run_id == after.run_id for e in self.events)
-        if change.fragment is not None:
-            if change.fragment.sequence != sequence:
-                raise RuntimeError("执行事件序号冲突")
-            return replace(self, events=(*self.events, change.fragment))
+        sequence = len(self.events[after.run_id]) + 1
         event = RunEvent(after.run_id, sequence, change.at, after.status)
         runs = tuple(after if run == before else run for run in self.runs)
-        return replace(self, runs=runs, events=(*self.events, event))
+        return replace(self.append(event), runs=runs)
 
     def consume(self, mapping: RecoveryMapping) -> "_Records":
         if mapping not in self.mappings:
@@ -116,7 +121,7 @@ class _Records:
             self.sessions + delta.sessions,
             self.runs + delta.runs,
             self.messages + delta.messages,
-            self.events + delta.events,
+            self.events | delta.events,
             self.mappings,
         )
 
@@ -132,7 +137,7 @@ class _Transaction:
         self._records = records
         self._delta = _Records()
         self._claims: dict[str, RecoveryMapping] = {}
-        self._changes: list[_Transition] = []
+        self._changes: list[_Transition | RunEvent] = []
         self._consumed: dict[str, RecoveryMapping] = {}
         self._releases: dict[str, _Release] = {}
         self._capacity: int | None = None
@@ -175,7 +180,9 @@ class _Transaction:
         if (
             run.session_id != session_id
             or mapping is None
-            or not any(change.fragment is None and change.after == run for change in self._changes)
+            or not any(
+                isinstance(change, _Transition) and change.after == run for change in self._changes
+            )
         ):
             raise ValueError("须随本轮启动使用原生映射")
         self._records = self._records.consume(mapping)
@@ -199,13 +206,18 @@ class _Transaction:
 
     def list_events(self) -> tuple[RunEvent, ...]:
         self._check_open()
-        return self._records.events + self._delta.events
+        return tuple(
+            event
+            for records in (self._records, self._delta)
+            for events in records.events.values()
+            for event in events
+        )
 
     def get_event(self, run_id: str, sequence: int) -> RunEvent | None:
+        self._check_open()
         self._event_read = True
-        return next(
-            (e for e in self.list_events() if e.run_id == run_id and e.sequence == sequence), None
-        )
+        events = self._records.events.get(run_id) or self._delta.events.get(run_id, ())
+        return events[sequence - 1] if 0 < sequence <= len(events) else None
 
     def insert_session(self, session: Session) -> None:
         if any(s.session_id == session.session_id for s in self.list_sessions()):
@@ -261,10 +273,10 @@ class _Transaction:
         if (
             type(event.sequence) is not int
             or event.sequence != 1
-            or any(e.run_id == event.run_id for e in self._delta.events)
+            or event.run_id in self._delta.events
         ):
             raise ValueError("首事件序号无效")
-        self._delta = replace(self._delta, events=(*self._delta.events, event))
+        self._delta = self._delta.append(event)
 
     def _expect_run(self, run_id: str, expected: str) -> Run:
         self._check_open()
@@ -284,9 +296,10 @@ class _Transaction:
         self._stage(_Transition(run, replace(run, started_at=at), at))
 
     def append_fragment(self, run_id: str, at: datetime, text: str | None) -> None:
-        run = self._expect_run(run_id, "RUNNING")
-        sequence = 1 + sum(e.run_id == run_id for e in self._records.events)
-        self._stage(_Transition(run, run, at, RunEvent(run_id, sequence, at, "DELTA", text)))
+        self._expect_run(run_id, "RUNNING")
+        event = RunEvent(run_id, len(self._records.events[run_id]) + 1, at, "DELTA", text)
+        self._records = self._records.append(event)
+        self._changes.append(event)
 
     def finish_run(
         self,
@@ -313,7 +326,9 @@ class _Transaction:
             (
                 c.after
                 for c in self._changes
-                if c.after.run_id == run_id and c.after.ended_at is not None
+                if isinstance(c, _Transition)
+                and c.after.run_id == run_id
+                and c.after.ended_at is not None
             ),
             None,
         )
@@ -343,8 +358,11 @@ class _Transaction:
 
     def merge_submissions(self, current: _Records, grants: _Grants) -> _Records:
         for change in self._changes:
+            if isinstance(change, RunEvent):
+                current = current.append(change)
+                continue
             current = current.advance(change)
-            if change.fragment is None and change.after.status == "RUNNING":
+            if change.after.status == "RUNNING":
                 mapping = self._consumed.get(change.after.run_id)
                 if mapping is not None:
                     current = current.consume(mapping)
