@@ -1,0 +1,17 @@
+from agent_foundry.framework.interfaces.runtime import Runtime
+
+
+class RuntimeRegistry:
+    def __init__(self) -> None:
+        self._runtimes: dict[str, Runtime] = {}
+
+    def register(self, name: str, runtime: Runtime) -> None:
+        if name in self._runtimes:
+            raise ValueError(f"Runtime 已登记：{name}")
+        self._runtimes[name] = runtime
+
+    def resolve(self, name: str) -> Runtime:
+        try:
+            return self._runtimes[name]
+        except KeyError:
+            raise KeyError(f"未知 Runtime：{name}") from None

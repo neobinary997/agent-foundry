@@ -1,0 +1,94 @@
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+from agent_foundry.framework.interfaces.runtime import (
+    Event,
+    NativeHistoryUnavailable,
+    Request,
+    Result,
+    Runtime,
+    RuntimeFailure,
+)
+
+
+def report_request(*, retain_native_history: bool = False) -> Request:
+    return Request(
+        request_id="request-1",
+        run_id="run-1",
+        session_id="session-1",
+        message="整理这份合成材料",
+        instructions="按报告格式整理",
+        agent_revision="draft-1",
+        application_revision="report-v1",
+        provider_revision="provider-1",
+        configuration_fingerprint="config-1",
+        workdir=Path("/synthetic/work/run-1"),
+        retain_native_history=retain_native_history,
+    )
+
+
+class RuntimeContract(unittest.IsolatedAsyncioTestCase):
+    def create_runtime(self, *, failing: bool = False) -> Runtime:
+        """提供使用合成输入、返回两段合成输出的离线适配器。"""
+        raise NotImplementedError
+
+    async def collect(self, runtime: Runtime, request: Request) -> tuple[list[Event], Result]:
+        events: list[Event] = []
+
+        async def emit(event: Event) -> None:
+            events.append(event)
+
+        return events, await runtime.execute(request, emit)
+
+    async def test_streams_fragments_and_returns_final_reply(self) -> None:
+        runtime = self.create_runtime()
+        events, result = await self.collect(runtime, report_request())
+
+        self.assertTrue(runtime.capabilities.streaming)
+        self.assertEqual(events, [Event(text="合成"), Event(text="报告")])
+        self.assertEqual(result, Result(reply="合成报告"))
+
+    async def test_recovers_native_history_in_the_original_session(self) -> None:
+        runtime = self.create_runtime()
+        request = report_request(retain_native_history=True)
+        _, result = await self.collect(runtime, request)
+
+        self.assertTrue(runtime.capabilities.recovery)
+        native_session_id = result.native_session_id
+        assert native_session_id is not None
+        self.assertTrue(await runtime.has_native_history(request.session_id, native_session_id))
+        self.assertFalse(await runtime.has_native_history("other-session", native_session_id))
+
+        followup = replace(
+            request,
+            request_id="request-2",
+            run_id="run-2",
+            message="补上总结",
+            workdir=Path("/synthetic/work/run-2"),
+            native_session_id=native_session_id,
+        )
+        _, continued = await self.collect(runtime, followup)
+        self.assertEqual(continued.native_session_id, native_session_id)
+
+        with self.assertRaises(NativeHistoryUnavailable):
+            await self.collect(runtime, replace(followup, session_id="other-session"))
+
+    async def test_unavailable_native_history_does_not_start_a_new_session(self) -> None:
+        runtime = self.create_runtime()
+        request = replace(report_request(retain_native_history=True), native_session_id="missing")
+
+        self.assertFalse(await runtime.has_native_history(request.session_id, "missing"))
+        with self.assertRaises(NativeHistoryUnavailable):
+            await self.collect(runtime, request)
+
+    async def test_reports_runtime_failure_after_partial_output(self) -> None:
+        runtime = self.create_runtime(failing=True)
+        events: list[Event] = []
+
+        async def emit(event: Event) -> None:
+            events.append(event)
+
+        with self.assertRaises(RuntimeFailure):
+            await runtime.execute(report_request(), emit)
+        self.assertEqual(events, [Event(text="合成")])

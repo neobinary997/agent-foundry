@@ -4,6 +4,7 @@ from agent_foundry.bootstrap import StorageBackend, start
 from agent_foundry.channels import IdentityRejected, MockIdentitySource, TrustedIdentity
 from agent_foundry.framework.audit import AuditAction, AuditDecision, AuditEvent, AuditReason
 from agent_foundry.framework.authorization import CallContext, PrincipalKind
+from agent_foundry.runtimes.simulated import SimulatedRuntime
 
 
 class ReportHost:
@@ -56,3 +57,9 @@ class StartupTests(unittest.TestCase):
     def test_unconfigured_host_has_no_implicit_authority(self) -> None:
         with self.assertRaises(IdentityRejected):
             start(StorageBackend.MEMORY).dispatch(None, "admin", lambda context, _: context)
+
+    def test_startup_registers_a_fresh_simulator_by_name(self) -> None:
+        first = start(StorageBackend.MEMORY).runtimes.resolve("simulated")
+        second = start(StorageBackend.MEMORY).runtimes.resolve("simulated")
+        self.assertIsInstance(first, SimulatedRuntime)
+        self.assertIsNot(first, second)

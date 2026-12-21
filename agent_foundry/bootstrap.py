@@ -5,7 +5,9 @@ from typing import overload
 
 from .channels import IdentitySource, dispatch
 from .framework.authorization import CallContext
+from .framework.execution import RuntimeRegistry
 from .framework.interfaces.storage import Storage
+from .runtimes.simulated import SimulatedRuntime
 from .storage.memory import MemoryStorage
 
 
@@ -28,6 +30,7 @@ class _UnconfiguredHost:
 @dataclass(frozen=True, slots=True)
 class Application[Host]:
     storage: Storage
+    runtimes: RuntimeRegistry
     identity_source: IdentitySource[Host]
 
     def dispatch[Message, Result](
@@ -65,5 +68,7 @@ def start[Host](
     backend = MemoryStorage()
     if require_persistent_audit and not backend.persistent_audit:
         raise StorageUnavailable(f"存储后端 {storage} 不支持持久审计，无法启动")
+    runtimes = RuntimeRegistry()
+    runtimes.register("simulated", SimulatedRuntime())
     source = _UnconfiguredHost() if identity_source is None else identity_source
-    return Application(backend, source)
+    return Application(backend, runtimes, source)

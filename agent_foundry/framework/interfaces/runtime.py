@@ -1,0 +1,63 @@
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeCapabilities:
+    protocols: frozenset[str]
+    streaming: bool
+    tools: bool
+    skills: bool
+    recovery: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Request:
+    request_id: str
+    run_id: str
+    session_id: str
+    message: str
+    instructions: str
+    agent_revision: str
+    application_revision: str
+    provider_revision: str
+    configuration_fingerprint: str
+    workdir: Path
+    retain_native_history: bool = False
+    native_session_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Event:
+    """引擎送出的增量，由基座负责记录顺序和执行状态。"""
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class Result:
+    reply: str
+    native_session_id: str | None = None
+
+
+class RuntimeFailure(RuntimeError):
+    """适配器报告的执行失败。"""
+
+
+class NativeHistoryUnavailable(RuntimeFailure):
+    """原映射的引擎历史不可访问。"""
+
+
+class Runtime(Protocol):
+    @property
+    def capabilities(self) -> RuntimeCapabilities: ...
+
+    async def execute(self, request: Request, emit: Callable[[Event], Awaitable[None]]) -> Result:
+        """按顺序等待各次事件交付，再返回结果或报告失败。"""
+        ...
+
+    async def has_native_history(self, session_id: str, native_session_id: str) -> bool:
+        """探测原生历史的可用性。基座另行核对映射与授权。"""
+        ...

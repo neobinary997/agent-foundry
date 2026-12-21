@@ -1,0 +1,115 @@
+import asyncio
+from collections import deque
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from uuid import uuid4
+
+from agent_foundry.framework.interfaces.runtime import (
+    Event,
+    NativeHistoryUnavailable,
+    Request,
+    Result,
+    RuntimeCapabilities,
+    RuntimeFailure,
+)
+
+
+@dataclass(slots=True)
+class SimulationPause:
+    ignore_cancellation: bool = False
+    reached: asyncio.Event = field(default_factory=asyncio.Event, init=False)
+    release: asyncio.Event = field(default_factory=asyncio.Event, init=False)
+
+    async def _wait(self) -> None:
+        self.reached.set()
+        while not self.release.is_set():
+            try:
+                await self.release.wait()
+            except asyncio.CancelledError:
+                if not self.ignore_cancellation:
+                    raise
+
+
+@dataclass(frozen=True, slots=True)
+class SimulationPlan:
+    chunks: tuple[str, ...] = ("合成", "回复")
+    reply: str = "合成回复"
+    failure: str | None = None
+    pause: SimulationPause | None = None
+    pause_after_events: int = 0
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.pause_after_events <= len(self.chunks):
+            raise ValueError("模拟 Runtime 阻塞点必须位于事件流内或两端")
+
+
+class SimulatedRuntime:
+    """离线模拟适配器。请求探针可在使用合成输入的测试中启用。"""
+
+    def __init__(
+        self,
+        default_plan: SimulationPlan | None = None,
+        *,
+        observe_request: Callable[[Request], None] | None = None,
+    ) -> None:
+        self._default_plan = default_plan if default_plan is not None else SimulationPlan()
+        self._observe_request = observe_request
+        self._call_count = 0
+        self._plans: deque[SimulationPlan] = deque()
+        self._native_histories: set[tuple[str, str]] = set()
+
+    @property
+    def capabilities(self) -> RuntimeCapabilities:
+        return RuntimeCapabilities(
+            protocols=frozenset({"simulated"}),
+            streaming=True,
+            tools=False,
+            skills=False,
+            recovery=True,
+        )
+
+    @property
+    def call_count(self) -> int:
+        return self._call_count
+
+    def enqueue(self, plan: SimulationPlan) -> None:
+        """为下一次调用单独设置模拟行为。"""
+        self._plans.append(plan)
+
+    def set_native_history(self, session_id: str, native_session_id: str, available: bool) -> None:
+        key = (session_id, native_session_id)
+        if available:
+            self._native_histories.add(key)
+        else:
+            self._native_histories.discard(key)
+
+    async def has_native_history(self, session_id: str, native_session_id: str) -> bool:
+        return (session_id, native_session_id) in self._native_histories
+
+    async def execute(self, request: Request, emit: Callable[[Event], Awaitable[None]]) -> Result:
+        self._call_count += 1
+        if self._observe_request is not None:
+            self._observe_request(request)
+
+        plan = self._plans.popleft() if self._plans else self._default_plan
+        native_session_id = request.native_session_id
+        if native_session_id is not None and (
+            not request.retain_native_history
+            or not await self.has_native_history(request.session_id, native_session_id)
+        ):
+            raise NativeHistoryUnavailable("原生会话历史不可用")
+
+        pause = plan.pause
+        for count, chunk in enumerate(plan.chunks):
+            if pause is not None and count == plan.pause_after_events:
+                await pause._wait()
+            await emit(Event(text=chunk))
+        if pause is not None and plan.pause_after_events == len(plan.chunks):
+            await pause._wait()
+        if plan.failure is not None:
+            raise RuntimeFailure(plan.failure)
+
+        if request.retain_native_history and native_session_id is None:
+            native_session_id = uuid4().hex
+            self.set_native_history(request.session_id, native_session_id, available=True)
+        return Result(reply=plan.reply, native_session_id=native_session_id)
