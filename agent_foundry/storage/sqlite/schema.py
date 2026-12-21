@@ -5,10 +5,12 @@ from agent_foundry.framework.authorization import CallContext, PrincipalKind
 
 from .agents import AGENT_SCHEMA
 from .audit import AUDIT_SCHEMA, append_event
+from .grants import GRANT_SCHEMA
 from .resources import RESOURCE_SCHEMA
 
 _SCHEMA = {
-    name: sql.strip() for name, sql in (AUDIT_SCHEMA | RESOURCE_SCHEMA | AGENT_SCHEMA).items()
+    name: sql.strip()
+    for name, sql in (AUDIT_SCHEMA | RESOURCE_SCHEMA | AGENT_SCHEMA | GRANT_SCHEMA).items()
 }
 
 

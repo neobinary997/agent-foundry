@@ -223,6 +223,7 @@ class GrantContract(unittest.TestCase):
             (self.agent_id, PrincipalKind.USER, "alice", frozenset({"grant.manage"})),
             (self.agent_id, PrincipalKind.USER, "alice", frozenset[AgentAction]()),
             (self.agent_id, PrincipalKind.USER, "  ", debug),
+            (self.agent_id, PrincipalKind.USER, "\ud800", debug),
             (self.agent_id, PrincipalKind.USER, "alice\nsynthetic", debug),
             (self.agent_id, PrincipalKind.USER, '["synthetic"]', debug),
             (self.agent_id, PrincipalKind.USER, '{"body":"synthetic"}', debug),
@@ -264,6 +265,39 @@ class GrantContract(unittest.TestCase):
             ):
                 tx.grants.save_grant(duplicate)
         self.assertEqual(self.grants.current_grant(self.alice, self.agent_id), grant)
+
+    def test_success_audit_requires_a_stored_grant_for_the_scope_and_agent(self) -> None:
+        grant = self.grants.grant(
+            self.manager, self.agent_id, PrincipalKind.USER, "alice", frozenset({AgentAction.EDIT})
+        )
+        for snapshot in (
+            replace(grant, grant_id="missing"),
+            replace(grant, key=replace(grant.key, scope="team-b")),
+            replace(grant, key=replace(grant.key, agent_id="other")),
+            replace(grant, actions=frozenset({AgentAction.DEBUG})),
+            replace(grant, expires_at=datetime(2030, 1, 1, tzinfo=UTC)),
+            replace(grant, revoked=True),
+        ):
+            caller = context("grant.manage", snapshot.key.scope)
+            event = AuditEvent(
+                caller,
+                AuditAction.AGENT_REVOKE if snapshot.revoked else AuditAction.AGENT_GRANT,
+                snapshot.key.agent_id,
+                result=AuditResult.SUCCESS,
+                grant=snapshot,
+            )
+            with (
+                self.subTest(key=snapshot.key),
+                self.assertRaises(ValueError),
+                self.storage.transaction() as tx,
+            ):
+                tx.audit.append(event)
+            self.assertEqual(
+                self.storage.query_audit(
+                    context("audit.read", caller.scope), request_id=caller.request_id
+                ),
+                (),
+            )
 
     def test_audit_snapshot_must_match_successful_action_scope_and_agent(self) -> None:
         grant = self.grants.grant(

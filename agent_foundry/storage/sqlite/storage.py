@@ -5,11 +5,11 @@ from pathlib import Path
 from threading import RLock
 
 from agent_foundry.framework.audit import AuditedStorage, AuditEvent
-from agent_foundry.framework.interfaces.grants import GrantStore
 from agent_foundry.framework.interfaces.storage import Transaction
 
 from .agents import SQLiteAgents
 from .audit import SQLiteAudit, restore_event
+from .grants import SQLiteGrants
 from .resources import SQLiteResources
 from .schema import SQLiteInitializationError, initialize
 
@@ -19,11 +19,8 @@ class _Transaction:
         self._connection: sqlite3.Connection | None = connection
         self.audit = SQLiteAudit(self)
         self.agents = SQLiteAgents(self)
+        self.grants = SQLiteGrants(self)
         self.resources = SQLiteResources(self)
-
-    @property
-    def grants(self) -> GrantStore:
-        raise NotImplementedError("SQLite 尚未接入授权存储")
 
     @property
     def connection(self) -> sqlite3.Connection:
@@ -85,9 +82,11 @@ class SQLiteStorage(AuditedStorage):
         with self._lock:
             rows = self._open_connection().execute(
                 """
-                SELECT * FROM audit_logs
-                WHERE scope = ? AND (? IS NULL OR request_id = ?) AND audit_id != ?
-                ORDER BY rowid
+                SELECT audit_logs.*, agent_permissions.principal_kind AS grant_kind,
+                    agent_permissions.principal_id AS grant_principal
+                FROM audit_logs LEFT JOIN agent_permissions USING (grant_id)
+                WHERE audit_logs.scope = ? AND (? IS NULL OR audit_logs.request_id = ?) AND audit_id != ?
+                ORDER BY audit_logs.rowid
                 """,
                 (scope, request_id, request_id, exclude_audit_id),
             )

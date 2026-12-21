@@ -47,6 +47,12 @@ class GrantKey:
             or not valid_identifier(self.agent_id)
         ):
             raise InvalidGrant("主体、范围或 Agent 标识无效")
+        # 查询先于授权写入，不能让后端驱动决定哪些标识可用于查询。
+        try:
+            self.principal_id.encode("utf-8")
+            self.scope.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise InvalidGrant("主体或范围包含无效字符") from error
 
 
 @dataclass(frozen=True, slots=True)

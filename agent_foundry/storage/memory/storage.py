@@ -75,6 +75,16 @@ class _Transaction:
         self._check_open()
         if event.audit_id in self._events:
             raise ValueError("审计 ID 重复")
+        if event.grant_id is not None and not any(
+            grant.grant_id == event.grant_id
+            and grant.key.scope == event.scope
+            and grant.key.agent_id == event.target_id
+            and grant.actions == event.granted_actions
+            and grant.expires_at == event.grant_expires_at
+            and grant.revoked == event.grant_revoked
+            for grant in (self._grants | self._grant_updates).values()
+        ):
+            raise ValueError("授权审计与当前授权不匹配")
         self._events[event.audit_id] = event
 
     def _definition(self, agent_id: str) -> _Definition | None:
