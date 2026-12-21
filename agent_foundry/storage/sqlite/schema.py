@@ -1,0 +1,49 @@
+import sqlite3
+
+from agent_foundry.framework.audit import AuditEvent
+from agent_foundry.framework.authorization import CallContext, PrincipalKind
+
+from .audit import AUDIT_SCHEMA, append_event
+
+_SCHEMA = {name: sql.strip() for name, sql in AUDIT_SCHEMA.items()}
+
+
+class SQLiteInitializationError(RuntimeError):
+    """SQLite 结构或能力不满足启动契约。"""
+
+
+def initialize(connection: sqlite3.Connection) -> None:
+    connection.execute("PRAGMA foreign_keys = ON")
+    if not connection.execute("PRAGMA database_list").fetchone()[2]:
+        raise SQLiteInitializationError("SQLite 持久审计需要本地数据库文件")
+    if (
+        connection.execute("PRAGMA foreign_keys").fetchone() != (1,)
+        or connection.execute("PRAGMA journal_mode").fetchone()[0] in {"off", "memory"}
+        or connection.execute("PRAGMA synchronous").fetchone()[0] == 0
+    ):
+        raise SQLiteInitializationError("SQLite 持久事务能力不足")
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        # SQLite 自动创建的主键与唯一索引没有独立 DDL，对应约束由建表语句核对。
+        schema = set(
+            connection.execute("SELECT name, sql FROM sqlite_schema WHERE sql IS NOT NULL")
+        )
+        if not schema:
+            for sql in _SCHEMA.values():
+                connection.execute(sql)
+        elif schema != _SCHEMA.items():
+            raise SQLiteInitializationError("SQLite 数据库结构不匹配")
+
+        # 在初始化事务内试写并回滚，失败时连同新表一起撤销。
+        probe = AuditEvent.query_decision(
+            CallContext(PrincipalKind.SERVICE, "startup", "startup", frozenset(), "startup")
+        )
+        connection.execute("SAVEPOINT audit_probe")
+        append_event(connection, probe)
+        lookup = "SELECT 1 FROM audit_logs WHERE audit_id = ?"
+        if connection.execute(lookup, (probe.audit_id,)).fetchone() is None:
+            raise SQLiteInitializationError("SQLite 审计试写失败")
+        connection.execute("ROLLBACK TO audit_probe")
+        connection.execute("RELEASE audit_probe")
+        if connection.execute(lookup, (probe.audit_id,)).fetchone() is not None:
+            raise SQLiteInitializationError("SQLite 事务回滚失败")

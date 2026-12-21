@@ -15,6 +15,8 @@ class Transaction(Protocol):
 
 
 class Storage(Protocol):
+    def close(self) -> None: ...
+
     @property
     def persistent_audit(self) -> bool: ...
 

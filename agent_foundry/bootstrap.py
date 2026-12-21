@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 from typing import overload
 
 from .channels import IdentitySource, dispatch
@@ -9,6 +10,7 @@ from .framework.execution import RuntimeRegistry
 from .framework.interfaces.storage import Storage
 from .runtimes.simulated import SimulatedRuntime
 from .storage.memory import MemoryStorage
+from .storage.sqlite import SQLiteInitializationError, SQLiteStorage
 
 
 class StorageBackend(StrEnum):
@@ -33,6 +35,9 @@ class Application[Host]:
     runtimes: RuntimeRegistry
     identity_source: IdentitySource[Host]
 
+    def close(self) -> None:
+        self.storage.close()
+
     def dispatch[Message, Result](
         self,
         host_context: Host,
@@ -44,7 +49,10 @@ class Application[Host]:
 
 @overload
 def start(
-    storage: StorageBackend, *, require_persistent_audit: bool = False
+    storage: StorageBackend,
+    *,
+    sqlite_path: Path | None = None,
+    require_persistent_audit: bool = False,
 ) -> Application[object]: ...
 
 
@@ -52,6 +60,7 @@ def start(
 def start[Host](
     storage: StorageBackend,
     *,
+    sqlite_path: Path | None = None,
     require_persistent_audit: bool = False,
     identity_source: IdentitySource[Host],
 ) -> Application[Host]: ...
@@ -60,13 +69,26 @@ def start[Host](
 def start[Host](
     storage: StorageBackend,
     *,
+    sqlite_path: Path | None = None,
     require_persistent_audit: bool = False,
     identity_source: IdentitySource[Host] | None = None,
 ) -> Application[Host]:
-    if storage != StorageBackend.MEMORY:
+    backend: Storage
+    if storage == StorageBackend.SQLITE:
+        if sqlite_path is None:
+            raise StorageUnavailable("存储后端 sqlite 需要指定 --sqlite-path")
+        try:
+            backend = SQLiteStorage(sqlite_path)
+        except SQLiteInitializationError as error:
+            raise StorageUnavailable(f"存储后端 sqlite 启动失败，{error}") from error
+    elif storage == StorageBackend.MEMORY:
+        if sqlite_path is not None:
+            raise StorageUnavailable("存储后端 memory 不接受 --sqlite-path")
+        backend = MemoryStorage()
+    else:
         raise StorageUnavailable(f"存储后端 {storage} 尚未接入，无法启动")
-    backend = MemoryStorage()
     if require_persistent_audit and not backend.persistent_audit:
+        backend.close()
         raise StorageUnavailable(f"存储后端 {storage} 不支持持久审计，无法启动")
     runtimes = RuntimeRegistry()
     runtimes.register("simulated", SimulatedRuntime())

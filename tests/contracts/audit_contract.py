@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 from agent_foundry.framework.audit import (
@@ -35,6 +36,15 @@ class AuditStorageContract(unittest.TestCase):
 
     def read(self, request_id: str) -> tuple[AuditEvent, ...]:
         return self.storage.query_audit(context("audit.read"), request_id=request_id)
+
+    def test_closed_instance_cannot_accept_new_requests(self) -> None:
+        self.storage.close()
+        self.storage.close()
+        with (
+            self.assertLogs("agent_foundry.framework.audit", level="ERROR"),
+            self.assertRaises(RuntimeError),
+        ):
+            self.storage.query_audit(context("audit.read"))
 
     def test_pre_run_denial_visible_after_commit(self) -> None:
         event = denial()
@@ -120,3 +130,16 @@ class AuditStorageContract(unittest.TestCase):
         self.assertEqual(denied.decision, AuditDecision.DENY)
         self.assertEqual(denied.target_id, "audit_logs")
         self.assertNotIn("synthetic", str(denied))
+
+    def test_unavailable_audit_blocks_query_and_alerts_without_query_contents(self) -> None:
+        reader = context("audit.read")
+        outage = OSError("synthetic-storage-error")
+        with (
+            patch.object(self.storage, "transaction", side_effect=outage),
+            self.assertLogs("agent_foundry.framework.audit", level="ERROR") as alerts,
+            self.assertRaises(OSError) as caught,
+        ):
+            self.storage.query_audit(reader, request_id="synthetic-private-filter")
+        self.assertIs(caught.exception, outage)
+        self.assertIn(reader.request_id, alerts.output[0])
+        self.assertNotIn("synthetic", str(alerts.output))
