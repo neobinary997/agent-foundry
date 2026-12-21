@@ -132,9 +132,14 @@ class AgentService:
         if not isinstance(changes, dict):
             raise _InvalidChanges("草稿变更字段无效")
         patch = changes.copy()
-        if not patch or set(patch) - {"instructions", "engine", "resources"}:
+        if not patch or set(patch) - {
+            "instructions",
+            "engine",
+            "resources",
+            "application_revision",
+        }:
             raise _InvalidChanges("草稿变更字段无效")
-        for field in ("instructions", "engine"):
+        for field in ("instructions", "engine", "application_revision"):
             value = patch.get(field)
             if value is None:
                 continue
@@ -160,6 +165,7 @@ class AgentService:
                 instructions=patch.get("instructions", stored.instructions),
                 engine=patch.get("engine", stored.engine),
                 resources=patch.get("resources", stored.resources),
+                application_revision=patch.get("application_revision", stored.application_revision),
             )
             try:
                 updated.validate_resources()

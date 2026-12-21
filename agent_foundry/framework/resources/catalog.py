@@ -25,6 +25,14 @@ class ResourceCatalog:
     def __init__(self, storage: Storage) -> None:
         self._storage = storage
 
+    @staticmethod
+    def resolve_binding(
+        resources: ResourceStore, scope: str, binding: tuple[str, int]
+    ) -> ProviderRevision | None:
+        """在已授权的装配事务内解析固定修订，不回退到最新模型。"""
+        provider = resources.get_provider(scope, *binding)
+        return provider if provider is not None and provider.enabled else None
+
     @contextmanager
     def _operation(
         self, context: CallContext, action: AuditAction, resource_id: str

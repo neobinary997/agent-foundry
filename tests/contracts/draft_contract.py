@@ -304,3 +304,31 @@ class DraftContract(unittest.TestCase):
             self.assertIsNone(tx.agents.get_draft(bound.agent_id, 3))
         cleared = self.service.save_draft(bound, {"resources": ()}, other)
         self.assertEqual(cleared.resources, ())
+
+    def test_application_revision_is_saved_and_inherited(self) -> None:
+        self.assertEqual(self.draft.application_revision, "generic-v1")
+        saved = self.service.save_draft(
+            self.draft, {"application_revision": "reports-v2"}, self.editor
+        )
+        inherited = self.service.save_draft(saved, {"instructions": "整理"}, self.editor)
+        cleared = self.service.save_draft(inherited, {"application_revision": None}, self.editor)
+        self.assertEqual(inherited.application_revision, "reports-v2")
+        self.assertIsNone(cleared.application_revision)
+        with self.storage.transaction() as tx:
+            self.assertEqual(tx.agents.get_draft(saved.agent_id, saved.version), saved)
+            self.assertEqual(tx.agents.get_draft(cleared.agent_id, cleared.version), cleared)
+
+    def test_application_revision_rejects_invalid_values(self) -> None:
+        for payload in ('{"application_revision": 5}', '{"application_revision": "\\ud800"}'):
+            caller = context("editor")
+            with self.assertRaises(ValueError):
+                self.service.save_draft(self.draft, json.loads(payload), caller)
+            _, failure = self.storage.query_audit(
+                context("audit.read"), request_id=caller.request_id
+            )
+            self.assertEqual(failure.reason_code, AuditReason.INVALID_CONFIG)
+
+    def test_forged_application_revision_is_ignored(self) -> None:
+        forged = replace(self.draft, application_revision="forged")
+        saved = self.service.save_draft(forged, {"engine": "simulated"}, self.editor)
+        self.assertEqual(saved.application_revision, "generic-v1")

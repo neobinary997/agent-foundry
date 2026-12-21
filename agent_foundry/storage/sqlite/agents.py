@@ -22,6 +22,7 @@ AGENT_SCHEMA = {
             version INTEGER NOT NULL CHECK (version > 0),
             instructions TEXT,
             engine TEXT,
+            application_revision TEXT,
             PRIMARY KEY (agent_id, version)
         )
     """,
@@ -79,9 +80,16 @@ class SQLiteAgents:
             if exists is None:
                 raise ValueError("资源修订不存在")
         connection.execute(
-            """INSERT INTO agent_versions (agent_id, version, instructions, engine)
-            VALUES (?, ?, ?, ?)""",
-            (draft.agent_id, draft.version, draft.instructions, draft.engine),
+            """INSERT INTO agent_versions
+            (agent_id, version, instructions, engine, application_revision)
+            VALUES (?, ?, ?, ?, ?)""",
+            (
+                draft.agent_id,
+                draft.version,
+                draft.instructions,
+                draft.engine,
+                draft.application_revision,
+            ),
         )
         connection.executemany(
             """INSERT INTO agent_resources (agent_id, version, resource_id, revision)
@@ -127,4 +135,5 @@ class SQLiteAgents:
             row["instructions"],
             row["engine"],
             tuple((binding["resource_id"], binding["revision"]) for binding in bindings),
+            row["application_revision"],
         )

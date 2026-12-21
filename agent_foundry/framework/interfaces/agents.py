@@ -3,6 +3,8 @@ from typing import Protocol, TypedDict
 
 from agent_foundry.framework.authorization.grants import valid_identifier
 
+DEFAULT_APPLICATION_REVISION = "generic-v1"
+
 
 @dataclass(frozen=True, slots=True)
 class Agent:
@@ -20,6 +22,7 @@ class Draft:
     instructions: str | None = None
     engine: str | None = None
     resources: tuple[tuple[str, int], ...] = ()
+    application_revision: str | None = DEFAULT_APPLICATION_REVISION
 
     def validate_resources(self) -> None:
         if type(self.resources) is not tuple:
@@ -47,6 +50,7 @@ class DraftChanges(TypedDict, total=False):
     instructions: str | None
     engine: str | None
     resources: tuple[tuple[str, int], ...]
+    application_revision: str | None
 
 
 class AgentStore(Protocol):

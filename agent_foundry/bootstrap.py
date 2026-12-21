@@ -1,15 +1,16 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import overload
 
+from .applications import Handler, HandlerRegistry
 from .channels import IdentitySource, dispatch
-from .framework.agents import AgentService, Draft
+from .framework.agents import AgentFactory, AgentService, Draft, DraftAgent
 from .framework.authorization import CallContext
 from .framework.authorization.service import GrantService
 from .framework.execution import RuntimeRegistry
-from .framework.interfaces.agents import DraftChanges
+from .framework.interfaces.agents import DEFAULT_APPLICATION_REVISION, DraftChanges
 from .framework.interfaces.storage import Storage
 from .framework.resources import ResourceCatalog
 from .runtimes.simulated import SimulatedRuntime
@@ -38,6 +39,7 @@ class Application[Host]:
     storage: Storage
     runtimes: RuntimeRegistry
     identity_source: IdentitySource[Host]
+    handlers: HandlerRegistry = field(default_factory=HandlerRegistry)
 
     @property
     def grants(self) -> GrantService:
@@ -55,6 +57,10 @@ class Application[Host]:
 
     def save_draft(self, draft: Draft, changes: DraftChanges, context: CallContext) -> Draft:
         return AgentService(self.storage).save_draft(draft, changes, context)
+
+    def get_draft_agent(self, draft: Draft, context: CallContext) -> DraftAgent:
+        factory = AgentFactory(self.storage, self.runtimes, self.handlers.requirements)
+        return factory.get_draft_agent(draft, context)
 
     def dispatch[Message, Result](
         self,
@@ -111,4 +117,6 @@ def start[Host](
     runtimes = RuntimeRegistry()
     runtimes.register("simulated", SimulatedRuntime())
     source = _UnconfiguredHost() if identity_source is None else identity_source
-    return Application(backend, runtimes, source)
+    handlers = HandlerRegistry()
+    handlers.register(DEFAULT_APPLICATION_REVISION, Handler(prepare=str, verify=str))
+    return Application(backend, runtimes, source, handlers)

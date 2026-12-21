@@ -17,6 +17,7 @@ class AuditAction(StrEnum):
     AGENT_REVOKE = "agent.revoke"
     AGENT_CREATE = "agent.create"
     DRAFT_SAVE = "draft.save"
+    DRAFT_DEBUG = "draft.debug"
     AUDIT_READ = "audit.read"
     PROVIDER_SAVE = "provider.save"
     PROVIDER_READ = "provider.read"
@@ -39,6 +40,14 @@ class AuditReason(StrEnum):
     STORAGE_FAILURE = "storage_failure"
     NOT_FOUND = "not_found"
     CONFLICT = "conflict"
+    MISSING_INSTRUCTIONS = "missing_instructions"
+    AGENT_DISABLED = "agent_disabled"
+    ENGINE_UNAVAILABLE = "engine_unavailable"
+    MODEL_REQUIRED = "model_required"
+    MODEL_UNAVAILABLE = "model_unavailable"
+    PROTOCOL_MISMATCH = "protocol_mismatch"
+    HANDLER_UNAVAILABLE = "handler_unavailable"
+    CAPABILITY_MISSING = "capability_missing"
 
 
 @dataclass(frozen=True, slots=True)
