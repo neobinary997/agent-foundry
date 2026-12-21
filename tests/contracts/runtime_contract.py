@@ -55,6 +55,24 @@ class RuntimeContract(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await first.has_native_history(request.session_id, native))
         self.assertFalse(await second.has_native_history(request.session_id, native))
 
+    async def test_recovery_turn_can_only_use_the_authorized_history(self) -> None:
+        registered = self.create_runtime()
+        request = report_request(retain_native_history=True)
+        _, first = await self.collect(registered.for_turn(), request)
+        _, other = await self.collect(registered.for_turn(), replace(request, session_id="other"))
+        native = first.native_session_id
+        assert native and other.native_session_id
+        with self.assertRaises(NativeHistoryUnavailable):
+            registered.for_recovery("other", native)
+        turn = registered.for_recovery(request.session_id, native)
+        self.assertIsNot(turn, registered)
+        self.assertFalse(await turn.has_native_history("other", other.native_session_id))
+        with self.assertRaises(NativeHistoryUnavailable):
+            await self.collect(turn, request)
+        _, continued = await self.collect(turn, replace(request, native_session_id=native))
+        self.assertEqual(continued.native_session_id, native)
+        self.assertFalse(await registered.for_turn().has_native_history(request.session_id, native))
+
     async def test_streams_fragments_and_returns_final_reply(self) -> None:
         runtime = self.create_runtime()
         events, result = await self.collect(runtime, report_request())

@@ -1,6 +1,6 @@
 from agent_foundry.framework.interfaces.agents import Draft
 
-from .factory import AgentFactory, DraftAgent
+from .factory import AgentFactory, DraftAgent, SessionAgent
 from .registry import DraftConfigurationError
 from .service import AgentCreationDenied, AgentService
 
@@ -11,4 +11,5 @@ __all__ = [
     "Draft",
     "DraftAgent",
     "DraftConfigurationError",
+    "SessionAgent",
 ]

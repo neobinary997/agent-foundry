@@ -25,6 +25,7 @@ from agent_foundry.framework.interfaces.submission import (
     RunEvent,
     RunStore,
     Session,
+    SessionConflict,
     SessionStore,
     SubmissionDenied,
 )
@@ -73,6 +74,11 @@ class _Records:
         runs = tuple(after if run == before else run for run in self.runs)
         return replace(self, runs=runs, events=(*self.events, event))
 
+    def consume(self, mapping: RecoveryMapping) -> "_Records":
+        if mapping not in self.mappings:
+            raise SessionConflict("原生历史已变化")
+        return replace(self, mappings=tuple(m for m in self.mappings if m != mapping))
+
     def release(self, change: _Release) -> "_Records":
         if change.session not in self.sessions:
             raise RuntimeError("会话占用已变化")
@@ -86,6 +92,13 @@ class _Records:
             messages = (*messages, change.reply)
         mappings = self.mappings if change.mapping is None else (*self.mappings, change.mapping)
         return replace(self, sessions=sessions, messages=messages, mappings=mappings)
+
+    def claim(self, mapping: RecoveryMapping, run_id: str) -> "_Records":
+        session = next((s for s in self.sessions if s.session_id == mapping.session_id), None)
+        if session is None or session.active_run_id is not None or mapping not in self.mappings:
+            raise SessionConflict("会话已被占用或原生历史已变化")
+        claimed = replace(session, active_run_id=run_id)
+        return replace(self, sessions=tuple(claimed if s == session else s for s in self.sessions))
 
     def merge(self, delta: "_Records") -> "_Records":
         if {s.session_id for s in self.sessions} & {s.session_id for s in delta.sessions}:
@@ -113,7 +126,9 @@ class _Transaction:
     ) -> None:
         self._records = records
         self._delta = _Records()
+        self._claims: dict[str, RecoveryMapping] = {}
         self._changes: list[_Transition] = []
+        self._consumed: dict[str, RecoveryMapping] = {}
         self._releases: dict[str, _Release] = {}
         self._capacity: int | None = None
         self._grants = grants
@@ -137,6 +152,28 @@ class _Transaction:
     @property
     def runs(self) -> RunStore:
         return self
+
+    def get_session(self, session_id: str) -> Session | None:
+        return next((s for s in self.list_sessions() if s.session_id == session_id), None)
+
+    def claim_session(self, mapping: RecoveryMapping, run_id: str) -> None:
+        self._check_open()
+        if run_id in self._claims or any(r.run_id == run_id for r in self.list_runs()):
+            raise ValueError("执行 ID 重复")
+        self._records = self._records.claim(mapping, run_id)
+        self._claims[run_id] = mapping
+
+    def consume_mapping(self, session_id: str, run_id: str) -> None:
+        run = self._expect_run(run_id, "RUNNING")
+        mapping = self.get_recovery_mapping(session_id)
+        if (
+            run.session_id != session_id
+            or mapping is None
+            or not any(change.after == run for change in self._changes)
+        ):
+            raise ValueError("须随本轮启动使用原生映射")
+        self._records = self._records.consume(mapping)
+        self._consumed[run_id] = mapping
 
     def get_recovery_mapping(self, session_id: str) -> RecoveryMapping | None:
         self._check_open()
@@ -182,7 +219,7 @@ class _Transaction:
             raise ValueError("执行 ID 重复")
         if not any(
             s.session_id == run.session_id and s.active_run_id == run.run_id
-            for s in self._delta.sessions
+            for s in self.list_sessions()
         ):
             raise ValueError("未占用会话")
         self._delta = replace(self._delta, runs=(*self._delta.runs, run))
@@ -197,10 +234,12 @@ class _Transaction:
             raise ValueError("执行与消息不属于同一会话")
         if (
             type(message.sequence) is not int
-            or message.sequence != 1
+            or message.role != "user"
+            or message.sequence
+            != 1 + sum(m.session_id == message.session_id for m in self._records.messages)
             or any(m.session_id == message.session_id for m in self._delta.messages)
         ):
-            raise ValueError("首问消息序号无效")
+            raise ValueError("用户消息序号无效")
         self._delta = replace(self._delta, messages=(*self._delta.messages, message))
 
     def append_event(self, event: RunEvent) -> None:
@@ -288,21 +327,34 @@ class _Transaction:
     def merge_submissions(self, current: _Records, grants: _Grants) -> _Records:
         for change in self._changes:
             current = current.advance(change)
+            if change.after.status == "RUNNING":
+                mapping = self._consumed.get(change.after.run_id)
+                if mapping is not None:
+                    current = current.consume(mapping)
+                elif any(m.session_id == change.after.session_id for m in current.mappings):
+                    raise ValueError("启动追问时须使用原生映射")
             if change.after.ended_at is not None:
                 release = self._releases.get(change.after.run_id)
                 if release is None:
                     raise ValueError("执行终态须与会话释放一起提交")
                 current = current.release(release)
-        if not self._delta.sessions:
+        if not self._delta.sessions and not self._claims:
             return current
-        if self._capacity is None or len(self._delta.runs) != len(self._delta.sessions):
+        for run_id, mapping in self._claims.items():
+            current = current.claim(mapping, run_id)
+        if self._capacity is None or len(self._delta.runs) != len(self._delta.sessions) + len(
+            self._claims
+        ):
             raise ValueError("会话须关联执行")
         if len(self._delta.events) != len(self._delta.runs):
             raise ValueError("执行须关联首事件")
         pending = sum(r.status == "PENDING" for r in current.runs)
         if pending + len(self._delta.runs) > self._capacity:
             raise CapacityExceeded("排队容量已满")
-        for session in self._delta.sessions:
+        for run in self._delta.runs:
+            session = self.get_session(run.session_id)
+            if session is None or session.active_run_id != run.run_id:
+                raise ValueError("执行未占用会话")
             key = GrantKey(
                 session.principal_kind,
                 session.principal_id,
@@ -497,7 +549,8 @@ class MemoryStorage(AuditedStorage):
                     if len({grant.grant_id for grant in grants.values()}) != len(grants):
                         raise ValueError("授权 ID 重复")
                 if any(
-                    event.action in (AuditAction.RUN_GET, AuditAction.RUN_WAIT)
+                    event.action
+                    in (AuditAction.RUN_GET, AuditAction.RUN_WAIT, AuditAction.SESSION_GET)
                     and event.result == AuditResult.SUCCESS
                     for event in tx._events.values()
                 ):

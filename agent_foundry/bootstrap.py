@@ -6,7 +6,7 @@ from typing import Never, overload
 
 from .applications import Handler, HandlerRegistry
 from .channels import IdentitySource, dispatch
-from .framework.agents import AgentFactory, AgentService, Draft, DraftAgent
+from .framework.agents import AgentFactory, AgentService, Draft, DraftAgent, SessionAgent
 from .framework.authorization import CallContext
 from .framework.authorization.service import GrantService
 from .framework.execution import RuntimeRegistry
@@ -77,6 +77,9 @@ class Application[Host]:
     def get_draft_agent(self, draft: Draft, context: CallContext) -> DraftAgent:
         factory = self._factory()
         return factory.get_draft_agent(draft, context)
+
+    def get_session_agent(self, session_id: str, context: CallContext) -> SessionAgent:
+        return self._factory().get_session_agent(session_id, context)
 
     def get_run(self, run_id: str, context: CallContext) -> RunView:
         return self._pending.get_run(self.storage, run_id, context)

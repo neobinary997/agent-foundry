@@ -48,39 +48,27 @@ class Snapshot:
     calls: int
 
 
-class SubmissionContract(unittest.IsolatedAsyncioTestCase):
+class SubmissionFixture(unittest.IsolatedAsyncioTestCase):
+    retain_native_history = False
     backend = StorageBackend.MEMORY
 
     def setUp(self) -> None:
         path = None
         if self.backend == StorageBackend.SQLITE:
             path = Path(self.enterContext(TemporaryDirectory())) / "submission.sqlite"
-        self.app = start(self.backend, sqlite_path=path, retain_messages=True)
+        self.app = start(
+            self.backend,
+            sqlite_path=path,
+            retain_messages=True,
+            retain_native_history=self.retain_native_history,
+        )
         self.addCleanup(self.app.close)
         self.draft = configure(self.app)
-        self.entry = self.app.get_draft_agent(self.draft, context("debug"))
+        self.user = context("debug")
+        self.entry = self.app.get_draft_agent(self.draft, self.user)
         runtime = self.app.runtimes.resolve("simulated")
         assert isinstance(runtime, SimulatedRuntime)
         self.runtime = runtime
-
-    async def test_only_the_pinned_handlers_prepared_message_is_retained(self) -> None:
-        self.app.handlers.register("safe", Handler(lambda _: "已筛选", str))
-        draft = self.app.save_draft(self.draft, {"application_revision": "safe"}, context("debug"))
-        entry = self.app.get_draft_agent(draft, context("debug"))
-        self.app.save_draft(draft, {"application_revision": "generic-v1"}, context("debug"))
-        user = context("debug")
-        handle = await entry.execute("原始材料", user)
-        with self.app.storage.transaction() as tx:
-            (session,) = tx.sessions.list_sessions()
-            (message,) = tx.sessions.list_messages()
-            self.assertEqual(session.version, draft.version)
-            self.assertEqual((message.session_id, message.run_id), (handle.session_id, handle.id))
-            self.assertEqual((message.role, message.sequence, message.body), ("user", 1, "已筛选"))
-            self.assertNotIn(
-                "原始材料", repr((session, message, tx.runs.list_runs(), tx.runs.list_events()))
-            )
-        self.assertNotIn("原始材料", repr(self.app.storage.query_audit(context("audit.read"))))
-        self.assertEqual(self.runtime.call_count, 0)
 
     def snapshot(self) -> Snapshot:
         with self.app.storage.transaction() as tx:
@@ -142,6 +130,27 @@ class SubmissionContract(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(failure.session_id)
         self.assertIsNone(failure.run_id)
         self.assertNotIn("失败材料", repr((decision, failure)))
+
+
+class SubmissionContract(SubmissionFixture):
+    async def test_only_the_pinned_handlers_prepared_message_is_retained(self) -> None:
+        self.app.handlers.register("safe", Handler(lambda _: "已筛选", str))
+        draft = self.app.save_draft(self.draft, {"application_revision": "safe"}, context("debug"))
+        entry = self.app.get_draft_agent(draft, context("debug"))
+        self.app.save_draft(draft, {"application_revision": "generic-v1"}, context("debug"))
+        user = context("debug")
+        handle = await entry.execute("原始材料", user)
+        with self.app.storage.transaction() as tx:
+            (session,) = tx.sessions.list_sessions()
+            (message,) = tx.sessions.list_messages()
+            self.assertEqual(session.version, draft.version)
+            self.assertEqual((message.session_id, message.run_id), (handle.session_id, handle.id))
+            self.assertEqual((message.role, message.sequence, message.body), ("user", 1, "已筛选"))
+            self.assertNotIn(
+                "原始材料", repr((session, message, tx.runs.list_runs(), tx.runs.list_events()))
+            )
+        self.assertNotIn("原始材料", repr(self.app.storage.query_audit(context("audit.read"))))
+        self.assertEqual(self.runtime.call_count, 0)
 
     async def test_each_write_fault_preserves_existing_state_and_allows_retry(self) -> None:
         # 固定本组的观测点在提交之后、取得名额之前。

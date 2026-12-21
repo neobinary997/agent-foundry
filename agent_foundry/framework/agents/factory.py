@@ -12,6 +12,7 @@ from agent_foundry.framework.audit import (
     AuditEvent,
     AuditReason,
     AuditResult,
+    append_audit,
     record_audit,
 )
 from agent_foundry.framework.authorization import AgentAction, CallContext, GrantKey
@@ -24,8 +25,14 @@ from agent_foundry.framework.execution.submission import (
     RunHandle,
 )
 from agent_foundry.framework.interfaces.agents import Draft, DraftBinding
+from agent_foundry.framework.interfaces.runtime import NativeHistoryUnavailable
 from agent_foundry.framework.interfaces.storage import Storage, Transaction
-from agent_foundry.framework.interfaces.submission import CapacityExceeded, SubmissionDenied
+from agent_foundry.framework.interfaces.submission import (
+    CapacityExceeded,
+    RecoveryMapping,
+    SessionConflict,
+    SubmissionDenied,
+)
 from agent_foundry.framework.resources import ResourceCatalog
 
 from .registry import AgentRegistry, DraftConfigurationError, DraftNotFound, NoRelease
@@ -49,6 +56,17 @@ class DraftAgent(DraftBinding):
     def __reduce__(self) -> tuple[type["DraftAgent"], tuple[object, ...]]:
         # 进程间只传递绑定元数据，接收方须按自己的当前权限重新装配。
         return DraftAgent, tuple(getattr(self, item.name) for item in fields(DraftBinding))
+
+
+@dataclass(frozen=True, slots=True)
+class SessionAgent(DraftBinding):
+    session_id: str
+    _submit: Callable[["SessionAgent", str, str, CallContext], RunHandle] = field(
+        compare=False, repr=False
+    )
+
+    async def resume(self, session_id: str, message: str, context: CallContext) -> RunHandle:
+        return self._submit(self, session_id, message, context)
 
 
 class AgentFactory:
@@ -125,11 +143,20 @@ class AgentFactory:
         self, context: CallContext, action: AuditAction, target: str, owner: GrantKey | None = None
     ) -> Iterator[GrantKey]:
         try:
-            key = GrantKey(context.principal_kind, context.principal_id, context.scope, target)
             with self._storage.transaction() as tx:
+                agent_id = target
+                if action == AuditAction.SESSION_GET:
+                    session = tx.sessions.get_session(target)
+                    if session is not None:
+                        agent_id = session.agent_id
+                        owner = session.owner
+                key = GrantKey(
+                    context.principal_kind, context.principal_id, context.scope, agent_id
+                )
                 grant = tx.grants.get_grant(key)
             allowed = (
-                (owner is None or owner == key)
+                (action != AuditAction.SESSION_GET or owner is not None)
+                and (owner is None or owner == key)
                 and grant is not None
                 and AgentAction.DEBUG in grant.actions
             )
@@ -152,6 +179,10 @@ class AgentFactory:
                 reason = error.reason
             elif isinstance(error, (_AccessRevoked, SubmissionDenied)):
                 reason = AuditReason.PERMISSION_DENIED
+            elif isinstance(error, SessionConflict):
+                reason = AuditReason.CONFLICT
+            elif isinstance(error, NativeHistoryUnavailable):
+                reason = AuditReason.HISTORY_UNAVAILABLE
             elif isinstance(error, QueueClosed):
                 reason = AuditReason.QUEUE_CLOSED
             elif isinstance(error, CapacityExceeded):
@@ -192,9 +223,65 @@ class AgentFactory:
             return replace(
                 entry,
                 _submit=lambda agent, message, caller: self._execute(
-                    entry, key, agent, message, caller
+                    entry, key, agent == entry, message, caller
                 ),
             )
+
+    def get_session_agent(self, session_id: str, context: CallContext) -> SessionAgent:
+        target = session_id if valid_identifier(session_id) else "sessions"
+        with self._debug_access(context, AuditAction.SESSION_GET, target) as key:
+            with self._storage.transaction() as tx:
+                session = tx.sessions.get_session(session_id)
+                if session is None or session.owner != key:
+                    raise _AccessRevoked("无权访问会话")
+                binding = self._resolve(tx, key, session.version).binding
+                if (
+                    session.purpose != "debug"
+                    or session.application_revision != binding.application_revision
+                    or session.configuration_fingerprint != binding.configuration_fingerprint
+                ):
+                    raise DraftConfigurationError(AuditReason.INVALID_CONFIG, "原会话绑定不匹配")
+                self._mapping(tx, session_id, binding)
+                append_audit(
+                    tx,
+                    AuditEvent(
+                        context,
+                        AuditAction.SESSION_GET,
+                        session_id,
+                        result=AuditResult.SUCCESS,
+                        session_id=session_id,
+                    ),
+                )
+
+            def submit(
+                agent: SessionAgent, sid: str, message: str, caller: CallContext
+            ) -> RunHandle:
+                return self._execute(
+                    binding, key, agent == entry and sid == session_id, message, caller, session_id
+                )
+
+            entry = SessionAgent(
+                binding.agent_id,
+                binding.version,
+                binding.engine,
+                binding.resource_id,
+                binding.provider_revision,
+                binding.application_revision,
+                binding.configuration_fingerprint,
+                session_id,
+                submit,
+            )
+            return entry
+
+    @staticmethod
+    def _mapping(tx: Transaction, session_id: str, binding: DraftBinding) -> RecoveryMapping:
+        session = tx.sessions.get_session(session_id)
+        if session is None or session.active_run_id is not None:
+            raise SessionConflict("会话已被占用")
+        mapping = tx.sessions.get_recovery_mapping(session_id)
+        if mapping is None or mapping.engine != binding.engine:
+            raise NativeHistoryUnavailable("原生会话映射不可用")
+        return mapping
 
     @staticmethod
     def _check_input(message: str) -> None:
@@ -213,9 +300,10 @@ class AgentFactory:
         self,
         binding: DraftAgent,
         owner: GrantKey,
-        agent: DraftAgent,
+        matches: bool,
         message: str,
         context: CallContext,
+        session_id: str | None = None,
     ) -> RunHandle:
         if not valid_identifier(context.request_id):
             record_audit(
@@ -243,13 +331,14 @@ class AgentFactory:
                 ):
                     raise _AccessRevoked("调试入口不属于当前主体或范围")
                 current = self._resolve(tx, key, binding.version)
-                if agent != binding or current.binding != binding:
+                if not matches or current.binding != binding:
                     raise DraftConfigurationError(AuditReason.INVALID_CONFIG, "调试入口绑定不匹配")
                 return current
 
             self._check_input(message)
             with self._storage.transaction() as tx:
                 registered = resolve(tx).runtime
+                mapping = None if session_id is None else self._mapping(tx, session_id, binding)
                 self._pending.check_capacity(tx)
             try:
                 prepared = self._prepare(binding.application_revision, message)
@@ -258,11 +347,16 @@ class AgentFactory:
             if prepared is None:
                 raise DraftConfigurationError(AuditReason.INVALID_INPUT, "输入预处理失败")
             self._check_input(prepared)
-            runtime = registered.for_turn()
+            if mapping is None:
+                runtime = registered.for_turn()
+            else:
+                if not registered.capabilities.recovery:
+                    raise DraftConfigurationError(AuditReason.CAPABILITY_MISSING, "引擎不支持恢复")
+                runtime = registered.for_recovery(mapping.session_id, mapping.native_session_id)
             if runtime is registered or runtime.capabilities != registered.capabilities:
                 raise DraftConfigurationError(AuditReason.CAPABILITY_MISSING, "引擎未正确隔离")
             return self._pending.submit(
-                self._storage, owner, context, prepared, runtime, resolve, self._verify
+                self._storage, owner, context, prepared, runtime, resolve, self._verify, mapping
             )
 
     def _resolve(self, tx: Transaction, key: GrantKey, version: int) -> ResolvedDraft[DraftAgent]:

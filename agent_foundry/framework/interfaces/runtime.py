@@ -1,5 +1,5 @@
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -26,7 +26,7 @@ class Request:
     configuration_fingerprint: str
     workdir: Path
     retain_native_history: bool = False
-    native_session_id: str | None = None
+    native_session_id: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,7 +39,7 @@ class Event:
 @dataclass(frozen=True, slots=True)
 class Result:
     reply: str
-    native_session_id: str | None = None
+    native_session_id: str | None = field(default=None, repr=False)
 
 
 class RuntimeFailure(RuntimeError):
@@ -53,6 +53,10 @@ class NativeHistoryUnavailable(RuntimeFailure):
 class Runtime(Protocol):
     def for_turn(self) -> "Runtime":
         """创建本轮专用的适配器，不继承其他轮次的原生历史。"""
+        ...
+
+    def for_recovery(self, session_id: str, native_session_id: str) -> "Runtime":
+        """按已授权的映射创建专用实例，历史缺失时抛出 NativeHistoryUnavailable。"""
         ...
 
     @property

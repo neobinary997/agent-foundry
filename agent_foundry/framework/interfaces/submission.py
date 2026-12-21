@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Literal, Protocol
 
 from agent_foundry.framework.audit import AuditReason
-from agent_foundry.framework.authorization import PrincipalKind
+from agent_foundry.framework.authorization import GrantKey, PrincipalKind
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +22,10 @@ class Session:
     initial_tools: frozenset[tuple[str, str]] = field(init=False, default=frozenset())
     experiment_id: None = field(init=False, default=None)
     release_seq: None = field(init=False, default=None)
+
+    @property
+    def owner(self) -> GrantKey:
+        return GrantKey(self.principal_kind, self.principal_id, self.scope, self.agent_id)
 
 
 type RunStatus = Literal["PENDING", "RUNNING", "COMPLETED", "FAILED"]
@@ -87,7 +91,21 @@ class RecoveryMapping:
     history_ref: str = field(repr=False)
 
 
+class SessionConflict(RuntimeError):
+    """会话已被占用或恢复位置已变化。"""
+
+
 class SessionStore(Protocol):
+    def get_session(self, session_id: str) -> Session | None: ...
+
+    def claim_session(self, mapping: RecoveryMapping, run_id: str) -> None:
+        """按原映射快照占用空闲会话，提交时复核。"""
+        ...
+
+    def consume_mapping(self, session_id: str, run_id: str) -> None:
+        """随执行启动撤下原映射，成功终态再保存确认过的位置。"""
+        ...
+
     def get_recovery_mapping(self, session_id: str) -> RecoveryMapping | None: ...
 
     def release_session(

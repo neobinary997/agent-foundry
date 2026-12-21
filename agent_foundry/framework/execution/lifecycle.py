@@ -80,6 +80,8 @@ async def execute_turn(
     try:
         with storage.transaction() as tx:
             tx.runs.start_run(request.run_id, datetime.now(UTC))
+            if request.native_session_id is not None:
+                tx.sessions.consume_mapping(request.session_id, request.run_id)
         outcome = await _invoke(access, runtime, request, verify, retain_messages)
         with storage.transaction() as tx:
             tx.runs.finish_run(

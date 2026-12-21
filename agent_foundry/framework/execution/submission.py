@@ -23,6 +23,7 @@ from agent_foundry.framework.interfaces.runtime import Request, Runtime
 from agent_foundry.framework.interfaces.storage import Storage, Transaction
 from agent_foundry.framework.interfaces.submission import (
     Message,
+    RecoveryMapping,
     Run,
     RunEvent,
     RunView,
@@ -163,9 +164,10 @@ class PendingRuns:
         runtime: Runtime,
         resolve: Callable[[Transaction], ResolvedDraft[T]],
         verify: Callable[[str, str], str],
+        mapping: RecoveryMapping | None,
     ) -> RunHandle:
         retained = redact(prepared) if self._retain_messages else None
-        handle = RunHandle(uuid4().hex, uuid4().hex)
+        handle = RunHandle(uuid4().hex, uuid4().hex if mapping is None else mapping.session_id)
         with self._submitting_turn(), ExitStack() as cleanup:
             directory = TemporaryDirectory(prefix="agent-foundry-")
             cleanup.callback(directory.cleanup)
@@ -185,8 +187,9 @@ class PendingRuns:
                     binding.configuration_fingerprint,
                     environment.workdir,
                     retain_native_history=self._retain_native_history,
+                    native_session_id=None if mapping is None else mapping.native_session_id,
                 )
-                self._write(tx, binding, context, handle, retained, resolved.model)
+                self._write(tx, binding, context, handle, retained, resolved.model, mapping)
             with self._lock:
                 self._items[handle.id] = _Pending(environment, runtime, request, directory)
                 cleanup.pop_all()
@@ -247,30 +250,37 @@ class PendingRuns:
         handle: RunHandle,
         retained: str | None,
         model: str,
+        mapping: RecoveryMapping | None,
     ) -> None:
         now = datetime.now(UTC)
-        tx.sessions.insert_session(
-            Session(
-                handle.session_id,
-                context.principal_kind,
-                context.principal_id,
-                context.scope,
-                binding.agent_id,
-                binding.version,
-                binding.application_revision,
-                binding.configuration_fingerprint,
-                handle.id,
-                now,
+        if mapping is not None:
+            tx.sessions.claim_session(mapping, handle.id)
+        else:
+            tx.sessions.insert_session(
+                Session(
+                    handle.session_id,
+                    context.principal_kind,
+                    context.principal_id,
+                    context.scope,
+                    binding.agent_id,
+                    binding.version,
+                    binding.application_revision,
+                    binding.configuration_fingerprint,
+                    handle.id,
+                    now,
+                )
             )
-        )
         tx.runs.insert_run(
             Run(handle.id, handle.session_id, context.request_id, now, binding.engine, model),
             self._capacity,
         )
         tx.runs.append_event(RunEvent(handle.id, 1, now))
         if retained is not None:
+            sequence = 1 + sum(
+                m.session_id == handle.session_id for m in tx.sessions.list_messages()
+            )
             tx.sessions.append_message(
-                Message(uuid4().hex, handle.session_id, handle.id, 1, retained, now)
+                Message(uuid4().hex, handle.session_id, handle.id, sequence, retained, now)
             )
         append_audit(
             tx,

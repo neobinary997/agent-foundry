@@ -1,41 +1,101 @@
 import asyncio
-import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from agent_foundry.bootstrap import StorageBackend, start
 from agent_foundry.framework.audit import AuditEvent
-from agent_foundry.framework.execution.submission import RunInterrupted
+from agent_foundry.framework.authorization import CallContext
+from agent_foundry.framework.execution.submission import RunHandle, RunInterrupted
 from agent_foundry.framework.interfaces.storage import Transaction
-from agent_foundry.runtimes.simulated import SimulatedRuntime
+from agent_foundry.framework.interfaces.submission import SessionConflict
 from tests.contracts.audit_contract import context
-from tests.contracts.submission_contract import configure
+from tests.contracts.submission_contract import SubmissionFixture
 
 
-class ExecutionContract(unittest.IsolatedAsyncioTestCase):
-    backend = StorageBackend.MEMORY
+class TurnLifecycle(SubmissionFixture):
+    retain_native_history = True
 
-    def setUp(self) -> None:
-        path = None
-        if self.backend == StorageBackend.SQLITE:
-            path = Path(self.enterContext(TemporaryDirectory())) / "execution.sqlite"
-        self.app = start(
-            self.backend, sqlite_path=path, retain_messages=True, retain_native_history=True
-        )
-        self.addCleanup(self.app.close)
-        self.user = context("debug")
-        self.draft = configure(self.app)
-        self.entry = self.app.get_draft_agent(self.draft, self.user)
-        runtime = self.app.runtimes.resolve("simulated")
-        assert isinstance(runtime, SimulatedRuntime)
-        self.runtime = runtime
+    async def submit(self, message: str, user: CallContext) -> RunHandle:
+        return await self.entry.execute(message, user)
 
     async def test_start_commit_rollback_keeps_pending_only(self) -> None:
         await self.check_commit_fault("RUNNING", ["PENDING"], 0)
 
+    async def test_terminal_commit_rollback_never_delivers_success(self) -> None:
+        await self.check_commit_fault("COMPLETED", ["PENDING", "RUNNING"], 1)
+
+    async def check_commit_fault(self, kind: str, expected: list[str], calls: int) -> None:
+        transaction = self.app.storage.transaction
+        staged = []
+        original = self.snapshot()
+        mapping = None
+        if original.sessions:
+            with transaction() as tx:
+                mapping = tx.sessions.get_recovery_mapping(original.sessions[0].session_id)
+                self.assertIsNotNone(mapping)
+
+        @contextmanager
+        def fail_commit() -> Iterator[Transaction]:
+            with transaction() as tx:
+                before = tx.runs.list_events()
+                yield tx
+                after = tx.runs.list_events()
+                if after != before and after[-1].kind == kind:
+                    session = tx.sessions.list_sessions()[0]
+                    staged.append(
+                        (
+                            tx.runs.list_runs()[-1].status,
+                            len(tx.sessions.list_messages()),
+                            tx.sessions.get_recovery_mapping(session.session_id) is not None,
+                        )
+                    )
+                    raise OSError("提交故障")
+
+        with patch.object(self.app.storage, "transaction", fail_commit):
+            handle = await self.submit("材料", context("debug"))
+            with self.assertRaises(RunInterrupted):
+                await asyncio.wait_for(self.app.wait(handle.id, self.user), timeout=1)
+        self.assertEqual(staged, [(kind, len(original.messages) + 1 + calls, bool(calls))])
+        self.assertEqual(self.runtime.call_count - original.calls, calls)
+        result = self.app.get_run(handle.id, self.user)
+        self.assertEqual(result.status, expected[-1])
+        self.assertIsNone(result.reply)
+        with transaction() as tx:
+            self.assertEqual(tx.runs.list_runs()[:-1], original.runs)
+            self.assertEqual(tx.runs.list_events()[: len(original.events)], original.events)
+            self.assertEqual(
+                [e.kind for e in tx.runs.list_events() if e.run_id == handle.id], expected
+            )
+            self.assertEqual(tx.sessions.list_messages()[:-1], original.messages)
+            self.assertEqual(tx.sessions.list_messages()[-1].run_id, handle.id)
+            self.assertEqual(
+                tx.sessions.get_recovery_mapping(handle.session_id),
+                mapping if kind == "RUNNING" else None,
+            )
+            self.assertEqual(tx.sessions.list_sessions()[0].active_run_id, handle.id)
+        if original.sessions:
+            committed = self.snapshot()
+            with self.assertRaises(SessionConflict):
+                await self.submit("追问", context("debug"))
+            self.assertEqual(self.snapshot(), committed)
+        audit = self.app.storage.query_audit(context("audit.read"))
+        self.assertFalse(
+            any(
+                e.action == "run.wait" and e.result == "success" and e.run_id == handle.id
+                for e in audit
+            )
+        )
+        self.assertTrue(
+            any(
+                e.action == "run.execute"
+                and e.run_id == handle.id
+                and e.reason_code == "storage_failure"
+                for e in audit
+            )
+        )
+
+
+class ExecutionContract(TurnLifecycle):
     async def test_wait_delivers_only_after_terminal_commit(self) -> None:
         transaction = self.app.storage.transaction
         observed: list[tuple[str, int, bool]] = []
@@ -66,9 +126,6 @@ class ExecutionContract(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(observed, [("RUNNING", 1, False), ("COMPLETED", 2, True)])
         self.assertEqual(result.reply, "合成回复")
 
-    async def test_terminal_commit_rollback_never_delivers_success(self) -> None:
-        await self.check_commit_fault("COMPLETED", ["PENDING", "RUNNING"], 1)
-
     async def test_session_write_failure_rolls_back_terminal_event(self) -> None:
         transaction = self.app.storage.transaction
 
@@ -92,52 +149,6 @@ class ExecutionContract(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(tx.sessions.list_sessions()[0].active_run_id, first.id)
             self.assertEqual(len(tx.sessions.list_messages()), 1)
             self.assertIsNone(tx.sessions.get_recovery_mapping(first.session_id))
-
-    async def check_commit_fault(self, kind: str, expected: list[str], calls: int) -> None:
-        transaction = self.app.storage.transaction
-        staged = []
-
-        @contextmanager
-        def fail_commit() -> Iterator[Transaction]:
-            with transaction() as tx:
-                before = tx.runs.list_events()
-                yield tx
-                after = tx.runs.list_events()
-                if after != before and after[-1].kind == kind:
-                    session = tx.sessions.list_sessions()[0]
-                    staged.append(
-                        (
-                            tx.runs.list_runs()[0].status,
-                            len(tx.sessions.list_messages()),
-                            tx.sessions.get_recovery_mapping(session.session_id) is not None,
-                        )
-                    )
-                    raise OSError("提交故障")
-
-        with patch.object(self.app.storage, "transaction", fail_commit):
-            first = await self.entry.execute("材料", self.user)
-            with self.assertRaises(RunInterrupted):
-                await asyncio.wait_for(self.app.wait(first.id, self.user), timeout=1)
-        self.assertEqual(staged, [(kind, 1 + calls, bool(calls))])
-        self.assertEqual(self.runtime.call_count, calls)
-        result = self.app.get_run(first.id, self.user)
-        self.assertEqual(result.status, expected[-1])
-        self.assertIsNone(result.reply)
-        with transaction() as tx:
-            self.assertEqual([e.kind for e in tx.runs.list_events()], expected)
-            self.assertEqual(len(tx.sessions.list_messages()), 1)
-            self.assertIsNone(tx.sessions.get_recovery_mapping(first.session_id))
-            self.assertEqual(tx.sessions.list_sessions()[0].active_run_id, first.id)
-        audit = self.app.storage.query_audit(context("audit.read"))
-        self.assertFalse(any(e.action == "run.wait" and e.result == "success" for e in audit))
-        self.assertTrue(
-            any(
-                e.action == "run.execute"
-                and e.run_id == first.id
-                and e.reason_code == "storage_failure"
-                for e in audit
-            )
-        )
 
     async def test_read_grant_must_survive_success_commit(self) -> None:
         first = await self.entry.execute("材料", self.user)

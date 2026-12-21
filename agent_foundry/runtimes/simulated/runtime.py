@@ -58,6 +58,7 @@ class SimulatedRuntime:
         self._call_count = 0
         self._plans: deque[SimulationPlan] = deque()
         self._native_histories: set[tuple[str, str]] = set()
+        self._recovery: tuple[str, str] | None = None
         self._archive: set[tuple[str, str]] | None = None
 
     def for_turn(self) -> "SimulatedRuntime":
@@ -66,6 +67,14 @@ class SimulatedRuntime:
         runtime._fallback = self._next_plan
         # 注册实例保存可按原会话探测的历史，其他轮次不能读取这个集合。
         runtime._archive = self._native_histories
+        return runtime
+
+    def for_recovery(self, session_id: str, native_session_id: str) -> "SimulatedRuntime":
+        key = (session_id, native_session_id)
+        if key not in self._native_histories:
+            raise NativeHistoryUnavailable("原生会话历史不可用")
+        runtime = self.for_turn()
+        runtime._recovery = key
         return runtime
 
     def _next_plan(self) -> SimulationPlan:
@@ -106,18 +115,23 @@ class SimulatedRuntime:
                 self._archive.discard(key)
 
     async def has_native_history(self, session_id: str, native_session_id: str) -> bool:
-        return (session_id, native_session_id) in self._native_histories
+        key = (session_id, native_session_id)
+        if self._recovery is not None:
+            return key == self._recovery and self._archive is not None and key in self._archive
+        return key in self._native_histories
 
     async def execute(self, request: Request, emit: Callable[[Event], Awaitable[None]]) -> Result:
-        self._observe(request)
-        plan = self._next_plan()
         native_session_id = request.native_session_id
+        if self._recovery is not None and native_session_id is None:
+            raise NativeHistoryUnavailable("追问须指定原生会话")
         if native_session_id is not None and (
             not request.retain_native_history
             or not await self.has_native_history(request.session_id, native_session_id)
         ):
             raise NativeHistoryUnavailable("原生会话历史不可用")
 
+        self._observe(request)
+        plan = self._next_plan()
         pause = plan.pause
         for count, chunk in enumerate(plan.chunks):
             if pause is not None and count == plan.pause_after_events:

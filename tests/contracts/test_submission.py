@@ -10,7 +10,8 @@ from uuid import UUID, uuid4
 from agent_foundry.bootstrap import StorageBackend, start
 from agent_foundry.framework.audit import AuditAction, AuditEvent, AuditResult
 from agent_foundry.framework.interfaces.storage import Transaction
-from tests.contracts import execution_contract, submission_contract
+from agent_foundry.framework.interfaces.submission import Run, RunEvent, SessionConflict
+from tests.contracts import execution_contract, resume_contract, submission_contract
 from tests.contracts.audit_contract import context
 
 
@@ -160,3 +161,85 @@ class MemorySubmissionTests(submission_contract.SubmissionContract):
 
 class MemoryExecutionTests(execution_contract.ExecutionContract):
     pass
+
+
+class MemoryResumeTests(resume_contract.ResumeContract):
+    async def test_stale_claim_cannot_commit_after_another_turn_releases_the_session(self) -> None:
+        with self.assertRaises(SessionConflict), self.app.storage.transaction() as stale:
+            stale.sessions.claim_session(self.mapping, "stale")
+            run = self.original_run
+            stale.runs.insert_run(
+                Run("stale", self.sid, "old", run.queued_at, run.engine, run.model), 1
+            )
+            stale.runs.append_event(RunEvent("stale", 1, run.queued_at))
+            handle = await self.submit("新一轮", context("debug"))
+            await self.app.wait(handle.id, self.user)
+            committed = self.snapshot()
+        self.assertEqual(self.snapshot(), committed)
+        with self.app.storage.transaction() as tx:
+            self.assertEqual(
+                tx.sessions.get_recovery_mapping(self.sid),
+                replace(self.mapping, history_ref=handle.id),
+            )
+
+    async def test_session_grant_must_survive_entry_commit(self) -> None:
+        transaction = self.app.storage.transaction
+
+        @contextmanager
+        def revoke() -> Iterator[Transaction]:
+            with transaction() as tx:
+                append = tx.audit.append
+
+                def intercept(event: AuditEvent) -> None:
+                    append(event)
+                    if event.action == "session.get" and event.result == "success":
+                        self.app.grants.revoke(
+                            context("grant.manage"),
+                            self.draft.agent_id,
+                            self.user.principal_kind,
+                            self.user.principal_id,
+                        )
+
+                with patch.object(tx.audit, "append", intercept):
+                    yield tx
+
+        with (
+            patch.object(self.app.storage, "transaction", revoke),
+            self.assertRaises(PermissionError),
+        ):
+            self.app.get_session_agent(self.sid, context("debug"))
+
+    def test_only_one_resume_can_commit_against_the_same_snapshot(self) -> None:
+        barrier = Barrier(2, timeout=5)
+        transaction = self.app.storage.transaction
+
+        @contextmanager
+        def simultaneous() -> Iterator[Transaction]:
+            with transaction() as tx:
+                before = tx.runs.list_runs()
+                yield tx
+                after = tx.runs.list_runs()
+                if len(after) > len(before) and after[-1].status == "PENDING":
+                    barrier.wait()
+
+        async def submit() -> None:
+            caller = context("debug")
+            handle = await self.submit("追问", caller)
+            await self.app.wait(handle.id, caller)
+
+        with (
+            patch.object(self.app.storage, "transaction", simultaneous),
+            ThreadPoolExecutor(2) as pool,
+        ):
+            futures = [pool.submit(asyncio.run, submit()) for _ in range(2)]
+        errors = [f.exception() for f in futures if f.exception() is not None]
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], SessionConflict)
+        state = self.snapshot()
+        self.assertEqual((len(state.runs), len(state.messages), state.calls), (2, 4, 2))
+        self.assertEqual(state.sessions, (self.session,))
+        audit = self.app.storage.query_audit(context("audit.read"))
+        self.assertEqual(
+            [e.reason_code for e in audit if e.action == "run.submit" and e.result == "failure"],
+            ["conflict"],
+        )
