@@ -102,6 +102,10 @@ class AgentRegistry:
                 raise ValueError(f"{agent_id} 未指定当前版本")
         return registry
 
+    @property
+    def ids(self) -> tuple[str, ...]:
+        return tuple(self._current)
+
     def get(self, agent_id: str, version: str | None = None) -> AgentDefinition:
         try:
             if version is None:

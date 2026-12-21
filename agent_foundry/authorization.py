@@ -72,7 +72,9 @@ class Authorization:
     def __init__(self, resolve: ResolvePolicy) -> None:
         self._resolve = resolve
 
-    def authorize(self, context: CallContext, agent_id: str) -> Access:
+    def authorize(
+        self, context: CallContext, agent_id: str, *, ceiling: Tools | None = None
+    ) -> Access:
         if not isinstance(context, CallContext) or not agent_id.strip():
             raise PermissionError("缺少可信调用上下文或 Agent ID")
 
@@ -82,4 +84,7 @@ class Authorization:
                 raise PermissionError("无权使用该 Agent")
             return policy.effective()
 
-        return Access(context, agent_id, current(), current)
+        initial = current()
+        if ceiling is not None:
+            initial = _intersection(initial, ceiling)
+        return Access(context, agent_id, initial, current)
