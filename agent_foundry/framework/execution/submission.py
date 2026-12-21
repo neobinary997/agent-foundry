@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import Future
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
@@ -58,13 +58,14 @@ class ResolvedDraft[T: DraftBinding]:
     provider: ProviderConfig
 
 
-@dataclass(frozen=True, slots=True, repr=False)
+@dataclass(slots=True, repr=False)
 class _Pending:
     environment: Environment
     runtime: Runtime
     request: Request
     directory: TemporaryDirectory[str]
     done: Future[None] = field(default_factory=Future)
+    changed: Future[None] = field(default_factory=Future)
 
 
 class QueueClosed(RuntimeError):
@@ -109,6 +110,7 @@ class PendingRuns:
                 task.get_loop().call_soon_threadsafe(task.cancel)
         with ExitStack() as cleanup:
             for item in items.values():
+                item.changed.set_result(None)
                 item.done.set_result(None)
                 cleanup.callback(item.directory.cleanup)
 
@@ -212,6 +214,7 @@ class PendingRuns:
             try:
                 item.directory.cleanup()
             finally:
+                item.changed.set_result(None)
                 item.done.set_result(None)
 
     async def _run(
@@ -229,8 +232,48 @@ class PendingRuns:
                 await asyncio.shield(asyncio.wrap_future(permit))
             if not self._closed:
                 await execute_turn(
-                    storage, runtime, request, verify, context, self._retain_messages
+                    storage,
+                    runtime,
+                    request,
+                    verify,
+                    context,
+                    self._retain_messages,
+                    lambda: self._notify(request.run_id),
                 )
+
+    def _notify(self, run_id: str) -> None:
+        with self._lock:
+            item = self._items.get(run_id)
+            if item is not None:
+                changed, item.changed = item.changed, Future()
+                changed.set_result(None)
+
+    async def events(
+        self, storage: Storage, run_id: str, context: CallContext, after_sequence: int
+    ) -> AsyncIterator[RunEvent]:
+        if type(after_sequence) is not int or after_sequence < 0:
+            raise ValueError("事件游标须为非负整数")
+        access = RunAccess(storage, context, run_id, AuditAction.RUN_EVENTS)
+        access.authorize()
+        opening = True
+        while True:
+            # 先获取通知再查已提交事件，防止在补读和等待之间漏掉一次提交。
+            with self._lock:
+                item = self._items.get(run_id)
+                changed = item.changed if item is not None else None
+            event, ended = access.read_event(after_sequence + 1, opening=opening)
+            opening = False
+            if event is not None:
+                yield event
+                if event.kind in ("COMPLETED", "FAILED"):
+                    return
+                after_sequence = event.sequence
+            elif ended:
+                return
+            elif changed is None:
+                raise RunInterrupted("执行中断，请核对已提交的事件")
+            else:
+                await asyncio.shield(asyncio.wrap_future(changed))
 
     def get_run(self, storage: Storage, run_id: str, context: CallContext) -> RunView:
         access = RunAccess(storage, context, run_id, AuditAction.RUN_GET)

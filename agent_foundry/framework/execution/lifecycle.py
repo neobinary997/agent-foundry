@@ -13,7 +13,7 @@ from agent_foundry.framework.authorization import CallContext
 from agent_foundry.framework.interfaces.runtime import Event, Request, Runtime
 from agent_foundry.framework.interfaces.storage import Storage
 from agent_foundry.framework.interfaces.submission import RecoveryMapping
-from agent_foundry.framework.sessions import redact
+from agent_foundry.framework.sessions import StreamRedactor, redact
 
 from .access import RunAccess, RunDenied
 
@@ -25,8 +25,8 @@ class _Outcome:
     mapping: RecoveryMapping | None = None
 
 
-async def _discard_fragment(event: Event) -> None:
-    """首轮仅保存通过应用核验的最终回复。"""
+class _FragmentWriteFailed(RuntimeError):
+    pass
 
 
 async def _invoke(
@@ -35,6 +35,7 @@ async def _invoke(
     request: Request,
     verify: Callable[[str, str], str],
     retain_messages: bool,
+    notify: Callable[[], None],
 ) -> _Outcome:
     try:
         access.authorize()
@@ -45,8 +46,19 @@ async def _invoke(
     except Exception:
         return _Outcome(AuditReason.STORAGE_FAILURE)
 
+    redactor = StreamRedactor()
+
+    async def emit(event: Event) -> None:
+        text = redactor.fragment(event.text) if retain_messages else None
+        try:
+            with access.storage.transaction() as tx:
+                tx.runs.append_fragment(request.run_id, datetime.now(UTC), text)
+        except Exception as error:
+            raise _FragmentWriteFailed from error
+        notify()
+
     try:
-        result = await runtime.execute(request, _discard_fragment)
+        result = await runtime.execute(request, emit)
         native = result.native_session_id
         mapping = None
         if (
@@ -55,6 +67,8 @@ async def _invoke(
             and await runtime.has_native_history(request.session_id, native)
         ):
             mapping = RecoveryMapping(request.session_id, run.engine, native, request.run_id)
+    except _FragmentWriteFailed:
+        return _Outcome(AuditReason.STORAGE_FAILURE)
     except Exception:
         return _Outcome(AuditReason.ENGINE_FAILURE)
 
@@ -75,6 +89,7 @@ async def execute_turn(
     verify: Callable[[str, str], str],
     context: CallContext,
     retain_messages: bool,
+    notify: Callable[[], None],
 ) -> None:
     access = RunAccess(storage, context, request.run_id, AuditAction.RUN_EXECUTE)
     try:
@@ -82,7 +97,8 @@ async def execute_turn(
             tx.runs.start_run(request.run_id, datetime.now(UTC))
             if request.native_session_id is not None:
                 tx.sessions.consume_mapping(request.session_id, request.run_id)
-        outcome = await _invoke(access, runtime, request, verify, retain_messages)
+        notify()
+        outcome = await _invoke(access, runtime, request, verify, retain_messages, notify)
         with storage.transaction() as tx:
             tx.runs.finish_run(
                 request.run_id,
@@ -107,6 +123,7 @@ async def execute_turn(
                         session_id=request.session_id,
                     ),
                 )
+        notify()
     except Exception:
         access.failure(AuditReason.STORAGE_FAILURE)
         return

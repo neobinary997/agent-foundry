@@ -1,3 +1,3 @@
-from .redaction import redact
+from .redaction import StreamRedactor, redact
 
-__all__ = ["redact"]
+__all__ = ["StreamRedactor", "redact"]

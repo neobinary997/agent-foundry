@@ -61,9 +61,12 @@ class RunEvent:
     run_id: str
     sequence: int
     occurred_at: datetime
-    kind: RunStatus = "PENDING"
+    kind: RunStatus | Literal["DELTA"] = "PENDING"
+    text: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
+        if self.kind != "DELTA" and self.text is not None:
+            raise ValueError("只有流式事件可附带片段")
         if (self.kind == "PENDING") != (self.sequence == 1):
             raise ValueError("首事件须为 PENDING")
 
@@ -140,6 +143,10 @@ class RunStore(Protocol):
     def insert_run(self, run: Run, capacity: int) -> None: ...
 
     def start_run(self, run_id: str, at: datetime) -> None: ...
+
+    def append_fragment(self, run_id: str, at: datetime, text: str | None) -> None: ...
+
+    def get_event(self, run_id: str, sequence: int) -> RunEvent | None: ...
 
     def finish_run(
         self,

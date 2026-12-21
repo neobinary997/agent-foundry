@@ -33,7 +33,9 @@ class FirstTurnTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(pause.reached.wait(), timeout=1)
             self.assertEqual(app.get_run(first.id, user).status, "RUNNING")
             with app.storage.transaction() as tx:
-                self.assertEqual([e.kind for e in tx.runs.list_events()], ["PENDING", "RUNNING"])
+                self.assertEqual(
+                    [e.kind for e in tx.runs.list_events()], ["PENDING", "RUNNING", "DELTA"]
+                )
                 self.assertEqual(len(tx.sessions.list_messages()), 1)
         finally:
             pause.release.set()
@@ -49,7 +51,7 @@ class FirstTurnTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(
                 [(e.sequence, e.kind) for e in tx.runs.list_events()],
-                [(1, "PENDING"), (2, "RUNNING"), (3, "COMPLETED")],
+                [(1, "PENDING"), (2, "RUNNING"), (3, "DELTA"), (4, "DELTA"), (5, "COMPLETED")],
             )
             self.assertIsNone(tx.sessions.list_sessions()[0].active_run_id)
 
@@ -107,7 +109,7 @@ class FirstTurnTests(unittest.IsolatedAsyncioTestCase):
                 with app.storage.transaction() as tx:
                     self.assertEqual(
                         [e.kind for e in tx.runs.list_events() if e.run_id == first.id],
-                        ["PENDING", "RUNNING", "FAILED"],
+                        ["PENDING", "RUNNING", "DELTA", "DELTA", "FAILED"],
                     )
                     self.assertFalse(
                         [m for m in tx.sessions.list_messages() if m.role == "assistant"]
@@ -233,6 +235,11 @@ class FirstTurnTests(unittest.IsolatedAsyncioTestCase):
                             app.get_run(first.id, user),
                             first,
                         )
+                    stream = [e async for e in app.events(first.id, user)]
+                    self.assertEqual(
+                        [event.text for event in stream if event.kind == "DELTA"],
+                        ["合成", "回复"] if messages else [None, None],
+                    )
                     self.assertNotIn("DEMO_VALUE", repr(public))
                     if not messages:
                         self.assertNotIn("合成结论", repr(public))

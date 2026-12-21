@@ -22,7 +22,7 @@ class TurnLifecycle(SubmissionFixture):
         await self.check_commit_fault("RUNNING", ["PENDING"], 0)
 
     async def test_terminal_commit_rollback_never_delivers_success(self) -> None:
-        await self.check_commit_fault("COMPLETED", ["PENDING", "RUNNING"], 1)
+        await self.check_commit_fault("COMPLETED", ["PENDING", "RUNNING", "DELTA", "DELTA"], 1)
 
     async def check_commit_fault(self, kind: str, expected: list[str], calls: int) -> None:
         transaction = self.app.storage.transaction
@@ -58,8 +58,14 @@ class TurnLifecycle(SubmissionFixture):
         self.assertEqual(staged, [(kind, len(original.messages) + 1 + calls, bool(calls))])
         self.assertEqual(self.runtime.call_count - original.calls, calls)
         result = self.app.get_run(handle.id, self.user)
-        self.assertEqual(result.status, expected[-1])
+        self.assertEqual(result.status, "PENDING" if kind == "RUNNING" else "RUNNING")
         self.assertIsNone(result.reply)
+        delivered = []
+        async with asyncio.timeout(1):
+            with self.assertRaises(RunInterrupted):
+                async for event in self.app.events(handle.id, self.user):
+                    delivered.append(event.kind)
+        self.assertEqual(delivered, expected)
         with transaction() as tx:
             self.assertEqual(tx.runs.list_runs()[:-1], original.runs)
             self.assertEqual(tx.runs.list_events()[: len(original.events)], original.events)
@@ -145,7 +151,9 @@ class ExecutionContract(TurnLifecycle):
             await asyncio.wait_for(self.app.wait(first.id, self.user), timeout=1)
         self.assertEqual(self.runtime.call_count, 1)
         with transaction() as tx:
-            self.assertEqual([e.kind for e in tx.runs.list_events()], ["PENDING", "RUNNING"])
+            self.assertEqual(
+                [e.kind for e in tx.runs.list_events()], ["PENDING", "RUNNING", "DELTA", "DELTA"]
+            )
             self.assertEqual(tx.sessions.list_sessions()[0].active_run_id, first.id)
             self.assertEqual(len(tx.sessions.list_messages()), 1)
             self.assertIsNone(tx.sessions.get_recovery_mapping(first.session_id))

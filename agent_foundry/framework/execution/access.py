@@ -12,7 +12,7 @@ from agent_foundry.framework.audit import (
 from agent_foundry.framework.authorization import AgentAction, CallContext, GrantKey
 from agent_foundry.framework.authorization.grants import valid_identifier
 from agent_foundry.framework.interfaces.storage import Storage, Transaction
-from agent_foundry.framework.interfaces.submission import Run, RunView, SubmissionDenied
+from agent_foundry.framework.interfaces.submission import Run, RunEvent, RunView, SubmissionDenied
 
 
 class RunInterrupted(RuntimeError):
@@ -97,6 +97,31 @@ class RunAccess:
         if run is None:
             raise RunDenied("执行访问权限已失效")
         return run
+
+    def read_event(self, sequence: int, *, opening: bool) -> tuple[RunEvent | None, bool]:
+        try:
+            with self.storage.transaction() as tx:
+                run = self.recheck(tx)
+                event = tx.runs.get_event(self.run_id, sequence)
+                if opening:
+                    append_audit(
+                        tx,
+                        AuditEvent(
+                            self.context,
+                            self.action,
+                            self.run_id,
+                            result=AuditResult.SUCCESS,
+                            run_id=self.run_id,
+                            session_id=run.session_id,
+                        ),
+                    )
+            return event, run.ended_at is not None
+        except (RunDenied, SubmissionDenied):
+            self.failure(AuditReason.PERMISSION_DENIED)
+            raise
+        except Exception:
+            self.failure(AuditReason.STORAGE_FAILURE)
+            raise
 
     def read(self) -> RunView:
         try:

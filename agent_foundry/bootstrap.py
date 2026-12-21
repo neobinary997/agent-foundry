@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -13,7 +13,7 @@ from .framework.execution import RuntimeRegistry
 from .framework.execution.submission import PendingRuns
 from .framework.interfaces.agents import DEFAULT_APPLICATION_REVISION, DraftChanges
 from .framework.interfaces.storage import Storage
-from .framework.interfaces.submission import RunView
+from .framework.interfaces.submission import RunEvent, RunView
 from .framework.resources import ResourceCatalog
 from .runtimes.sdk import SDKRuntime
 from .runtimes.simulated import SimulatedRuntime
@@ -85,6 +85,12 @@ class Application[Host]:
 
     def get_run(self, run_id: str, context: CallContext) -> RunView:
         return self._pending.get_run(self.storage, run_id, context)
+
+    def events(
+        self, run_id: str, context: CallContext, *, after_sequence: int = 0
+    ) -> AsyncIterator[RunEvent]:
+        """从上次收到的序号之后回放并跟随，直到本次执行结束。"""
+        return self._pending.events(self.storage, run_id, context, after_sequence)
 
     async def wait(self, run_id: str, context: CallContext) -> RunView:
         return await self._pending.wait(self.storage, run_id, context)

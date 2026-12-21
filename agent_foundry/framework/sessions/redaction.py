@@ -58,3 +58,21 @@ def redact(message: str) -> str:
         start = _value_end(message, field.end())
     parts.append(message[start:])
     return "".join(parts)
+
+
+class StreamRedactor:
+    """字段名和值可能跨片段。发现敏感字段后，后续进度仅保留元数据。"""
+
+    def __init__(self) -> None:
+        self._prefix: str | None = ""
+
+    def fragment(self, text: str) -> str | None:
+        if self._prefix is None:
+            return None
+        start = len(self._prefix)
+        self._prefix += text
+        field = _FIELD.search(self._prefix)
+        if field is None:
+            return text
+        self._prefix = None
+        return text[: max(0, field.start() - start)] + "[已脱敏]"

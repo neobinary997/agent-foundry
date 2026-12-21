@@ -57,6 +57,13 @@ class SDKTests(unittest.IsolatedAsyncioTestCase):
                     first.session_id, "追问ABC", caller
                 )
                 self.assertEqual((await app.wait(second.id, caller)).reply, "合成报告")
+                for run in (first, second):
+                    events = [e async for e in app.events(run.id, caller)]
+                    self.assertEqual(
+                        [e.text for e in events if e.kind == "DELTA"],
+                        (["处理中"] if engine == "codex" else []) + ["合成", "报告"],
+                    )
+                    self.assertEqual(events[-1].kind, "COMPLETED")
                 path = "/service/responses" if engine == "codex" else "/service/v1/messages"
                 self.assertEqual(
                     [(p.split("?")[0], m) for p, m, _ in server.requests],

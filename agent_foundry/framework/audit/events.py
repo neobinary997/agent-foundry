@@ -20,6 +20,7 @@ class AuditAction(StrEnum):
     DRAFT_SAVE = "draft.save"
     DRAFT_DEBUG = "draft.debug"
     SESSION_GET = "session.get"
+    RUN_EVENTS = "run.events"
     RUN_GET = "run.get"
     RUN_WAIT = "run.wait"
     RUN_EXECUTE = "run.execute"

@@ -76,9 +76,10 @@ class ResumeContract(TurnLifecycle):
             self.assertEqual(tx.sessions.list_sessions(), (self.session,))
             self.assertEqual(tx.sessions.list_messages()[:-1], self.messages)
             self.assertEqual(tx.sessions.list_messages()[-1].role, "user")
-            self.assertEqual(tx.runs.list_events()[:-3], self.events)
+            self.assertEqual(tx.runs.list_events()[: len(self.events)], self.events)
             self.assertEqual(
-                [e.kind for e in tx.runs.list_events()[-3:]], ["PENDING", "RUNNING", "FAILED"]
+                [e.kind for e in tx.runs.list_events()[len(self.events) :]],
+                ["PENDING", "RUNNING", "DELTA", "DELTA", "FAILED"],
             )
             self.assertIsNone(tx.sessions.get_recovery_mapping(self.sid))
         audit = self.app.storage.query_audit(context("audit.read"))

@@ -45,6 +45,7 @@ class _Transition:
     before: Run
     after: Run
     at: datetime
+    fragment: RunEvent | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +71,10 @@ class _Records:
         if session.active_run_id != before.run_id:
             raise RuntimeError("执行未占用会话")
         sequence = 1 + sum(e.run_id == after.run_id for e in self.events)
+        if change.fragment is not None:
+            if change.fragment.sequence != sequence:
+                raise RuntimeError("执行事件序号冲突")
+            return replace(self, events=(*self.events, change.fragment))
         event = RunEvent(after.run_id, sequence, change.at, after.status)
         runs = tuple(after if run == before else run for run in self.runs)
         return replace(self, runs=runs, events=(*self.events, event))
@@ -134,6 +139,7 @@ class _Transaction:
         self._grants = grants
         self._grant_updates: _Grants = {}
         self._grant_reads: set[GrantKey] = set()
+        self._event_read = False
         self._snapshot = snapshot
         self._updates: _History = {}
         self._definitions = definitions
@@ -169,7 +175,7 @@ class _Transaction:
         if (
             run.session_id != session_id
             or mapping is None
-            or not any(change.after == run for change in self._changes)
+            or not any(change.fragment is None and change.after == run for change in self._changes)
         ):
             raise ValueError("须随本轮启动使用原生映射")
         self._records = self._records.consume(mapping)
@@ -194,6 +200,12 @@ class _Transaction:
     def list_events(self) -> tuple[RunEvent, ...]:
         self._check_open()
         return self._records.events + self._delta.events
+
+    def get_event(self, run_id: str, sequence: int) -> RunEvent | None:
+        self._event_read = True
+        return next(
+            (e for e in self.list_events() if e.run_id == run_id and e.sequence == sequence), None
+        )
 
     def insert_session(self, session: Session) -> None:
         if any(s.session_id == session.session_id for s in self.list_sessions()):
@@ -271,6 +283,11 @@ class _Transaction:
         run = self._expect_run(run_id, "PENDING")
         self._stage(_Transition(run, replace(run, started_at=at), at))
 
+    def append_fragment(self, run_id: str, at: datetime, text: str | None) -> None:
+        run = self._expect_run(run_id, "RUNNING")
+        sequence = 1 + sum(e.run_id == run_id for e in self._records.events)
+        self._stage(_Transition(run, run, at, RunEvent(run_id, sequence, at, "DELTA", text)))
+
     def finish_run(
         self,
         run_id: str,
@@ -327,7 +344,7 @@ class _Transaction:
     def merge_submissions(self, current: _Records, grants: _Grants) -> _Records:
         for change in self._changes:
             current = current.advance(change)
-            if change.after.status == "RUNNING":
+            if change.fragment is None and change.after.status == "RUNNING":
                 mapping = self._consumed.get(change.after.run_id)
                 if mapping is not None:
                     current = current.consume(mapping)
@@ -548,7 +565,7 @@ class MemoryStorage(AuditedStorage):
                     grants = grants | tx._grant_updates
                     if len({grant.grant_id for grant in grants.values()}) != len(grants):
                         raise ValueError("授权 ID 重复")
-                if any(
+                if tx._event_read or any(
                     event.action
                     in (AuditAction.RUN_GET, AuditAction.RUN_WAIT, AuditAction.SESSION_GET)
                     and event.result == AuditResult.SUCCESS
