@@ -13,6 +13,7 @@ from .framework.execution import RuntimeRegistry
 from .framework.execution.submission import PendingRuns
 from .framework.interfaces.agents import DEFAULT_APPLICATION_REVISION, DraftChanges
 from .framework.interfaces.storage import Storage
+from .framework.interfaces.submission import RunView
 from .framework.resources import ResourceCatalog
 from .runtimes.simulated import SimulatedRuntime
 from .storage.memory import MemoryStorage
@@ -50,6 +51,7 @@ class Application[Host]:
             self.handlers.requirements,
             self.handlers.prepare,
             self._pending,
+            self.handlers.verify,
         )
 
     @property
@@ -62,9 +64,9 @@ class Application[Host]:
 
     def close(self) -> None:
         try:
-            self.storage.close()
-        finally:
             self._pending.close()
+        finally:
+            self.storage.close()
 
     def create_agent(self, name: str, context: CallContext) -> Draft:
         return AgentService(self.storage).create_agent(name, context)
@@ -75,6 +77,12 @@ class Application[Host]:
     def get_draft_agent(self, draft: Draft, context: CallContext) -> DraftAgent:
         factory = self._factory()
         return factory.get_draft_agent(draft, context)
+
+    def get_run(self, run_id: str, context: CallContext) -> RunView:
+        return self._pending.get_run(self.storage, run_id, context)
+
+    async def wait(self, run_id: str, context: CallContext) -> RunView:
+        return await self._pending.wait(self.storage, run_id, context)
 
     def list_agents(self, context: CallContext) -> tuple[str, ...]:
         factory = self._factory()
@@ -100,7 +108,9 @@ def start(
     sqlite_path: Path | None = None,
     require_persistent_audit: bool = False,
     retain_messages: bool = False,
+    retain_native_history: bool = False,
     pending_capacity: int = 64,
+    max_concurrency: int = 1,
 ) -> Application[object]: ...
 
 
@@ -111,7 +121,9 @@ def start[Host](
     sqlite_path: Path | None = None,
     require_persistent_audit: bool = False,
     retain_messages: bool = False,
+    retain_native_history: bool = False,
     pending_capacity: int = 64,
+    max_concurrency: int = 1,
     identity_source: IdentitySource[Host],
 ) -> Application[Host]: ...
 
@@ -122,10 +134,12 @@ def start[Host](
     sqlite_path: Path | None = None,
     require_persistent_audit: bool = False,
     retain_messages: bool = False,
+    retain_native_history: bool = False,
     pending_capacity: int = 64,
+    max_concurrency: int = 1,
     identity_source: IdentitySource[Host] | None = None,
 ) -> Application[Host]:
-    pending = PendingRuns(pending_capacity, retain_messages)
+    pending = PendingRuns(pending_capacity, retain_messages, max_concurrency, retain_native_history)
     backend: Storage
     if storage == StorageBackend.SQLITE:
         if sqlite_path is None:

@@ -1,19 +1,38 @@
+import asyncio
+import logging
+from collections import deque
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Condition
 from uuid import uuid4
 
-from agent_foundry.framework.audit import AuditAction, AuditEvent, AuditResult, append_audit
+from agent_foundry.framework.audit import (
+    AuditAction,
+    AuditEvent,
+    AuditResult,
+    append_audit,
+)
 from agent_foundry.framework.authorization import CallContext, GrantKey
 from agent_foundry.framework.interfaces.agents import DraftBinding
 from agent_foundry.framework.interfaces.runtime import Request, Runtime
 from agent_foundry.framework.interfaces.storage import Storage, Transaction
-from agent_foundry.framework.interfaces.submission import Message, Run, RunEvent, Session
+from agent_foundry.framework.interfaces.submission import (
+    Message,
+    Run,
+    RunEvent,
+    RunView,
+    Session,
+)
 from agent_foundry.framework.sessions import redact
+
+from .access import RunAccess
+from .access import RunInterrupted as RunInterrupted
+from .lifecycle import execute_turn
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +53,7 @@ class ResolvedDraft[T: DraftBinding]:
     binding: T
     runtime: Runtime
     instructions: str
+    model: str
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -42,6 +62,7 @@ class _Pending:
     runtime: Runtime
     request: Request
     directory: TemporaryDirectory[str]
+    done: Future[None] = field(default_factory=Future)
 
 
 class QueueClosed(RuntimeError):
@@ -51,14 +72,26 @@ class QueueClosed(RuntimeError):
 class PendingRuns:
     """只在进程内持有排队所需的请求，事务失败立即释放工作目录。"""
 
-    def __init__(self, capacity: int = 64, retain_messages: bool = False) -> None:
+    def __init__(
+        self,
+        capacity: int = 64,
+        retain_messages: bool = False,
+        max_concurrency: int = 1,
+        retain_native_history: bool = False,
+    ) -> None:
         if type(capacity) is not int or capacity < 1:
             raise ValueError("排队容量须为正整数")
-        if type(retain_messages) is not bool:
+        if type(retain_messages) is not bool or type(retain_native_history) is not bool:
             raise ValueError("留存策略须为布尔值")
+        if type(max_concurrency) is not int or max_concurrency < 1:
+            raise ValueError("并发名额须为正整数")
+        self._available = max_concurrency
+        self._queued: deque[Future[None]] = deque()
         self._capacity = capacity
         self._retain_messages = retain_messages
+        self._retain_native_history = retain_native_history
         self._items: dict[str, _Pending] = {}
+        self._tasks: dict[str, asyncio.Task[None]] = {}
         self._lock = Condition()
         self._submitting = 0
         self._closed = False
@@ -68,9 +101,36 @@ class PendingRuns:
             self._closed = True
             self._lock.wait_for(lambda: self._submitting == 0)
             items, self._items = self._items, {}
+            tasks, self._tasks = self._tasks, {}
+        for task in tasks.values():
+            if not task.done():
+                task.get_loop().call_soon_threadsafe(task.cancel)
         with ExitStack() as cleanup:
             for item in items.values():
+                item.done.set_result(None)
                 cleanup.callback(item.directory.cleanup)
+
+    @contextmanager
+    def slot(self) -> Iterator[Future[None]]:
+        # 应用可被多个事件循环共用，每个名额的移交不能依赖某个特定循环。
+        permit: Future[None] = Future()
+        with self._lock:
+            self._check_open()
+            if self._available:
+                self._available -= 1
+                permit.set_result(None)
+            else:
+                self._queued.append(permit)
+        try:
+            yield permit
+        finally:
+            with self._lock:
+                if not permit.done():
+                    self._queued.remove(permit)
+                elif self._queued:
+                    self._queued.popleft().set_result(None)
+                else:
+                    self._available += 1
 
     def _check_open(self) -> None:
         if self._closed:
@@ -102,6 +162,7 @@ class PendingRuns:
         prepared: str,
         runtime: Runtime,
         resolve: Callable[[Transaction], ResolvedDraft[T]],
+        verify: Callable[[str, str], str],
     ) -> RunHandle:
         retained = redact(prepared) if self._retain_messages else None
         handle = RunHandle(uuid4().hex, uuid4().hex)
@@ -123,12 +184,60 @@ class PendingRuns:
                     str(binding.provider_revision),
                     binding.configuration_fingerprint,
                     environment.workdir,
+                    retain_native_history=self._retain_native_history,
                 )
-                self._write(tx, binding, context, handle, retained)
+                self._write(tx, binding, context, handle, retained, resolved.model)
             with self._lock:
                 self._items[handle.id] = _Pending(environment, runtime, request, directory)
                 cleanup.pop_all()
+                task = asyncio.create_task(self._run(storage, runtime, request, verify, context))
+                self._tasks[handle.id] = task
+                task.add_done_callback(lambda finished: self._release(handle.id, finished))
         return handle
+
+    def _release(self, run_id: str, task: asyncio.Task[None]) -> None:
+        if not task.cancelled() and task.exception() is not None:
+            logging.getLogger(__name__).error("执行中断 run_id=%s", run_id)
+        with self._lock:
+            self._tasks.pop(run_id, None)
+            item = self._items.pop(run_id, None)
+        if item is not None:
+            try:
+                item.directory.cleanup()
+            finally:
+                item.done.set_result(None)
+
+    async def _run(
+        self,
+        storage: Storage,
+        runtime: Runtime,
+        request: Request,
+        verify: Callable[[str, str], str],
+        context: CallContext,
+    ) -> None:
+        if self._closed:
+            return
+        with self.slot() as permit:
+            if not permit.done():
+                await asyncio.shield(asyncio.wrap_future(permit))
+            if not self._closed:
+                await execute_turn(
+                    storage, runtime, request, verify, context, self._retain_messages
+                )
+
+    def get_run(self, storage: Storage, run_id: str, context: CallContext) -> RunView:
+        access = RunAccess(storage, context, run_id, AuditAction.RUN_GET)
+        access.authorize()
+        return access.read()
+
+    async def wait(self, storage: Storage, run_id: str, context: CallContext) -> RunView:
+        access = RunAccess(storage, context, run_id, AuditAction.RUN_WAIT)
+        access.authorize()
+        with self._lock:
+            item = self._items.get(run_id)
+        if item is not None:
+            await asyncio.shield(asyncio.wrap_future(item.done))
+        return access.read()
 
     def _write(
         self,
@@ -137,6 +246,7 @@ class PendingRuns:
         context: CallContext,
         handle: RunHandle,
         retained: str | None,
+        model: str,
     ) -> None:
         now = datetime.now(UTC)
         tx.sessions.insert_session(
@@ -154,7 +264,8 @@ class PendingRuns:
             )
         )
         tx.runs.insert_run(
-            Run(handle.id, handle.session_id, context.request_id, now), self._capacity
+            Run(handle.id, handle.session_id, context.request_id, now, binding.engine, model),
+            self._capacity,
         )
         tx.runs.append_event(RunEvent(handle.id, 1, now))
         if retained is not None:

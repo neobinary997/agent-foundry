@@ -59,12 +59,14 @@ class AgentFactory:
         handler_requirements: Callable[[str], frozenset[str] | None],
         prepare: Callable[[str, str], str],
         pending: PendingRuns,
+        verify: Callable[[str, str], str],
     ) -> None:
         self._storage = storage
         self._runtimes = runtimes
         self._handler_requirements = handler_requirements
         self._prepare = prepare
         self._pending = pending
+        self._verify = verify
 
     @staticmethod
     def _can_invoke(tx: Transaction, context: CallContext, agent_id: str) -> bool:
@@ -259,7 +261,9 @@ class AgentFactory:
             runtime = registered.for_turn()
             if runtime is registered or runtime.capabilities != registered.capabilities:
                 raise DraftConfigurationError(AuditReason.CAPABILITY_MISSING, "引擎未正确隔离")
-            return self._pending.submit(self._storage, owner, context, prepared, runtime, resolve)
+            return self._pending.submit(
+                self._storage, owner, context, prepared, runtime, resolve, self._verify
+            )
 
     def _resolve(self, tx: Transaction, key: GrantKey, version: int) -> ResolvedDraft[DraftAgent]:
         # 访问决定已独立提交，读取配置前再次核对有效授权。
@@ -322,4 +326,4 @@ class AgentFactory:
             stored.application_revision,
             hashlib.sha256(content.encode()).hexdigest(),
         )
-        return ResolvedDraft(entry, runtime, stored.instructions)
+        return ResolvedDraft(entry, runtime, stored.instructions, provider.config.model)

@@ -58,11 +58,14 @@ class SimulatedRuntime:
         self._call_count = 0
         self._plans: deque[SimulationPlan] = deque()
         self._native_histories: set[tuple[str, str]] = set()
+        self._archive: set[tuple[str, str]] | None = None
 
     def for_turn(self) -> "SimulatedRuntime":
         # 仅保留测试控制端的观测和计划来源，历史由每个实例单独管理。
         runtime = SimulatedRuntime(observe_request=self._observe)
         runtime._fallback = self._next_plan
+        # 注册实例保存可按原会话探测的历史，其他轮次不能读取这个集合。
+        runtime._archive = self._native_histories
         return runtime
 
     def _next_plan(self) -> SimulationPlan:
@@ -95,8 +98,12 @@ class SimulatedRuntime:
         key = (session_id, native_session_id)
         if available:
             self._native_histories.add(key)
+            if self._archive is not None:
+                self._archive.add(key)
         else:
             self._native_histories.discard(key)
+            if self._archive is not None:
+                self._archive.discard(key)
 
     async def has_native_history(self, session_id: str, native_session_id: str) -> bool:
         return (session_id, native_session_id) in self._native_histories

@@ -3,8 +3,15 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from threading import Lock
+from uuid import uuid4
 
-from agent_foundry.framework.audit import AuditedStorage, AuditEvent
+from agent_foundry.framework.audit import (
+    AuditAction,
+    AuditedStorage,
+    AuditEvent,
+    AuditReason,
+    AuditResult,
+)
 from agent_foundry.framework.authorization import AgentAction, AgentGrant, GrantKey
 from agent_foundry.framework.interfaces.agents import Agent, AgentStore, Draft, DraftConflict
 from agent_foundry.framework.interfaces.grants import GrantStore
@@ -13,6 +20,7 @@ from agent_foundry.framework.interfaces.storage import AuditStore, Transaction
 from agent_foundry.framework.interfaces.submission import (
     CapacityExceeded,
     Message,
+    RecoveryMapping,
     Run,
     RunEvent,
     RunStore,
@@ -32,11 +40,52 @@ class _Definition:
 
 
 @dataclass(frozen=True, slots=True)
+class _Transition:
+    before: Run
+    after: Run
+    at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class _Release:
+    session: Session
+    reply: Message | None
+    mapping: RecoveryMapping | None
+
+
+@dataclass(frozen=True, slots=True)
 class _Records:
     sessions: tuple[Session, ...] = ()
     runs: tuple[Run, ...] = ()
     messages: tuple[Message, ...] = ()
     events: tuple[RunEvent, ...] = ()
+    mappings: tuple[RecoveryMapping, ...] = ()
+
+    def advance(self, change: _Transition) -> "_Records":
+        before, after = change.before, change.after
+        if before not in self.runs:
+            raise RuntimeError("执行状态已变化")
+        session = next(s for s in self.sessions if s.session_id == before.session_id)
+        if session.active_run_id != before.run_id:
+            raise RuntimeError("执行未占用会话")
+        sequence = 1 + sum(e.run_id == after.run_id for e in self.events)
+        event = RunEvent(after.run_id, sequence, change.at, after.status)
+        runs = tuple(after if run == before else run for run in self.runs)
+        return replace(self, runs=runs, events=(*self.events, event))
+
+    def release(self, change: _Release) -> "_Records":
+        if change.session not in self.sessions:
+            raise RuntimeError("会话占用已变化")
+        sessions = tuple(
+            replace(s, active_run_id=None) if s == change.session else s for s in self.sessions
+        )
+        messages = self.messages
+        if change.reply is not None:
+            if any(m.message_id == change.reply.message_id for m in messages):
+                raise ValueError("消息 ID 重复")
+            messages = (*messages, change.reply)
+        mappings = self.mappings if change.mapping is None else (*self.mappings, change.mapping)
+        return replace(self, sessions=sessions, messages=messages, mappings=mappings)
 
     def merge(self, delta: "_Records") -> "_Records":
         if {s.session_id for s in self.sessions} & {s.session_id for s in delta.sessions}:
@@ -50,6 +99,7 @@ class _Records:
             self.runs + delta.runs,
             self.messages + delta.messages,
             self.events + delta.events,
+            self.mappings,
         )
 
 
@@ -63,6 +113,8 @@ class _Transaction:
     ) -> None:
         self._records = records
         self._delta = _Records()
+        self._changes: list[_Transition] = []
+        self._releases: dict[str, _Release] = {}
         self._capacity: int | None = None
         self._grants = grants
         self._grant_updates: _Grants = {}
@@ -85,6 +137,10 @@ class _Transaction:
     @property
     def runs(self) -> RunStore:
         return self
+
+    def get_recovery_mapping(self, session_id: str) -> RecoveryMapping | None:
+        self._check_open()
+        return next((m for m in self._records.mappings if m.session_id == session_id), None)
 
     def list_sessions(self) -> tuple[Session, ...]:
         self._check_open()
@@ -114,10 +170,12 @@ class _Transaction:
     def check_capacity(self, capacity: int) -> None:
         if type(capacity) is not int or capacity < 1:
             raise ValueError("排队容量须为正整数")
-        if len(self.list_runs()) >= capacity:
+        if sum(r.status == "PENDING" for r in self.list_runs()) >= capacity:
             raise CapacityExceeded("排队容量已满")
 
     def insert_run(self, run: Run, capacity: int) -> None:
+        if type(run) is not Run or run.status != "PENDING":
+            raise ValueError("只能提交 PENDING 执行")
         self.check_capacity(capacity)
         self._capacity = capacity if self._capacity is None else min(self._capacity, capacity)
         if any(r.run_id == run.run_id for r in self.list_runs()):
@@ -157,14 +215,92 @@ class _Transaction:
             raise ValueError("首事件序号无效")
         self._delta = replace(self._delta, events=(*self._delta.events, event))
 
+    def _expect_run(self, run_id: str, expected: str) -> Run:
+        self._check_open()
+        for run in self._records.runs:
+            if run.run_id == run_id:
+                if run.status != expected:
+                    raise RuntimeError("执行状态已变化")
+                return run
+        raise LookupError("执行不存在")
+
+    def _stage(self, change: _Transition) -> None:
+        self._records = self._records.advance(change)
+        self._changes.append(change)
+
+    def start_run(self, run_id: str, at: datetime) -> None:
+        run = self._expect_run(run_id, "PENDING")
+        self._stage(_Transition(run, replace(run, started_at=at), at))
+
+    def finish_run(
+        self,
+        run_id: str,
+        at: datetime,
+        *,
+        error_code: AuditReason | None = None,
+    ) -> None:
+        run = self._expect_run(run_id, "RUNNING")
+        if error_code is not None and not isinstance(error_code, AuditReason):
+            raise ValueError("无效的执行错误类别")
+        self._stage(_Transition(run, replace(run, ended_at=at, error_code=error_code), at))
+
+    def release_session(
+        self,
+        session_id: str,
+        run_id: str,
+        *,
+        reply: str | None,
+        mapping: RecoveryMapping | None,
+    ) -> None:
+        self._check_open()
+        run = next(
+            (
+                c.after
+                for c in self._changes
+                if c.after.run_id == run_id and c.after.ended_at is not None
+            ),
+            None,
+        )
+        if run is None or run.ended_at is None or run.session_id != session_id:
+            raise ValueError("释放会话须与本轮终态一起提交")
+        session = next(s for s in self._records.sessions if s.session_id == session_id)
+        if session.active_run_id != run_id:
+            raise RuntimeError("执行未占用会话")
+        if run.error_code is not None and (reply is not None or mapping is not None):
+            raise ValueError("失败执行只能记录错误类别")
+        if mapping is not None and (
+            mapping.session_id != run.session_id
+            or mapping.engine != run.engine
+            or not mapping.native_session_id
+            or not mapping.history_ref
+        ):
+            raise ValueError("原生历史与执行不匹配")
+        message = None
+        if reply is not None:
+            sequence = 1 + sum(m.session_id == session_id for m in self._records.messages)
+            message = Message(
+                uuid4().hex, session_id, run_id, sequence, reply, run.ended_at, "assistant"
+            )
+        release = _Release(session, message, mapping)
+        self._records = self._records.release(release)
+        self._releases[run_id] = release
+
     def merge_submissions(self, current: _Records, grants: _Grants) -> _Records:
+        for change in self._changes:
+            current = current.advance(change)
+            if change.after.ended_at is not None:
+                release = self._releases.get(change.after.run_id)
+                if release is None:
+                    raise ValueError("执行终态须与会话释放一起提交")
+                current = current.release(release)
         if not self._delta.sessions:
             return current
         if self._capacity is None or len(self._delta.runs) != len(self._delta.sessions):
             raise ValueError("会话须关联执行")
         if len(self._delta.events) != len(self._delta.runs):
             raise ValueError("执行须关联首事件")
-        if len(current.runs) + len(self._delta.runs) > self._capacity:
+        pending = sum(r.status == "PENDING" for r in current.runs)
+        if pending + len(self._delta.runs) > self._capacity:
             raise CapacityExceeded("排队容量已满")
         for session in self._delta.sessions:
             key = GrantKey(
@@ -360,6 +496,19 @@ class MemoryStorage(AuditedStorage):
                     grants = grants | tx._grant_updates
                     if len({grant.grant_id for grant in grants.values()}) != len(grants):
                         raise ValueError("授权 ID 重复")
+                if any(
+                    event.action in (AuditAction.RUN_GET, AuditAction.RUN_WAIT)
+                    and event.result == AuditResult.SUCCESS
+                    for event in tx._events.values()
+                ):
+                    for grant_key in tx._grant_reads:
+                        current = grants.get(grant_key)
+                        if (
+                            current is None
+                            or current is not tx._grants.get(grant_key)
+                            or not current.active_at(datetime.now(UTC))
+                        ):
+                            raise SubmissionDenied("调试授权已失效")
                 self._records = tx.merge_submissions(self._records, grants)
                 self._events.update(tx._events)
                 self._grants = grants

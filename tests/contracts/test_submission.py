@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 from agent_foundry.bootstrap import StorageBackend, start
 from agent_foundry.framework.audit import AuditAction, AuditEvent, AuditResult
 from agent_foundry.framework.interfaces.storage import Transaction
-from tests.contracts import submission_contract
+from tests.contracts import execution_contract, submission_contract
 from tests.contracts.audit_contract import context
 
 
@@ -36,6 +36,7 @@ class MemorySubmissionTests(submission_contract.SubmissionContract):
         app = start(StorageBackend.MEMORY, pending_capacity=1)
         self.addCleanup(app.close)
         entry = app.get_draft_agent(submission_contract.configure(app), context("debug"))
+        self.enterContext(app._pending.slot())
         barrier = Barrier(2, timeout=5)
         transaction = app.storage.transaction
 
@@ -155,3 +156,7 @@ class MemorySubmissionTests(submission_contract.SubmissionContract):
             tx.runs.insert_run(run, 2)
             tx.runs.append_event(replace(before.events[0], run_id="next", sequence=True))
         self.assertEqual(self.snapshot(), before)
+
+
+class MemoryExecutionTests(execution_contract.ExecutionContract):
+    pass

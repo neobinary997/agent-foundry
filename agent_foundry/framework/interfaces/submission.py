@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal, Protocol
 
+from agent_foundry.framework.audit import AuditReason
 from agent_foundry.framework.authorization import PrincipalKind
 
 
@@ -15,12 +16,15 @@ class Session:
     version: int
     application_revision: str
     configuration_fingerprint: str
-    active_run_id: str
+    active_run_id: str | None
     created_at: datetime
     purpose: Literal["debug"] = field(init=False, default="debug")
     initial_tools: frozenset[tuple[str, str]] = field(init=False, default=frozenset())
     experiment_id: None = field(init=False, default=None)
     release_seq: None = field(init=False, default=None)
+
+
+type RunStatus = Literal["PENDING", "RUNNING", "COMPLETED", "FAILED"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,7 +33,23 @@ class Run:
     session_id: str
     request_id: str
     queued_at: datetime
-    status: Literal["PENDING"] = field(init=False, default="PENDING")
+    engine: str
+    model: str
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    error_code: AuditReason | None = None
+    status: RunStatus = field(init=False, default="PENDING")
+
+    def __post_init__(self) -> None:
+        if self.ended_at is not None:
+            object.__setattr__(self, "status", "FAILED" if self.error_code else "COMPLETED")
+        elif self.started_at is not None:
+            object.__setattr__(self, "status", "RUNNING")
+
+
+@dataclass(frozen=True, slots=True)
+class RunView(Run):
+    reply: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,7 +57,11 @@ class RunEvent:
     run_id: str
     sequence: int
     occurred_at: datetime
-    kind: Literal["PENDING"] = field(init=False, default="PENDING")
+    kind: RunStatus = "PENDING"
+
+    def __post_init__(self) -> None:
+        if (self.kind == "PENDING") != (self.sequence == 1):
+            raise ValueError("首事件须为 PENDING")
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,10 +72,33 @@ class Message:
     sequence: int
     body: str
     created_at: datetime
-    role: Literal["user"] = field(init=False, default="user")
+    role: Literal["user", "assistant"] = "user"
+
+    def __post_init__(self) -> None:
+        if self.sequence == 1 and self.role != "user":
+            raise ValueError("首问须为用户消息")
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryMapping:
+    session_id: str
+    engine: str
+    native_session_id: str = field(repr=False)
+    history_ref: str = field(repr=False)
 
 
 class SessionStore(Protocol):
+    def get_recovery_mapping(self, session_id: str) -> RecoveryMapping | None: ...
+
+    def release_session(
+        self,
+        session_id: str,
+        run_id: str,
+        *,
+        reply: str | None,
+        mapping: RecoveryMapping | None,
+    ) -> None: ...
+
     def insert_session(self, session: Session) -> None: ...
 
     def list_sessions(self) -> tuple[Session, ...]: ...
@@ -73,6 +120,16 @@ class RunStore(Protocol):
     def check_capacity(self, capacity: int) -> None: ...
 
     def insert_run(self, run: Run, capacity: int) -> None: ...
+
+    def start_run(self, run_id: str, at: datetime) -> None: ...
+
+    def finish_run(
+        self,
+        run_id: str,
+        at: datetime,
+        *,
+        error_code: AuditReason | None = None,
+    ) -> None: ...
 
     def append_event(self, event: RunEvent) -> None: ...
 

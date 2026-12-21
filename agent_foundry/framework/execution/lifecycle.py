@@ -1,0 +1,112 @@
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from agent_foundry.framework.audit import (
+    AuditAction,
+    AuditEvent,
+    AuditReason,
+    AuditResult,
+    append_audit,
+)
+from agent_foundry.framework.authorization import CallContext
+from agent_foundry.framework.interfaces.runtime import Event, Request, Runtime
+from agent_foundry.framework.interfaces.storage import Storage
+from agent_foundry.framework.interfaces.submission import RecoveryMapping
+from agent_foundry.framework.sessions import redact
+
+from .access import RunAccess, RunDenied
+
+
+@dataclass(frozen=True, slots=True)
+class _Outcome:
+    failure: AuditReason | None = None
+    reply: str | None = None
+    mapping: RecoveryMapping | None = None
+
+
+async def _discard_fragment(event: Event) -> None:
+    """首轮仅保存通过应用核验的最终回复。"""
+
+
+async def _invoke(
+    access: RunAccess,
+    runtime: Runtime,
+    request: Request,
+    verify: Callable[[str, str], str],
+    retain_messages: bool,
+) -> _Outcome:
+    try:
+        access.authorize()
+        with access.storage.transaction() as tx:
+            run = access.recheck(tx)
+    except RunDenied:
+        return _Outcome(AuditReason.PERMISSION_DENIED)
+    except Exception:
+        return _Outcome(AuditReason.STORAGE_FAILURE)
+
+    try:
+        result = await runtime.execute(request, _discard_fragment)
+        native = result.native_session_id
+        mapping = None
+        if (
+            request.retain_native_history
+            and native
+            and await runtime.has_native_history(request.session_id, native)
+        ):
+            mapping = RecoveryMapping(request.session_id, run.engine, native, request.run_id)
+    except Exception:
+        return _Outcome(AuditReason.ENGINE_FAILURE)
+
+    try:
+        reply = verify(request.application_revision, result.reply)
+        if type(reply) is not str or not reply.strip():
+            raise ValueError("核验未返回最终回复")
+        reply.encode()
+        return _Outcome(reply=redact(reply) if retain_messages else None, mapping=mapping)
+    except Exception:
+        return _Outcome(AuditReason.VERIFICATION_FAILURE)
+
+
+async def execute_turn(
+    storage: Storage,
+    runtime: Runtime,
+    request: Request,
+    verify: Callable[[str, str], str],
+    context: CallContext,
+    retain_messages: bool,
+) -> None:
+    access = RunAccess(storage, context, request.run_id, AuditAction.RUN_EXECUTE)
+    try:
+        with storage.transaction() as tx:
+            tx.runs.start_run(request.run_id, datetime.now(UTC))
+        outcome = await _invoke(access, runtime, request, verify, retain_messages)
+        with storage.transaction() as tx:
+            tx.runs.finish_run(
+                request.run_id,
+                datetime.now(UTC),
+                error_code=outcome.failure,
+            )
+            tx.sessions.release_session(
+                request.session_id,
+                request.run_id,
+                reply=outcome.reply,
+                mapping=outcome.mapping,
+            )
+            if outcome.failure is None:
+                append_audit(
+                    tx,
+                    AuditEvent(
+                        context,
+                        AuditAction.RUN_EXECUTE,
+                        request.run_id,
+                        result=AuditResult.SUCCESS,
+                        run_id=request.run_id,
+                        session_id=request.session_id,
+                    ),
+                )
+    except Exception:
+        access.failure(AuditReason.STORAGE_FAILURE)
+        return
+    if outcome.failure is not None:
+        access.failure(outcome.failure)

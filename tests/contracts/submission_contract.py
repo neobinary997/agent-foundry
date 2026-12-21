@@ -144,6 +144,8 @@ class SubmissionContract(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("失败材料", repr((decision, failure)))
 
     async def test_each_write_fault_preserves_existing_state_and_allows_retry(self) -> None:
+        # 固定本组的观测点在提交之后、取得名额之前。
+        self.enterContext(self.app._pending.slot())
         await self.entry.execute("已有材料", context("debug"))
         for fault in ("append_message", "append_event", "commit"):
             with self.subTest(fault=fault):

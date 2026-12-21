@@ -34,6 +34,9 @@ class HandlerRegistry:
     def prepare(self, revision: str, message: str) -> str:
         return self.resolve(revision).prepare(message)
 
+    def verify(self, revision: str, reply: str) -> str:
+        return self.resolve(revision).verify(reply)
+
     def requirements(self, revision: str) -> frozenset[str] | None:
         handler = self._handlers.get(revision)
         return handler.required_capabilities if handler is not None else None
