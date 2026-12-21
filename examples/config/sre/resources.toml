@@ -1,0 +1,5 @@
+[providers.ops-model]
+protocol = "responses"
+model = "example-ops"
+base_url = "https://models.example.invalid/v1"
+api_key_env = "OPS_MODEL_KEY"

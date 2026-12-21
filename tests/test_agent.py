@@ -1,10 +1,7 @@
-import io
 import unittest
-from unittest.mock import patch
 
-from agent_foundry.__main__ import main
 from agent_foundry.codex import CodexRuntime
-from agent_foundry.runtime import AgentError, Request, Result, Runtime, RuntimeRegistry
+from agent_foundry.runtime import AgentError, Request, Result, Runtime
 
 
 class OtherRuntime(Runtime):
@@ -13,17 +10,7 @@ class OtherRuntime(Runtime):
 
 
 class AgentTests(unittest.IsolatedAsyncioTestCase):
-    async def test_replace_runtime(self):
-        registry = RuntimeRegistry()
-        registry.register("other", OtherRuntime)
-        with (
-            patch("sys.stdin", io.StringIO("超时")),
-            patch("sys.stdout", new_callable=io.StringIO) as out,
-            patch("sys.argv", ["agent_foundry", "--agent", "other", "为何慢"]),
-        ):
-            self.assertEqual(await main(registry=registry), 0)
-            self.assertIn("问题：为何慢", out.getvalue())
-            self.assertIn("现场证据：\n超时", out.getvalue())
+    async def test_runtime_without_session_support(self):
         with self.assertRaises(AgentError):
             await OtherRuntime().resume("id", Request("继续"))
 

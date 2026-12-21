@@ -1,0 +1,6 @@
+id = "lowercase"
+version = "1"
+current = true
+runtime = "local"
+provider = "demo"
+instructions = "instructions.md"

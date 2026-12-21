@@ -1,10 +1,10 @@
-# 默认使用 SDK 自带的运行时和本机登录。命令行参数只覆盖本次调用。
+# 此配置仅用于直接调用 Python 的 load_runtime。CLI 样例见 examples/config/offline。
 agent = "claude" # codex 或 claude
 timeout = 120   # 单次任务超时秒数
 persist = false # 开启后可通过 Python 接口恢复会话
 
 # 需要自定义模型时，取消对应配置块的注释并替换示例值。
-# 切换 Agent 时只读取对应的供应商配置。密钥放在环境变量中。
+# 切换 Runtime 时只读取对应的供应商配置。密钥放在环境变量中。
 # [providers.codex]
 # name = "example"
 # model = "example-model"

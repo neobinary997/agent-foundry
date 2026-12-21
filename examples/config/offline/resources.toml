@@ -1,0 +1,4 @@
+[providers.demo]
+protocol = "responses"
+model = "offline"
+base_url = "https://example.invalid"

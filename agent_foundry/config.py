@@ -2,21 +2,12 @@ import math
 import tomllib
 from pathlib import Path
 
+from agent_foundry.bootstrap import builtin_runtimes as builtin_runtimes
 from agent_foundry.mcp import load_servers
 from agent_foundry.runtime import ModelProvider, Runtime, RuntimeRegistry, WireProtocol
 from agent_foundry.skills import load_skills
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "agent-foundry.toml"
-
-
-def builtin_runtimes() -> RuntimeRegistry:
-    from agent_foundry.claude import ClaudeCodeRuntime
-    from agent_foundry.codex import CodexRuntime
-
-    registry = RuntimeRegistry()
-    registry.register("codex", CodexRuntime)
-    registry.register("claude", ClaudeCodeRuntime)
-    return registry
 
 
 def load_runtime(

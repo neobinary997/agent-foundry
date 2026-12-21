@@ -1,0 +1,8 @@
+id = "opspilot"
+version = "1"
+current = true
+runtime = "codex"
+provider = "ops-model"
+instructions = "instructions.md"
+timeout = 120
+persist = false

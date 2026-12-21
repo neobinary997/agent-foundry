@@ -112,7 +112,7 @@ tests/
 
 下列示例分别对应 `ResourceCatalog.load(path)` 和 `AgentRegistry.load(paths)`。前者读取一个资源文件，后者读取多份定义。每个业务 ID 用字符串 `version` 区分版本，必须恰有一个版本标记 `current = true`。指令路径相对于定义文件，技能目录相对于资源文件。
 
-示例中的服务、模型、角色指令和订单技能用于说明装配关系。当前 CLI 仍读取单引擎配置 `agent-foundry.toml`，尚未接入这两个加载器。
+示例中的服务、模型、角色指令和订单技能用于说明装配关系。CLI 的默认启动入口只加载仓库提供的离线定义。接入实际开发配置时，由可信启动程序指定资源、定义和授权，不能从消息或标准输入导入配置。
 
 ```toml
 # config/resources.toml
@@ -178,6 +178,27 @@ orders = ["get_order", "get_order_history"]
 
 定义加载器检查字段、版本唯一性和指令文件，资源目录分别校验供应商、服务与技能。跨文件的引用、协议兼容性和工具上限由实例工厂统一校验。无效定义不得悄悄切换供应商、扩大工具范围或以空技能继续发布。凭据只引用环境变量名。只有可信配置可以定义 stdio 启动命令和服务地址，用户消息不能修改它们。
 
+### 从旧单引擎 CLI 迁移
+
+在仓库根目录运行以下命令，输出分别为 `HELLO` 和 `hello`。两份定义都使用本地模拟引擎，无需登录或调用模型。
+
+```sh
+uv run --locked --offline --no-env-file python -m agent_foundry --agent uppercase Hello
+printf 'Hello' | uv run --locked --offline --no-env-file python -m agent_foundry --agent lowercase -
+```
+
+| 原配置或参数 | 现在的填写位置 |
+|---|---|
+| `--agent` 指定引擎 | 命令行选择业务 `id`，定义的 `runtime` 指定引擎 |
+| `timeout`、`persist` | 业务定义的同名字段 |
+| `[providers.<引擎>]` 和 `name` | 资源文件的 `[providers.<资源 ID>]`，显式指定 `protocol`，业务定义用 `provider` 引用 |
+| `[mcp.<名称>]` | 资源文件的 `[servers.<名称>]` 限制工具上限，定义的 `[tools]` 和主体授权进一步收窄 |
+| `[skills].directories` | 资源文件登记目录，定义的 `skills` 按名称逐项引用 |
+
+CLI 不再自动读取 `agent-foundry.toml`，移除了覆盖配置、供应商、模型、凭据引用、超时及持久化的命令行选项。普通消息无需故障证据。[初诊指令和证据要求](../examples/config/sre/instructions.md)由业务定义维护，默认演示身份没有运维权限。旧的 Python 函数 `load_runtime` 仍供单引擎回归使用。
+
+自定义启动程序可用 [build_framework](../agent_foundry/bootstrap.py) 组装基座，再将 `startup=lambda: (framework, context)` 传给 CLI 的 `main`。启动程序负责提供已认证的上下文和授权规则。仓库的 [offline_application](../agent_foundry/demo.py) 只注册本地模拟引擎，演示身份仅可调用 [uppercase](../examples/config/offline/uppercase/agent.toml) 和 [lowercase](../examples/config/offline/lowercase/agent.toml)。
+
 ## 4. 权限、会话与隔离
 
 **本次可用工具 = 平台授权上限 ∩ Agent 显式授权 ∩ 当前主体权限。** 数据范围还需要按每次访问的对象检查。
@@ -218,7 +239,7 @@ orders = ["get_order", "get_order_history"]
 | [RunStore](../agent_foundry/runs.py) | 内存保存有序事件和唯一终态，原生 ID 不进入执行记录。默认遮蔽常见凭据字段，应用仍须提供脱敏数据，并可注入领域脱敏函数。记录和会话随进程退出丢失。 |
 | [SDK 适配层](../agent_foundry/sdk.py) | 统一消息、可观测工具及结果、用量和失败事件。工具参数与原始返回值不写入工具事件。未知用量与次数保留为 None。 |
 | [MCP 网关](../agent_foundry/gateway.py) | 隔离模式通过临时回环地址转发到获准的 stdio 或 HTTP 服务。工具发现、调用和返回均复核权限。对象归属仍需可信工具或服务端独立校验。 |
-| [CLI](../agent_foundry/__main__.py) | 仍按引擎运行单用户初诊，尚未使用上述业务授权入口，迁移见 [#108](https://github.com/neobinary997/agent-foundry/issues/108)。 |
+| [CLI](../agent_foundry/__main__.py) | 按业务 ID 选择已授权的定义，使用统一入口提交并只打印一次最终结果。迁移说明见第 3 节。 |
 
 通过基座运行两个内置 SDK 时，必须显式配置供应商，使用内置程序。每次执行隔离环境和工作目录，持久化目录按主体、范围、Agent、平台会话和资源配置分开。授权的纯文本技能随请求传入，禁用原生文件、命令和网络工具。这些限制依赖当前 SDK 行为，无法替代操作系统对不可信进程的隔离。只连接可信的开发服务。
 
