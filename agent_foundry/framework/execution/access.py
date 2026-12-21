@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from agent_foundry.framework.audit import (
     AuditAction,
@@ -26,12 +26,13 @@ class RunDenied(PermissionError):
     pass
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class RunAccess:
     storage: Storage
     context: CallContext
     run_id: str
     action: AuditAction
+    _required: AgentAction | None = field(init=False, default=None)
 
     def _permitted(self, tx: Transaction) -> Run | None:
         run = next((r for r in tx.runs.list_runs() if r.run_id == self.run_id), None)
@@ -40,7 +41,14 @@ class RunAccess:
         session = tx.sessions.get_session(run.session_id)
         if session is None or not session.allows_actor(self.context):
             return None
-        if not has_agent_action(tx.grants, self.context, session.agent_id, AgentAction.DEBUG):
+        # 等待和订阅可能跨过终态。只固定本次访问所需的动作，每次交付仍复核当前授权。
+        if self._required is None:
+            self._required = (
+                AgentAction.READ_OWN_HISTORY
+                if run.ended_at is not None and self.action != AuditAction.RUN_EXECUTE
+                else AgentAction.DEBUG
+            )
+        if not has_agent_action(tx.grants, self.context, session.agent_id, self._required):
             return None
         if self.action == AuditAction.RUN_EXECUTE:
             agent = tx.agents.get_agent(session.agent_id)

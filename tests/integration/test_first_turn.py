@@ -216,7 +216,7 @@ class FirstTurnTests(unittest.IsolatedAsyncioTestCase):
             draft.agent_id,
             user.principal_kind,
             user.principal_id,
-            frozenset({AgentAction.DEBUG}),
+            frozenset({AgentAction.READ_OWN_HISTORY}),
         )
         self.assertEqual((await app.wait(first.id, user)).error_code, "permission_denied")
 

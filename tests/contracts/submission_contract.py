@@ -29,7 +29,7 @@ def configure(app: Application[object]) -> Draft:
         draft.agent_id,
         user.principal_kind,
         user.principal_id,
-        frozenset({AgentAction.EDIT, AgentAction.DEBUG}),
+        frozenset({AgentAction.EDIT, AgentAction.DEBUG, AgentAction.READ_OWN_HISTORY}),
     )
     app.resources.save_provider(context("resource.manage"), "model", "模型", CONFIG)
     return app.save_draft(

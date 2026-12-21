@@ -74,6 +74,57 @@ class EmployeeTests(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaises(PermissionError):
                         app.get_draft_agent(draft, mobile)
 
+    async def test_debug_and_history_permissions_are_independent_for_the_same_employee(
+        self,
+    ) -> None:
+        app = start(
+            StorageBackend.MEMORY, identity_source=MockIdentitySource(), retain_messages=True
+        )
+        self.addCleanup(app.close)
+        draft = configure_agent(app, "simulated", CONFIG)
+        tester = login(app, "web:tester")
+        first = await app.get_draft_agent(draft, tester).execute("首轮", tester)
+        result = await app.wait(first.id, tester)
+        self.assertEqual(result.reply, "合成回复")
+
+        def regrant(action: AgentAction) -> None:
+            app.grants.revoke(
+                login(app, "admin"), draft.agent_id, tester.principal_kind, tester.principal_id
+            )
+            app.grants.grant(
+                login(app, "admin"),
+                draft.agent_id,
+                tester.principal_kind,
+                tester.principal_id,
+                frozenset({action}),
+            )
+
+        regrant(AgentAction.DEBUG)
+        mobile = login(app, "feishu:tester")
+        with self.subTest(operation="events"), self.assertRaises(PermissionError):
+            await anext(app.events(first.id, mobile, after_sequence=2))
+        with self.subTest(operation="get_run"), self.assertRaises(PermissionError):
+            app.get_run(first.id, mobile)
+        with self.subTest(operation="wait"), self.assertRaises(PermissionError):
+            await app.wait(first.id, mobile)
+
+        live = await app.get_draft_agent(draft, mobile).execute("新调试", mobile)
+        stream = app.events(live.id, tester)
+        self.assertEqual((await anext(stream)).kind, "PENDING")
+        self.assertEqual((await app.wait(live.id, mobile)).reply, "合成回复")
+        self.assertEqual([event.kind async for event in stream][-1], "COMPLETED")
+
+        regrant(AgentAction.READ_OWN_HISTORY)
+        with self.assertRaises(PermissionError):
+            app.get_draft_agent(draft, tester)
+        self.assertEqual(app.get_run(first.id, tester), result)
+        self.assertEqual(await app.wait(first.id, mobile), result)
+        replay = app.events(first.id, mobile, after_sequence=2)
+        self.assertTrue((await anext(replay)).text)
+        regrant(AgentAction.DEBUG)
+        with self.assertRaises(PermissionError):
+            await anext(replay)
+
     async def test_admin_uses_own_authority_and_preserves_the_employee_session(self) -> None:
         source = MockIdentitySource()
         app = start(
@@ -91,9 +142,21 @@ class EmployeeTests(unittest.IsolatedAsyncioTestCase):
         first = await app.get_draft_agent(draft, tester).execute("首轮", tester)
         mobile = login(app, "feishu:tester")
         self.assertEqual((await app.wait(first.id, mobile)).status, "COMPLETED")
-        for other in (developer, login(app, "user"), login(app, "auditor")):
+        user = login(app, "user")
+        app.grants.grant(
+            login(app, "admin"),
+            draft.agent_id,
+            user.principal_kind,
+            user.principal_id,
+            frozenset({AgentAction.DEBUG}),
+        )
+        for other in (developer, user, login(app, "auditor")):
             with self.assertRaises(PermissionError):
                 app.get_run(first.id, other)
+            with self.assertRaises(PermissionError):
+                await app.wait(first.id, other)
+            with self.assertRaises(PermissionError):
+                await anext(app.events(first.id, other))
             with self.assertRaises(PermissionError):
                 app.get_session_agent(first.session_id, other)
 

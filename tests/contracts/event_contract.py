@@ -61,7 +61,9 @@ class EventContract(SubmissionFixture):
         self.assertNotIn("VALUE", replayed)
         self.assertEqual(events, list(self.snapshot().events))
 
-    async def test_other_owners_and_scopes_with_debug_rights_are_denied_before_replay(self) -> None:
+    async def test_other_owners_and_scopes_with_history_rights_are_denied_before_replay(
+        self,
+    ) -> None:
         run = await self.entry.execute("报告", self.user)
         await self.app.wait(run.id, self.user)
         for caller in (
@@ -74,7 +76,7 @@ class EventContract(SubmissionFixture):
                 self.draft.agent_id,
                 caller.principal_kind,
                 caller.principal_id,
-                frozenset({AgentAction.DEBUG}),
+                frozenset({AgentAction.DEBUG, AgentAction.READ_OWN_HISTORY}),
             )
             with self.assertRaises(PermissionError):
                 await anext(self.app.events(run.id, caller))
