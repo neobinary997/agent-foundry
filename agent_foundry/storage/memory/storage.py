@@ -1,24 +1,38 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from threading import Lock
 
 from agent_foundry.framework.audit import AuditedStorage, AuditEvent
+from agent_foundry.framework.interfaces.agents import Agent, AgentStore, Draft
 from agent_foundry.framework.interfaces.resources import ProviderRevision, ResourceStore
 from agent_foundry.framework.interfaces.storage import AuditStore, Transaction
 
 type _History = dict[str, tuple[ProviderRevision, ...]]
 
 
+@dataclass(frozen=True, slots=True)
+class _Definition:
+    agent: Agent
+    drafts: tuple[Draft, ...] = ()
+
+
 class _Transaction:
-    def __init__(self, snapshot: _History) -> None:
+    def __init__(self, snapshot: _History, definitions: dict[str, _Definition]) -> None:
         self._snapshot = snapshot
         self._updates: _History = {}
+        self._definitions = definitions
+        self._agent_updates: dict[str, _Definition] = {}
         self._events: dict[str, AuditEvent] = {}
         self._closed = False
 
     def _check_open(self) -> None:
         if self._closed:
             raise RuntimeError("事务已结束")
+
+    @property
+    def agents(self) -> AgentStore:
+        return self
 
     @property
     def audit(self) -> AuditStore:
@@ -33,6 +47,35 @@ class _Transaction:
         if event.audit_id in self._events:
             raise ValueError("审计 ID 重复")
         self._events[event.audit_id] = event
+
+    def _definition(self, agent_id: str) -> _Definition | None:
+        self._check_open()
+        return self._agent_updates.get(agent_id, self._definitions.get(agent_id))
+
+    def insert_agent(self, agent: Agent) -> None:
+        if self._definition(agent.agent_id) is not None:
+            raise ValueError("Agent ID 重复")
+        self._agent_updates[agent.agent_id] = _Definition(agent)
+
+    def append_draft(self, draft: Draft) -> None:
+        definition = self._definition(draft.agent_id)
+        if definition is None:
+            raise ValueError("Agent 不存在")
+        if draft.version != len(definition.drafts) + 1:
+            raise ValueError("草稿修订不连续")
+        self._agent_updates[draft.agent_id] = replace(
+            definition, drafts=(*definition.drafts, draft)
+        )
+
+    def get_agent(self, agent_id: str) -> Agent | None:
+        definition = self._definition(agent_id)
+        return definition.agent if definition is not None else None
+
+    def get_draft(self, agent_id: str, version: int) -> Draft | None:
+        definition = self._definition(agent_id)
+        if definition is None or not 1 <= version <= len(definition.drafts):
+            return None
+        return definition.drafts[version - 1]
 
     def _versions(self, resource_id: str) -> tuple[ProviderRevision, ...]:
         self._check_open()
@@ -61,6 +104,7 @@ class MemoryStorage(AuditedStorage):
     def __init__(self) -> None:
         self._events: dict[str, AuditEvent] = {}
         self._providers: _History = {}
+        self._definitions: dict[str, _Definition] = {}
         self._lock = Lock()
         self._closed = False
 
@@ -72,6 +116,7 @@ class MemoryStorage(AuditedStorage):
         with self._lock:
             self._closed = True
             self._providers = {}
+            self._definitions = {}
             self._events.clear()
 
     def _check_open(self) -> None:
@@ -82,20 +127,29 @@ class MemoryStorage(AuditedStorage):
     def transaction(self) -> Iterator[Transaction]:
         with self._lock:
             self._check_open()
-            tx = _Transaction(self._providers)
+            tx = _Transaction(self._providers, self._definitions)
         try:
             yield tx
             with self._lock:
                 self._check_open()
                 if not self._events.keys().isdisjoint(tx._events):
                     raise ValueError("审计 ID 重复")
-                # 快照只读，同一资源被并发修改时整笔回滚，避免覆盖已提交修订。
+                # 先核对所有写入对象的快照，避免覆盖并发提交的修订。
                 for key in tx._updates:
                     if self._providers.get(key) is not tx._snapshot.get(key):
                         raise RuntimeError("资源已被并发修改")
+                for key in tx._agent_updates:
+                    if self._definitions.get(key) is not tx._definitions.get(key):
+                        raise RuntimeError("Agent 已被并发修改")
+                definitions = self._definitions
+                providers = self._providers
+                if tx._agent_updates:
+                    definitions = definitions | tx._agent_updates
                 if tx._updates:
-                    self._providers = self._providers | tx._updates
+                    providers = providers | tx._updates
                 self._events.update(tx._events)
+                self._definitions = definitions
+                self._providers = providers
         finally:
             tx._closed = True
 

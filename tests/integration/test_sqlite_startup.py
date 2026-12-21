@@ -6,12 +6,23 @@ from tempfile import TemporaryDirectory
 from agent_foundry.bootstrap import StorageBackend, start
 from agent_foundry.channels import MockIdentitySource, TrustedIdentity
 from agent_foundry.framework.agents import AgentCreationDenied
-from agent_foundry.framework.audit import AuditDecision
+from agent_foundry.framework.audit import AuditDecision, AuditResult
 from agent_foundry.framework.authorization import PrincipalKind
+from tests.contracts.audit_contract import context
 from tests.contracts.provider_contract import CONFIG
 
 
 class SQLiteStartupTests(unittest.TestCase):
+    def test_authorized_creation_cannot_silently_fall_back_to_memory(self) -> None:
+        database = Path(self.enterContext(TemporaryDirectory())) / "test.sqlite"
+        app = start(StorageBackend.SQLITE, sqlite_path=database)
+        self.addCleanup(app.close)
+        creator = context("agent.create")
+        with self.assertRaisesRegex(NotImplementedError, "SQLite"):
+            app.create_agent("报告助手", creator)
+        (event,) = app.storage.query_audit(context("audit.read"), request_id=creator.request_id)
+        self.assertEqual(event.result, AuditResult.FAILURE)
+
     def test_reopen_preserves_revisions_and_denial_without_request_body(self) -> None:
         database = Path(self.enterContext(TemporaryDirectory())) / "test.sqlite"
         source = MockIdentitySource(
