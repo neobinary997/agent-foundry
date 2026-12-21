@@ -38,7 +38,7 @@ class Session:
         return GrantKey(self.principal_kind, self.principal_id, self.scope, self.agent_id)
 
 
-type RunStatus = Literal["PENDING", "RUNNING", "COMPLETED", "FAILED"]
+type RunStatus = Literal["PENDING", "RUNNING", "COMPLETED", "FAILED", "TIMEOUT"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,7 +56,10 @@ class Run:
 
     def __post_init__(self) -> None:
         if self.ended_at is not None:
-            object.__setattr__(self, "status", "FAILED" if self.error_code else "COMPLETED")
+            if self.error_code == AuditReason.QUEUE_TIMEOUT:
+                object.__setattr__(self, "status", "TIMEOUT")
+            else:
+                object.__setattr__(self, "status", "FAILED" if self.error_code else "COMPLETED")
         elif self.started_at is not None:
             object.__setattr__(self, "status", "RUNNING")
 
@@ -148,7 +151,9 @@ class CapacityExceeded(RuntimeError):
 
 
 class RunStore(Protocol):
-    def check_capacity(self, capacity: int) -> None: ...
+    def check_capacity(self, capacity: int) -> None:
+        """按排队和运行的总容量检查，提交时复核。"""
+        ...
 
     def insert_run(self, run: Run, capacity: int, actor: CallContext) -> None: ...
 

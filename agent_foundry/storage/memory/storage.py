@@ -232,7 +232,7 @@ class _Transaction:
     def check_capacity(self, capacity: int) -> None:
         if type(capacity) is not int or capacity < 1:
             raise ValueError("排队容量须为正整数")
-        if sum(r.status == "PENDING" for r in self.list_runs()) >= capacity:
+        if sum(r.ended_at is None for r in self.list_runs()) >= capacity:
             raise CapacityExceeded("排队容量已满")
 
     def insert_run(self, run: Run, capacity: int, actor: CallContext) -> None:
@@ -310,9 +310,10 @@ class _Transaction:
         *,
         error_code: AuditReason | None = None,
     ) -> None:
-        run = self._expect_run(run_id, "RUNNING")
         if error_code is not None and not isinstance(error_code, AuditReason):
             raise ValueError("无效的执行错误类别")
+        expected = "PENDING" if error_code == AuditReason.QUEUE_TIMEOUT else "RUNNING"
+        run = self._expect_run(run_id, expected)
         self._stage(_Transition(run, replace(run, ended_at=at, error_code=error_code), at))
 
     def release_session(
@@ -385,8 +386,8 @@ class _Transaction:
             raise ValueError("会话须关联执行")
         if len(self._delta.events) != len(self._delta.runs):
             raise ValueError("执行须关联首事件")
-        pending = sum(r.status == "PENDING" for r in current.runs)
-        if pending + len(self._delta.runs) > self._capacity:
+        active = sum(r.ended_at is None for r in current.runs)
+        if active + len(self._delta.runs) > self._capacity:
             raise CapacityExceeded("排队容量已满")
         for run in self._delta.runs:
             session = self.get_session(run.session_id)

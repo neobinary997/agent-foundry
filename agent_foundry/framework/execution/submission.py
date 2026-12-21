@@ -81,6 +81,7 @@ class PendingRuns:
         retain_messages: bool = False,
         max_concurrency: int = 1,
         retain_native_history: bool = False,
+        queue_timeout: float = 60.0,
     ) -> None:
         if type(capacity) is not int or capacity < 1:
             raise ValueError("排队容量须为正整数")
@@ -88,9 +89,13 @@ class PendingRuns:
             raise ValueError("留存策略须为布尔值")
         if type(max_concurrency) is not int or max_concurrency < 1:
             raise ValueError("并发名额须为正整数")
+        if type(queue_timeout) not in (int, float) or not 0 < queue_timeout < float("inf"):
+            raise ValueError("排队超时须为有限正数，单位为秒")
         self._available = max_concurrency
+        self._queue_timeout = queue_timeout
         self._queued: deque[Future[None]] = deque()
-        self._capacity = capacity
+        # 提交后到调度前，空闲运行名额对应的执行也仍是 PENDING。
+        self._capacity = capacity + max_concurrency
         self._retain_messages = retain_messages
         self._retain_native_history = retain_native_history
         self._items: dict[str, _Pending] = {}
@@ -193,13 +198,16 @@ class PendingRuns:
                     retain_native_history=self._retain_native_history,
                     native_session_id=None if mapping is None else mapping.native_session_id,
                 )
+                deadline = asyncio.get_running_loop().time() + self._queue_timeout
                 self._write(
                     tx, binding, context, handle, retained, resolved.provider.model, mapping
                 )
             with self._lock:
                 self._items[handle.id] = _Pending(environment, runtime, request, directory)
                 cleanup.pop_all()
-                task = asyncio.create_task(self._run(storage, runtime, request, verify, context))
+                task = asyncio.create_task(
+                    self._run(storage, runtime, request, verify, context, deadline)
+                )
                 self._tasks[handle.id] = task
                 task.add_done_callback(lambda finished: self._release(handle.id, finished))
         return handle
@@ -224,22 +232,27 @@ class PendingRuns:
         request: Request,
         verify: Callable[[str, str], str],
         context: CallContext,
+        deadline: float,
     ) -> None:
         if self._closed:
             return
         with self.slot() as permit:
+            loop = asyncio.get_running_loop()
             if not permit.done():
-                await asyncio.shield(asyncio.wrap_future(permit))
-            if not self._closed:
-                await execute_turn(
-                    storage,
-                    runtime,
-                    request,
-                    verify,
-                    context,
-                    self._retain_messages,
-                    lambda: self._notify(request.run_id),
-                )
+                # 等待超时不能取消共享名额，否则归还时会误增并发上限。
+                await asyncio.wait({asyncio.wrap_future(permit)}, timeout=deadline - loop.time())
+            if self._closed:
+                return
+            await execute_turn(
+                storage,
+                runtime,
+                request,
+                verify,
+                context,
+                self._retain_messages,
+                lambda: self._notify(request.run_id),
+                queue_expired=not permit.done() or loop.time() >= deadline,
+            )
 
     def _notify(self, run_id: str) -> None:
         with self._lock:
@@ -265,7 +278,7 @@ class PendingRuns:
             opening = False
             if event is not None:
                 yield event
-                if event.kind in ("COMPLETED", "FAILED"):
+                if event.kind in ("COMPLETED", "FAILED", "TIMEOUT"):
                     return
                 after_sequence = event.sequence
             elif ended:

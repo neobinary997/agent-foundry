@@ -44,6 +44,7 @@ class AuditResult(StrEnum):
 class AuditReason(StrEnum):
     PERMISSION_DENIED = "permission_denied"
     QUEUE_CLOSED = "queue_closed"
+    QUEUE_TIMEOUT = "queue_timeout"
     CAPACITY_EXCEEDED = "capacity_exceeded"
     INVALID_INPUT = "invalid_input"
     INVALID_CONFIG = "invalid_config"

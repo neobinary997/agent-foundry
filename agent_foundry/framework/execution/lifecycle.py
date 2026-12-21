@@ -93,15 +93,20 @@ async def execute_turn(
     context: CallContext,
     retain_messages: bool,
     notify: Callable[[], None],
+    *,
+    queue_expired: bool,
 ) -> None:
     access = RunAccess(storage, context, request.run_id, AuditAction.RUN_EXECUTE)
     try:
-        with storage.transaction() as tx:
-            tx.runs.start_run(request.run_id, datetime.now(UTC))
-            if request.native_session_id is not None:
-                tx.sessions.consume_mapping(request.session_id, request.run_id)
-        notify()
-        outcome = await _invoke(access, runtime, request, verify, retain_messages, notify)
+        if queue_expired:
+            outcome = _Outcome(AuditReason.QUEUE_TIMEOUT)
+        else:
+            with storage.transaction() as tx:
+                tx.runs.start_run(request.run_id, datetime.now(UTC))
+                if request.native_session_id is not None:
+                    tx.sessions.consume_mapping(request.session_id, request.run_id)
+            notify()
+            outcome = await _invoke(access, runtime, request, verify, retain_messages, notify)
         with storage.transaction() as tx:
             tx.runs.finish_run(
                 request.run_id,

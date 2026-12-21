@@ -8,11 +8,15 @@ from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from agent_foundry.bootstrap import StorageBackend, start
+from agent_foundry.channels import MockIdentitySource
 from agent_foundry.framework.audit import AuditAction, AuditEvent, AuditResult
 from agent_foundry.framework.interfaces.storage import Transaction
 from agent_foundry.framework.interfaces.submission import Run, RunEvent, SessionConflict
+from agent_foundry.runtimes.simulated import SimulatedRuntime, SimulationPause, SimulationPlan
 from tests.contracts import execution_contract, resume_contract, submission_contract
 from tests.contracts.audit_contract import context
+from tests.contracts.provider_contract import CONFIG
+from tests.mock_accounts import configure_agent, login
 
 
 class MemorySubmissionTests(submission_contract.SubmissionContract):
@@ -33,11 +37,17 @@ class MemorySubmissionTests(submission_contract.SubmissionContract):
         await self.entry.execute("重试", context("debug"))
         self.assertEqual(len(self.snapshot().sessions), 1)
 
-    def test_concurrent_submissions_compete_for_the_last_slot_at_commit(self) -> None:
-        app = start(StorageBackend.MEMORY, pending_capacity=1)
+    async def test_concurrent_submissions_compete_for_the_last_slot_at_commit(self) -> None:
+        app = start(StorageBackend.MEMORY, identity_source=MockIdentitySource(), pending_capacity=1)
         self.addCleanup(app.close)
-        entry = app.get_draft_agent(submission_contract.configure(app), context("debug"))
-        self.enterContext(app._pending.slot())
+        entry = app.get_draft_agent(configure_agent(app, "simulated", CONFIG), login(app, "tester"))
+        engine = app.runtimes.resolve("simulated")
+        assert isinstance(engine, SimulatedRuntime)
+        pause = SimulationPause()
+        self.addCleanup(pause.release.set)
+        engine.enqueue(SimulationPlan(pause=pause))
+        running = await entry.execute("运行中", login(app, "tester"))
+        await asyncio.wait_for(pause.reached.wait(), timeout=1)
         barrier = Barrier(2, timeout=5)
         transaction = app.storage.transaction
 
@@ -59,24 +69,27 @@ class MemorySubmissionTests(submission_contract.SubmissionContract):
 
         with patch.object(app.storage, "transaction", synchronized), ThreadPoolExecutor(2) as pool:
             futures = [
-                pool.submit(asyncio.run, entry.execute("报告", context("debug"))) for _ in range(2)
+                pool.submit(asyncio.run, entry.execute("报告", login(app, "tester")))
+                for _ in range(2)
             ]
         errors = [f.exception() for f in futures if f.exception() is not None]
         self.assertEqual(len(errors), 1)
         self.assertRegex(str(errors[0]), "容量")
         with self.assertRaisesRegex(RuntimeError, "容量"):
-            asyncio.run(entry.execute("报告", context("debug")))
+            await entry.execute("报告", login(app, "tester"))
         with app.storage.transaction() as tx:
-            self.assertEqual(len(tx.sessions.list_sessions()), 1)
-            self.assertEqual(len(tx.runs.list_runs()), 1)
+            self.assertEqual(len(tx.sessions.list_sessions()), 2)
+            self.assertEqual([r.status for r in tx.runs.list_runs()], ["RUNNING", "PENDING"])
         results = [
             e
-            for e in app.storage.query_audit(context("audit.read"))
-            if e.action == AuditAction.RUN_SUBMIT and e.result
+            for e in app.storage.query_audit(login(app, "auditor"))
+            if e.action == AuditAction.RUN_SUBMIT and e.result and e.run_id != running.id
         ]
         self.assertCountEqual(
             [e.reason_code for e in results], [None, "capacity_exceeded", "capacity_exceeded"]
         )
+        pause.release.set()
+        self.assertEqual((await app.wait(running.id, login(app, "tester"))).status, "COMPLETED")
 
     async def test_revocation_between_staging_and_commit_aborts_the_turn(self) -> None:
         transaction = self.app.storage.transaction
