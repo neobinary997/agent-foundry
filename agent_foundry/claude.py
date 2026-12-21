@@ -1,3 +1,4 @@
+import hashlib
 import os
 from pathlib import Path
 
@@ -9,9 +10,12 @@ from claude_agent_sdk import (
     TextBlock,
     query,
 )
+from claude_agent_sdk.types import McpServerConfig
 
-from opspilot import AgentError, Event, EventHandler, ProtocolError, Result, WireProtocol
-from opspilot.sdk import SdkAgent, runtime_available
+from agent_foundry import AgentError, Event, EventHandler, ProtocolError, Result, WireProtocol
+from agent_foundry.mcp import StdioServer
+from agent_foundry.sdk import SdkAgent, runtime_available
+from agent_foundry.skills import install_skills
 
 
 class ClaudeCodeAgent(SdkAgent):
@@ -25,9 +29,36 @@ class ClaudeCodeAgent(SdkAgent):
     ) -> Result:
         if self.persist:
             # Claude Code 按工作目录查找历史会话，续聊需要稳定的项目路径。
-            cwd = Path.home() / ".opspilot" / "claude"
+            cwd = Path.home() / ".agent-foundry" / "claude"
+            if self.skills:
+                # 按技能内容隔离持久化目录，避免删除技能后旧文件仍被发现。
+                digest = hashlib.sha256(repr(self.skills).encode()).hexdigest()
+                cwd = cwd / digest
             cwd.mkdir(mode=0o700, parents=True, exist_ok=True)
-        extra: dict[str, str | None] = {"disable-slash-commands": None}
+        install_skills(self.skills, cwd / ".claude" / "skills")
+        servers: dict[str, McpServerConfig] = {}
+        allowed: list[str] = []
+        for server in self.servers:
+            if isinstance(server, StdioServer):
+                # Claude 的 stdio 配置没有 cwd，显式设置相对路径的基准目录。
+                servers[server.name] = {
+                    "type": "stdio",
+                    "command": "/usr/bin/env",
+                    "args": [
+                        "-i",
+                        "-C",
+                        str(server.cwd),
+                        "PATH=" + os.pathsep.join(os.get_exec_path()),
+                        server.command,
+                        *server.args,
+                    ],
+                }
+            else:
+                servers[server.name] = {"type": "http", "url": server.url}
+            allowed.extend(f"mcp__{server.name}__{tool}" for tool in server.tools)
+        extra: dict[str, str | None] = {}
+        if not self.skills:
+            extra["disable-slash-commands"] = None
         if not self.persist:
             extra["no-session-persistence"] = None
         env = {}
@@ -35,8 +66,9 @@ class ClaudeCodeAgent(SdkAgent):
             key = self.provider.api_key_env
             if not key or not os.environ.get(key):
                 raise AgentError("自定义 Claude 供应商需要通过 api_key_env 指定已设置的环境变量")
-            # 仅覆盖本次 SDK 调用的认证和路由，避免继承的登录状态干扰自定义供应商。
-            extra["bare"] = None
+            # bare 会关闭项目技能发现，启用技能时改用项目来源和显式名称白名单。
+            if not self.skills:
+                extra["bare"] = None
             env = {
                 "ANTHROPIC_BASE_URL": self.provider.base_url,
                 "ANTHROPIC_API_KEY": os.environ[key],
@@ -52,9 +84,13 @@ class ClaudeCodeAgent(SdkAgent):
             cli_path=self.executable,
             model=self.provider.model if self.provider else None,
             env=env,
-            tools=[],
+            tools=["Skill"] if self.skills else [],
+            skills=[s.name for s in self.skills],
+            allowed_tools=allowed,
+            permission_mode="dontAsk",
+            mcp_servers=servers,
             strict_mcp_config=True,
-            setting_sources=[],
+            setting_sources=["project"] if self.skills else [],
             resume=session,
             extra_args=extra,
         )

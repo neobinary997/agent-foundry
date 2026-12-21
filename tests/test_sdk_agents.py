@@ -9,7 +9,7 @@ from openai_codex import ApprovalMode, CodexError, Sandbox
 from openai_codex.generated.v2_all import ItemCompletedNotification, TurnCompletedNotification
 from openai_codex.models import Notification
 
-from opspilot import (
+from agent_foundry import (
     AgentError,
     AgentTimeout,
     ModelProvider,
@@ -19,8 +19,8 @@ from opspilot import (
     UnsupportedCapability,
     WireProtocol,
 )
-from opspilot.claude import ClaudeCodeAgent
-from opspilot.codex import CodexAgent
+from agent_foundry.claude import ClaudeCodeAgent
+from agent_foundry.codex import CodexAgent
 
 SESSION = "0199a213-81c0-7800-8aa1-bbab2a035a53"
 TASK = Request("任务")
@@ -58,7 +58,7 @@ class SdkTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(
             patch.dict(os.environ, {"HOME": tmp, "TEST_KEY": "synthetic"}, clear=True)
         )
-        self.codex = self.enterContext(patch("opspilot.codex.AsyncCodex", autospec=True))
+        self.codex = self.enterContext(patch("agent_foundry.codex.AsyncCodex", autospec=True))
         self.client = self.codex.return_value.__aenter__.return_value
         self.thread = MagicMock(id=SESSION)
         self.turn = MagicMock()
@@ -66,7 +66,7 @@ class SdkTests(unittest.IsolatedAsyncioTestCase):
         self.thread.turn = AsyncMock(return_value=self.turn)
         self.client.thread_start = AsyncMock(return_value=self.thread)
         self.client.thread_resume = AsyncMock(return_value=self.thread)
-        self.query = self.enterContext(patch("opspilot.claude.query", side_effect=messages))
+        self.query = self.enterContext(patch("agent_foundry.claude.query", side_effect=messages))
 
     async def test_defaults(self):
         for agent in (CodexAgent(), ClaudeCodeAgent()):
@@ -94,7 +94,7 @@ class SdkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await agent.resume(SESSION, TASK), Result("回答", SESSION))
         for call in [self.client.thread_start, self.client.thread_resume]:
             self.assertEqual(call.call_args.kwargs["model"], "model-a")
-            self.assertEqual(call.call_args.kwargs["model_provider"], "opspilot_demo")
+            self.assertEqual(call.call_args.kwargs["model_provider"], "agent_foundry_demo")
         self.assertEqual(self.client.thread_resume.call_args.args, (SESSION,))
         config = self.codex.call_args.args[0]
         for field, value in [
@@ -103,7 +103,7 @@ class SdkTests(unittest.IsolatedAsyncioTestCase):
             ("base_url", "https://example.invalid"),
         ]:
             self.assertIn(
-                f'model_providers.opspilot_demo.{field}="{value}"', config.config_overrides
+                f'model_providers.agent_foundry_demo.{field}="{value}"', config.config_overrides
             )
         self.assertNotIn("synthetic", str(config))
 
@@ -168,7 +168,7 @@ class SdkTests(unittest.IsolatedAsyncioTestCase):
     async def test_health(self):
         for cls in (ClaudeCodeAgent, CodexAgent):
             self.assertTrue(await cls().health_check())
-            self.assertFalse(await cls(executable="/missing/opspilot").health_check())
+            self.assertFalse(await cls(executable="/missing/agent_foundry").health_check())
 
     async def test_claude_failed_or_truncated_turn(self):
         async def failed(*, prompt, options):

@@ -2,9 +2,9 @@ import io
 import unittest
 from unittest.mock import patch
 
-from opspilot import Agent, AgentError, Request, Result
-from opspilot.__main__ import AGENTS, main
-from opspilot.codex import CodexAgent
+from agent_foundry import Agent, AgentError, Request, Result
+from agent_foundry.__main__ import AGENTS, main
+from agent_foundry.codex import CodexAgent
 
 
 class OtherAgent(Agent):
@@ -18,7 +18,7 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             patch("sys.stdin", io.StringIO("超时")),
             patch("sys.stdout", new_callable=io.StringIO) as out,
             patch.dict(AGENTS, {"other": OtherAgent}),
-            patch("sys.argv", ["opspilot", "--agent", "other", "为何慢"]),
+            patch("sys.argv", ["agent_foundry", "--agent", "other", "为何慢"]),
         ):
             self.assertEqual(await main(), 0)
             self.assertIn("问题：为何慢", out.getvalue())
@@ -27,7 +27,7 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             await OtherAgent().resume("id", Request("继续"))
 
     def test_protocol_selection(self):
-        from opspilot import ModelProvider, UnsupportedCapability, WireProtocol
+        from agent_foundry import ModelProvider, UnsupportedCapability, WireProtocol
 
         class MessagesAgent(OtherAgent):
             protocols = frozenset({WireProtocol.ANTHROPIC_MESSAGES})
@@ -44,7 +44,7 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             CodexAgent(provider=provider)
 
     def test_invalid_configuration(self):
-        from opspilot import ModelProvider
+        from agent_foundry import ModelProvider
 
         for url in [
             "https://user@example.invalid",

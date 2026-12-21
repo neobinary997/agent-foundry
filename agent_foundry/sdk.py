@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
-from opspilot import (
+from agent_foundry import (
     Agent,
     AgentError,
     AgentTimeout,
@@ -19,6 +19,8 @@ from opspilot import (
     Result,
     UnsupportedCapability,
 )
+from agent_foundry.mcp import Server
+from agent_foundry.skills import Skill
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,8 @@ class SdkAgent(Agent):
     executable: str | None = None
     timeout: float = 120
     persist: bool = False
+    servers: tuple[Server, ...] = ()
+    skills: tuple[Skill, ...] = ()
 
     @property
     def capabilities(self) -> Capabilities:

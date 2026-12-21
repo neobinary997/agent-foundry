@@ -1,4 +1,4 @@
-# OpsPilot
+# AgentFoundry
 
 使用 Python 3.12+，在根目录运行 uv。产品代码显式标注类型，保持 mypy strict。
 通过 Agent 接口替换调查实现，具体 CLI 协议留在适配器内。

@@ -10,8 +10,10 @@ from openai_codex.generated.v2_all import (
     TurnStatus,
 )
 
-from opspilot import AgentError, Event, EventHandler, ProtocolError, Result, WireProtocol
-from opspilot.sdk import SdkAgent, runtime_available
+from agent_foundry import AgentError, Event, EventHandler, ProtocolError, Result, WireProtocol
+from agent_foundry.mcp import StdioServer
+from agent_foundry.sdk import SdkAgent, runtime_available
+from agent_foundry.skills import install_skills
 
 
 class CodexAgent(SdkAgent):
@@ -23,20 +25,38 @@ class CodexAgent(SdkAgent):
     async def _invoke(
         self, prompt: str, emit: EventHandler, session: str | None, cwd: Path
     ) -> Result:
-        overrides = ["mcp_servers={}", "features.hooks=false"]
+        overrides = ["mcp_servers={}", "features.hooks=false", 'web_search="disabled"']
+        for server in self.servers:
+            fields_mcp: dict[str, str | list[str]] = {"enabled_tools": list(server.tools)}
+            if isinstance(server, StdioServer):
+                fields_mcp.update(
+                    command=server.command, args=list(server.args), cwd=str(server.cwd)
+                )
+            else:
+                fields_mcp["url"] = server.url
+            overrides.extend(
+                f"mcp_servers.{server.name}.{k}={json.dumps(v, ensure_ascii=False)}"
+                for k, v in fields_mcp.items()
+            )
+        install_skills(self.skills, cwd / ".agents" / "skills")
         model = provider_id = None
         env = {}
         if self.provider:
             model = self.provider.model
-            provider_id = f"opspilot_{self.provider.name}"
-            # 自定义供应商使用独立的 CODEX_HOME，续聊时按供应商名称复用目录。
+            provider_id = f"agent_foundry_{self.provider.name}"
+        if self.servers or self.skills or self.provider:
+            # 扩展启用时使用独立配置目录，避免自动加载个人工具和技能。
+            namespace = provider_id or "default"
             home = (
-                Path.home() / ".opspilot" / "codex" / provider_id
+                Path.home() / ".agent-foundry" / "codex" / namespace
                 if self.persist
                 else cwd / "codex-home"
             )
             home.mkdir(mode=0o700, parents=True, exist_ok=True)
             env["CODEX_HOME"] = str(home)
+            if self.servers or self.skills:
+                env["HOME"] = str(home)
+        if self.provider:
             fields = {
                 "name": self.provider.name,
                 "base_url": self.provider.base_url,

@@ -2,12 +2,14 @@ import math
 import tomllib
 from pathlib import Path
 
-from opspilot import Agent, ModelProvider, WireProtocol
-from opspilot.claude import ClaudeCodeAgent
-from opspilot.codex import CodexAgent
-from opspilot.sdk import SdkAgent
+from agent_foundry import Agent, ModelProvider, WireProtocol
+from agent_foundry.claude import ClaudeCodeAgent
+from agent_foundry.codex import CodexAgent
+from agent_foundry.mcp import load_servers
+from agent_foundry.sdk import SdkAgent
+from agent_foundry.skills import load_skills
 
-DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "opspilot.toml"
+DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "agent-foundry.toml"
 AGENTS: dict[str, type[Agent]] = {"codex": CodexAgent, "claude": ClaudeCodeAgent}
 
 
@@ -28,7 +30,7 @@ def load_agent(
     if path is not None or DEFAULT_CONFIG.is_file():
         with (path or DEFAULT_CONFIG).open("rb") as file:
             config = tomllib.load(file)
-    if config.keys() - {"agent", "timeout", "persist", "providers"}:
+    if config.keys() - {"agent", "timeout", "persist", "providers", "mcp", "skills"}:
         raise ValueError("存在未知的顶层配置项")
     name = agent if agent is not None else config.get("agent", "codex")
     if not isinstance(name, str) or name not in AGENTS:
@@ -83,5 +85,12 @@ def load_agent(
             WireProtocol(fields["protocol"]),
         )
     if issubclass(adapter, SdkAgent):
-        return adapter(provider=selected, timeout=seconds, persist=save)
+        root = (path or DEFAULT_CONFIG).resolve().parent
+        return adapter(
+            provider=selected,
+            timeout=seconds,
+            persist=save,
+            servers=load_servers(config.get("mcp", {}), root),
+            skills=load_skills(config.get("skills", {}), root),
+        )
     return adapter(provider=selected)

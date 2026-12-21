@@ -18,3 +18,21 @@ persist = false # 开启后可通过 Python 接口恢复会话
  base_url = "https://api.deepseek.com/anthropic"
  api_key_env = "CLAUDE_PROVIDER_KEY"
  protocol = "anthropic-messages"
+
+# 路径相对于本配置文件。示例只使用合成数据，按需开启。
+[skills]
+enabled = false
+directories = ["./skills"]
+
+[mcp.demo]
+enabled = false
+transport = "stdio"
+command = "./.venv/bin/python"
+args = ["tests/demo_mcp.py"]
+tools = ["pool_snapshot"]
+
+# [mcp.metrics]
+# enabled = true
+# transport = "http"
+# url = "http://127.0.0.1:8001/mcp"
+# tools = ["query_metrics"]
