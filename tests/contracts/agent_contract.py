@@ -1,10 +1,18 @@
 import unittest
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from typing import Never
 from unittest.mock import patch
 
 from agent_foundry.framework.agents import AgentCreationDenied, AgentService
-from agent_foundry.framework.audit import AuditDecision, AuditReason, AuditResult
+from agent_foundry.framework.audit import (
+    AuditAction,
+    AuditDecision,
+    AuditEvent,
+    AuditReason,
+    AuditResult,
+)
+from agent_foundry.framework.interfaces.agents import Agent
 from agent_foundry.framework.interfaces.storage import Storage, Transaction
 from tests.contracts.audit_contract import context
 
@@ -50,30 +58,105 @@ class AgentCreationContract(unittest.TestCase):
         self.assertEqual(failure.result, AuditResult.FAILURE)
         self.assertEqual(failure.reason_code, AuditReason.INVALID_CONFIG)
 
-    def test_creation_is_not_visible_if_the_transaction_fails(self) -> None:
+    def check_creation_failure(self, point: str) -> None:
         transaction = self.storage.transaction
+        existing = self.service.create_agent("已有助手", context("agent.create"))
+        with self.storage.transaction() as tx:
+            old_agent = tx.agents.get_agent(existing.agent_id)
+            old_draft = tx.agents.get_draft(existing.agent_id, 1)
         creator = context("agent.create")
-        fail_next = True
+        written_ids: list[str] = []
+        fault = OSError(f"合成故障 {point}")
+        failures = 0
+
+        def fail(*args: object) -> Never:
+            nonlocal failures
+            failures += 1
+            raise fault
 
         @contextmanager
-        def interrupt_first_commit() -> Iterator[Transaction]:
-            nonlocal fail_next
+        def failing_transaction() -> Iterator[Transaction]:
             with transaction() as tx:
-                yield tx
-                if fail_next:
-                    fail_next = False
-                    raise OSError("合成提交故障")
+                if failures and point != "unavailable":
+                    yield tx
+                    return
+                insert_agent = tx.agents.insert_agent
+                append_audit = tx.audit.append
 
+                def insert(agent: Agent) -> None:
+                    written_ids.append(agent.agent_id)
+                    insert_agent(agent)
+
+                def save_audit(event: AuditEvent) -> None:
+                    if point == "unavailable" or (
+                        point == "audit" and event.result == AuditResult.SUCCESS
+                    ):
+                        fail()
+                    append_audit(event)
+
+                with (
+                    patch.object(tx.agents, "insert_agent", insert),
+                    patch.object(tx.agents, "append_draft", fail)
+                    if point == "draft"
+                    else nullcontext(),
+                    patch.object(tx.audit, "append", save_audit),
+                ):
+                    yield tx
+                    if point == "commit":
+                        fail()
+
+        self.assertEqual(
+            self.storage.query_audit(context("audit.read"), request_id=creator.request_id), ()
+        )
         with (
-            patch.object(self.storage, "transaction", interrupt_first_commit),
-            self.assertRaisesRegex(OSError, "合成提交故障"),
+            patch.object(self.storage, "transaction", failing_transaction),
+            self.assertLogs("agent_foundry.framework.audit", level="ERROR")
+            if point == "unavailable"
+            else nullcontext() as logs,
+            self.assertRaises(OSError) as error,
         ):
             self.service.create_agent("报告助手", creator)
-        (failure,) = self.storage.query_audit(context("audit.read"), request_id=creator.request_id)
-        self.assertEqual(failure.request_id, creator.request_id)
-        self.assertEqual(failure.result, AuditResult.FAILURE)
-        self.assertEqual(failure.reason_code, AuditReason.STORAGE_FAILURE)
-        self.assertNotEqual(failure.target_id, "agents")
+        self.assertIs(error.exception, fault)
+        (agent_id,) = written_ids
         with self.storage.transaction() as tx:
-            self.assertIsNone(tx.agents.get_agent(failure.target_id))
-            self.assertIsNone(tx.agents.get_draft(failure.target_id, 1))
+            self.assertEqual(tx.agents.get_agent(existing.agent_id), old_agent)
+            self.assertEqual(tx.agents.get_draft(existing.agent_id, 1), old_draft)
+            self.assertIsNone(tx.agents.get_agent(agent_id))
+            self.assertIsNone(tx.agents.get_draft(agent_id, 1))
+        records = self.storage.query_audit(context("audit.read"), request_id=creator.request_id)
+        if point == "unavailable":
+            assert logs is not None
+            self.assertTrue(any(creator.request_id in line for line in logs.output))
+            self.assertEqual(failures, 2)
+            self.assertEqual(records, ())
+        else:
+            self.assertEqual(failures, 1)
+            (failure,) = records
+            self.assertEqual(failure.request_id, creator.request_id)
+            self.assertEqual(failure.action, AuditAction.AGENT_CREATE)
+            self.assertEqual(failure.target_id, agent_id)
+            self.assertEqual(failure.result, AuditResult.FAILURE)
+            self.assertEqual(failure.reason_code, AuditReason.STORAGE_FAILURE)
+        creator = context("agent.create")
+        draft = self.service.create_agent("报告助手", creator)
+        with self.storage.transaction() as tx:
+            agent = tx.agents.get_agent(draft.agent_id)
+            assert agent is not None
+            self.assertEqual(agent.name, "报告助手")
+            self.assertEqual(tx.agents.get_draft(draft.agent_id, 1), draft)
+        (success,) = self.storage.query_audit(context("audit.read"), request_id=creator.request_id)
+        self.assertEqual(success.action, AuditAction.AGENT_CREATE)
+        self.assertEqual(success.result, AuditResult.SUCCESS)
+        self.assertEqual(success.target_id, draft.agent_id)
+
+    def test_first_draft_failure_rolls_back(self) -> None:
+        self.check_creation_failure("draft")
+
+    def test_success_audit_failure_rolls_back(self) -> None:
+        self.check_creation_failure("audit")
+
+    def test_commit_failure_rolls_back(self) -> None:
+        self.check_creation_failure("commit")
+
+    def test_unavailable_audit_warns_and_never_returns_success(self) -> None:
+        self.check_creation_failure("unavailable")
