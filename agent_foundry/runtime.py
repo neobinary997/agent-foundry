@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import ClassVar, Literal
 
+from .isolation import Isolation
 from .mcp import Server
 from .provider import ModelProvider as ModelProvider
 from .provider import WireProtocol as WireProtocol
@@ -23,6 +24,10 @@ class AgentTimeout(AgentError):
     pass
 
 
+class AgentInterrupted(AgentError):
+    pass
+
+
 class ProtocolError(AgentError):
     pass
 
@@ -37,16 +42,40 @@ class Request:
 
 
 @dataclass(frozen=True)
+class Usage:
+    input_tokens: int | None
+    output_tokens: int | None
+
+    def __post_init__(self) -> None:
+        for value in (self.input_tokens, self.output_tokens):
+            if value is not None and (type(value) is not int or value < 0):
+                raise ProtocolError("无效的用量")
+
+
+@dataclass(frozen=True)
 class Result:
     text: str
     native_session_id: str | None = None
+    usage: Usage | None = None
+    tool_count: int | None = None
+
+
+@dataclass(frozen=True)
+class ToolEvent:
+    call_id: str
+    name: str | None = None
+    source: Literal["mcp", "native"] | None = None
+    server: str | None = None
+    success: bool | None = None
 
 
 @dataclass(frozen=True)
 class Event:
     # message 可多次出现，completed 携带完整结果，展示时不要重复拼接。
-    kind: Literal["started", "message", "completed"]
+    kind: Literal["started", "message", "tool_call", "tool_result", "completed", "error"]
     text: str = ""
+    tool: ToolEvent | None = None
+    usage: Usage | None = None
 
 
 EventHandler = Callable[[Event], None]
@@ -59,6 +88,8 @@ class Capabilities:
     health_check: bool = False
     mcp: bool = False
     skills: bool = False
+    tool_events: bool = False
+    usage: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -69,6 +100,7 @@ class Runtime(ABC):
     persist: bool = False
     servers: tuple[Server, ...] = ()
     skills: tuple[Skill, ...] = ()
+    isolation: Isolation | None = None
     protocols: ClassVar[frozenset[WireProtocol]] = frozenset()
 
     def __post_init__(self) -> None:

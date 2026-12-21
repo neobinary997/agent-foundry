@@ -21,4 +21,4 @@ jobs:
       - name: Sync locked dependencies
         run: uv sync --locked
       - name: Run Codex and Claude Code against loopback fixtures
-        run: uv run --locked --offline --no-env-file python -m unittest -v tests.sdk_smoke
+        run: uv run --locked --offline --no-env-file python -m unittest -v tests.sdk_smoke tests.gateway_smoke

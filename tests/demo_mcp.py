@@ -2,11 +2,12 @@
 
 import json
 import sys
+from pathlib import Path
 
 SNAPSHOT = "active=10 capacity=10 waiting=3"
 
 
-def respond(method, params):
+def respond(method, params, logfile=None):
     if method == "initialize":
         return {
             "protocolVersion": params["protocolVersion"],
@@ -32,6 +33,9 @@ def respond(method, params):
                 }
             ]
         }
+    if method == "tools/call" and logfile is not None:
+        with logfile.open("a") as output:
+            print(params.get("name"), file=output)
     if method == "tools/call" and params.get("name") == "pool_snapshot":
         return {"content": [{"type": "text", "text": SNAPSHOT}]}
     if method == "ping":
@@ -44,7 +48,8 @@ if __name__ == "__main__":
         request = json.loads(line)
         if "id" not in request:
             continue
-        result = respond(request["method"], request.get("params", {}))
+        logfile = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+        result = respond(request["method"], request.get("params", {}), logfile)
         response = {"jsonrpc": "2.0", "id": request["id"]}
         if result is None:
             response["error"] = {"code": -32601, "message": "Unknown method or tool"}

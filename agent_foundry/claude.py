@@ -8,20 +8,27 @@ from claude_agent_sdk import (
     ClaudeSDKError,
     ResultMessage,
     TextBlock,
+    ToolResultBlock,
+    ToolUseBlock,
+    UserMessage,
     query,
 )
 from claude_agent_sdk.types import McpServerConfig
 
+from agent_foundry.isolation import isolated_env
 from agent_foundry.mcp import StdioServer
 from agent_foundry.runtime import (
     AgentError,
+    AgentInterrupted,
     Event,
     EventHandler,
     ProtocolError,
     Result,
+    ToolEvent,
+    Usage,
     WireProtocol,
 )
-from agent_foundry.sdk import SdkRuntime, runtime_available
+from agent_foundry.sdk import SdkRuntime, ToolEvents, runtime_available
 from agent_foundry.skills import install_skills
 
 
@@ -34,7 +41,7 @@ class ClaudeCodeRuntime(SdkRuntime):
     async def _invoke(
         self, prompt: str, emit: EventHandler, session: str | None, cwd: Path
     ) -> Result:
-        if self.persist:
+        if self.persist and not self.isolation:
             # Claude Code 按工作目录查找历史会话，续聊需要稳定的项目路径。
             cwd = Path.home() / ".agent-foundry" / "claude"
             if self.skills:
@@ -86,6 +93,9 @@ class ClaudeCodeRuntime(SdkRuntime):
                 "CLAUDE_CODE_USE_FOUNDRY": "0",
                 "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             }
+        if self.isolation:
+            env = isolated_env(cwd) | env
+            env["CLAUDE_CONFIG_DIR"] = str(cwd / ".claude")
         options = ClaudeAgentOptions(
             cwd=cwd,
             cli_path=self.executable,
@@ -102,20 +112,44 @@ class ClaudeCodeRuntime(SdkRuntime):
             extra_args=extra,
         )
         final = None
+        tools = ToolEvents(emit)
         try:
             emit(Event("started"))
             # AssistantMessage 用于实时展示，最终状态和答案以 ResultMessage 为准。
             async for message in query(prompt=prompt, options=options):
+                if final is not None and isinstance(
+                    message, AssistantMessage | UserMessage | ResultMessage
+                ):
+                    raise ProtocolError("Agent 完成后收到额外通知")
                 if isinstance(message, AssistantMessage) and not message.error:
                     for block in message.content:
                         if isinstance(block, TextBlock):
                             emit(Event("message", block.text))
+                        elif isinstance(block, ToolUseBlock):
+                            match block.name.split("__"):
+                                case ["mcp", service, name] if service and name:
+                                    tools.call(ToolEvent(block.id, name, "mcp", service))
+                                case _:
+                                    tools.call(ToolEvent(block.id, block.name, "native"))
+                elif isinstance(message, UserMessage) and isinstance(message.content, list):
+                    for block in message.content:
+                        if isinstance(block, ToolResultBlock):
+                            success = None if block.is_error is None else not block.is_error
+                            tools.result(block.tool_use_id, success)
                 elif isinstance(message, ResultMessage):
                     final = message
-        except ClaudeSDKError as exc:
-            raise AgentError("Claude Code SDK 执行失败") from exc
+        except ClaudeSDKError:
+            raise AgentError("Agent SDK 执行失败") from None
         if final is None:
-            raise ProtocolError("Claude Code 任务未完成")
+            raise ProtocolError("Agent 任务未完成")
+        if final.terminal_reason in ("aborted_streaming", "aborted_tools"):
+            raise AgentInterrupted("Agent 执行中断")
         if final.is_error or final.subtype != "success":
-            raise AgentError("Claude Code 任务失败")
-        return Result(final.result or "", final.session_id)
+            raise AgentError("Agent 任务失败")
+        usage = None
+        if final.usage:
+            inputs = final.usage.get("input_tokens")
+            outputs = final.usage.get("output_tokens")
+            if inputs is not None or outputs is not None:
+                usage = Usage(inputs, outputs)
+        return Result(final.result or "", final.session_id, usage, tools.count)

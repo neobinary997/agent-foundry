@@ -1,12 +1,14 @@
 import asyncio
+import hashlib
 import shutil
 from abc import abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.resources import files
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
+from agent_foundry.gateway import authorized_servers
 from agent_foundry.runtime import (
     AgentError,
     AgentTimeout,
@@ -17,8 +19,30 @@ from agent_foundry.runtime import (
     Request,
     Result,
     Runtime,
+    ToolEvent,
     UnsupportedCapability,
 )
+
+
+class ToolEvents:
+    """Track observed calls within one invocation, retaining no arguments or outputs."""
+
+    def __init__(self, emit: EventHandler) -> None:
+        self._emit = emit
+        self._calls: dict[str, ToolEvent] = {}
+
+    @property
+    def count(self) -> int | None:
+        return len(self._calls) or None
+
+    def call(self, tool: ToolEvent) -> None:
+        if tool.call_id not in self._calls:
+            self._calls[tool.call_id] = tool
+            self._emit(Event("tool_call", tool=tool))
+
+    def result(self, call_id: str, success: bool | None) -> None:
+        call = self._calls.get(call_id, ToolEvent(call_id))
+        self._emit(Event("tool_result", tool=replace(call, success=success)))
 
 
 @dataclass(frozen=True)
@@ -28,7 +52,13 @@ class SdkRuntime(Runtime):
     @property
     def capabilities(self) -> Capabilities:
         return Capabilities(
-            stream=True, resume=self.persist, health_check=True, mcp=True, skills=True
+            stream=True,
+            resume=self.persist,
+            health_check=True,
+            mcp=True,
+            skills=True,
+            tool_events=True,
+            usage=True,
         )
 
     async def execute(self, request: Request) -> Result:
@@ -44,7 +74,7 @@ class SdkRuntime(Runtime):
             raise UnsupportedCapability("恢复会话需要开启 persist")
         return await self._run(request, emit, session_uuid(native_session_id))
 
-    # 适配器负责启动 SDK 并转发 started 和 message，完成事件由共享层统一发送。
+    # 适配器转发消息和工具通知，完成与失败事件由共享层统一发送。
     @abstractmethod
     async def _invoke(
         self, prompt: str, emit: EventHandler, session: str | None, cwd: Path
@@ -55,13 +85,22 @@ class SdkRuntime(Runtime):
     ) -> Result:
         notify = emit or (lambda event: None)
         try:
+            result = await self._perform(request, notify, session)
+        except AgentError as exc:
+            notify(Event("error", str(exc)))
+            raise
+        notify(Event("completed", result.text, usage=result.usage))
+        return result
+
+    async def _perform(self, request: Request, notify: EventHandler, session: str | None) -> Result:
+        try:
             async with asyncio.timeout(self.timeout):
                 with TemporaryDirectory() as directory:
-                    result = await self._invoke(request.prompt, notify, session, Path(directory))
-        except TimeoutError as exc:
-            raise AgentTimeout("Agent 执行超时") from exc
-        except OSError as exc:
-            raise AgentError("Agent 运行环境异常") from exc
+                    result = await self._dispatch(request.prompt, notify, session, Path(directory))
+        except TimeoutError:
+            raise AgentTimeout("Agent 执行超时") from None
+        except OSError:
+            raise AgentError("Agent 运行环境异常") from None
         text = result.text.strip()
         if not text:
             raise ProtocolError("Agent 未返回有效结果")
@@ -69,8 +108,35 @@ class SdkRuntime(Runtime):
         thread = session_uuid(result.native_session_id) if self.persist else None
         if session and session != thread:
             raise ProtocolError("Agent 会话不匹配")
-        notify(Event("completed", text))
-        return Result(text, thread)
+        return replace(result, text=text, native_session_id=thread)
+
+    async def _dispatch(
+        self, prompt: str, emit: EventHandler, session: str | None, cwd: Path
+    ) -> Result:
+        if self.isolation is None:
+            return await self._invoke(prompt, emit, session, cwd)
+        if not self.provider or self.executable is not None:
+            raise UnsupportedCapability("隔离执行需要显式供应商和内置 SDK")
+        access = self.isolation.access
+        async with authorized_servers(self.servers, access) as servers:
+            if self.persist:
+                # 权限收窄后不能重新找到旧目录中的工具、技能和原生历史。
+                identity = (
+                    type(self).__name__,
+                    access.agent_id,
+                    access.context,
+                    self.isolation.session_id,
+                    self.provider,
+                    self.skills,
+                    tuple((s.name, s.tools) for s in servers),
+                )
+                namespace = hashlib.sha256(repr(identity).encode()).hexdigest()
+                cwd = Path.home() / ".agent-foundry" / "sessions" / namespace
+                cwd.mkdir(mode=0o700, parents=True, exist_ok=True)
+            # 纯文本技能随请求提供，避免为读取技能开放任意文件读取或 shell。
+            prompt = "\n\n".join([s.document for s in self.skills] + [prompt])
+            runtime = replace(self, skills=(), servers=servers)
+            return await runtime._invoke(prompt, emit, session, cwd)
 
 
 def session_uuid(value: str | None) -> str:
