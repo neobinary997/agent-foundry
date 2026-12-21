@@ -68,24 +68,21 @@ AgentFoundry 是通用基座与未来管理平台的项目名，OpsPilot 是基�
 
 事件至少关联执行 ID 和顺序。区分开始、过程消息、可观测的工具调用与结果、终态。消息片段不等同于最终答案。证据来自可核对的工具结果；缺少真实用量、工具次数或来源时标明未知，不能从模型回答猜测或填零。
 
-### 2.3 面向应用的目标接口
+### 2.3 面向应用的接口
 
-以下为调用示意，尚未实现。调用方只选择业务 Agent，身份由渠道认证后传入。
+由可信启动入口提供 AgentFactory 和认证后的 CallContext。运行 `uv run --locked --offline --no-env-file python -m examples.offline` 可验证[完整离线示例](../examples/offline.py)，无需 SDK 或外部服务。
 
 ```python
-framework = AgentFramework.from_config("./config")
-agent = framework.get_agent("order-assistant")
-
-first = await agent.execute("订单 10086 为什么还没发货？", principal=principal)
-follow_up = await agent.resume(
-    session_id=first.session_id,
-    message="下一步应该联系谁？",
-    principal=principal,
-)
-record = await framework.get_run(follow_up.run_id, principal=principal)
+framework = AgentFramework(factory)
+agent = framework.get_agent("uppercase", context)
+run = await agent.execute("hello", context)
+async for event in framework.events(run.id, context):
+    print(event.sequence, event.kind, event.text)
+final = await framework.wait(run.id, context)
+record = framework.get_run(run.id, context)
 ```
 
-同一接口还应支持列出当前主体可用的 Agent、流式接收事件、取消本人有权操作的执行。应用无需传入 SDK 对象或原生会话 ID。
+`list_agents(context)` 只列出已授权的业务 ID。提交返回初始记录，订阅从头回放并跟随新事件，等待和查询共用同一次执行。一次提交新建一个平台会话。当前要求 Runtime 支持流式执行。追问、主动取消及跨重启恢复留待后续任务。
 
 ## 3. 配置和资源装配
 
@@ -179,7 +176,7 @@ orders = ["get_order", "get_order_history"]
 
 订单助手只获得两项查询能力。即使订单服务注册了地址查询，助手仍无权调用。角色指令规定用业务语言说明当前状态、已知原因和下一步；技能说明如何核对订单状态机。原始地址、客户隐私和内部堆栈不应出现在回复里。
 
-定义加载器检查字段、版本唯一性和指令文件，资源目录分别校验供应商、服务与技能。跨文件的引用、协议兼容性和工具上限由待实现的实例工厂统一校验。无效定义不得悄悄切换供应商、扩大工具范围或以空技能继续发布。凭据只引用环境变量名。只有可信配置可以定义 stdio 启动命令和服务地址，用户消息不能修改它们。
+定义加载器检查字段、版本唯一性和指令文件，资源目录分别校验供应商、服务与技能。跨文件的引用、协议兼容性和工具上限由实例工厂统一校验。无效定义不得悄悄切换供应商、扩大工具范围或以空技能继续发布。凭据只引用环境变量名。只有可信配置可以定义 stdio 启动命令和服务地址，用户消息不能修改它们。
 
 ## 4. 权限、会话与隔离
 
@@ -212,15 +209,18 @@ orders = ["get_order", "get_order_history"]
 
 第一阶段沿用官方 SDK 的推理循环，不引入多 Agent 协作或拆分部署要求。
 
-本仓库已实现 [#96](https://github.com/neobinary997/agent-foundry/issues/96)～[#99](https://github.com/neobinary997/agent-foundry/issues/99) 的四项独立能力。应用还不能通过第 2.3 节的统一接口执行任务。开发顺序、直接前置和阶段验收以[基座路线图 #93](https://github.com/neobinary997/agent-foundry/issues/93)为准。
+已实现 [#96](https://github.com/neobinary997/agent-foundry/issues/96)～[#104](https://github.com/neobinary997/agent-foundry/issues/104) 的首条授权执行路径。后续安排见[基座路线图 #93](https://github.com/neobinary997/agent-foundry/issues/93)。
 
-| 入口 | 当前行为 | 后续衔接 |
-|---|---|---|
-| [Runtime 与 RuntimeRegistry](../agent_foundry/runtime.py) | [启动入口](../agent_foundry/config.py)按引擎名注册 [Codex](../agent_foundry/codex.py) 和 [Claude Code](../agent_foundry/claude.py)。核心契约可独立导入。[SDK 公共层](../agent_foundry/sdk.py)支持执行、流式输出和启用持久化后的原生续聊。 | 原生会话 ID 留在引擎侧，平台会话映射待接入。 |
-| [AgentDefinition 与 AgentRegistry](../agent_foundry/definitions.py) | 按业务 ID 获取当前定义或指定版本，保留指令、资源引用与执行策略的不可变快照。 | 工厂按版本解析资源并检查能力。 |
-| [ResourceCatalog](../agent_foundry/resources.py) | 按 ID 查询[供应商](../agent_foundry/provider.py)、[MCP 服务](../agent_foundry/mcp.py)和[技能](../agent_foundry/skills.py)。加载时不启动服务。 | 执行时只绑定本次获准的资源。 |
-| [CallContext 与 Authorization](../agent_foundry/authorization.py) | 可信调用方提供身份和范围。每次读取有效工具或通过 `Access.invoke` 调用时，重新计算三方权限交集，且不能超过授权时的上限。 | 受信工具负责校验对象归属。SDK 的实际工具调用与目录隔离仍待接入。 |
-| [CLI](../agent_foundry/__main__.py) | `--agent` 仍选择引擎，入口仍组织 SRE 初诊指令及证据。 | [#108](https://github.com/neobinary997/agent-foundry/issues/108) 将 CLI 切换为按业务 ID 调用，领域逻辑归应用。 |
+| 入口 | 当前行为 |
+|---|---|
+| [AgentFactory](../agent_foundry/factory.py) | 按业务 ID 和版本解析定义、资源和 Runtime。校验协议和能力，每次调用重新计算授权。 |
+| [AgentFramework](../agent_foundry/framework.py) | 单个 asyncio 事件循环内提交、订阅、等待和查询。会话绑定主体、范围、版本、引擎、供应商和内部原生映射。权限撤销后拒绝读取，包含执行时工具权限收窄的情况。 |
+| [RunStore](../agent_foundry/runs.py) | 内存保存有序事件和唯一终态，原生 ID 不进入执行记录。默认遮蔽常见凭据字段，应用仍须提供脱敏数据，并可注入领域脱敏函数。记录和会话随进程退出丢失。 |
+| [SDK 适配层](../agent_foundry/sdk.py) | 统一消息、可观测工具及结果、用量和失败事件。工具参数与原始返回值不写入工具事件。未知用量与次数保留为 None。 |
+| [MCP 网关](../agent_foundry/gateway.py) | 隔离模式通过临时回环地址转发到获准的 stdio 或 HTTP 服务。工具发现、调用和返回均复核权限。对象归属仍需可信工具或服务端独立校验。 |
+| [CLI](../agent_foundry/__main__.py) | 仍按引擎运行单用户初诊，尚未使用上述业务授权入口，迁移见 [#108](https://github.com/neobinary997/agent-foundry/issues/108)。 |
+
+通过基座运行两个内置 SDK 时，必须显式配置供应商，使用内置程序。每次执行隔离环境和工作目录，持久化目录按主体、范围、Agent、平台会话和资源配置分开。授权的纯文本技能随请求传入，禁用原生文件、命令和网络工具。这些限制依赖当前 SDK 行为，无法替代操作系统对不可信进程的隔离。只连接可信的开发服务。
 
 ### 自动检查与手动联调
 
@@ -228,7 +228,7 @@ orders = ["get_order", "get_order_history"]
 
 ### 双 SDK 回归基线
 
-改动引擎、MCP 或 Skills 后，在仓库根目录运行 `uv run --locked --offline --no-env-file python -m unittest -v tests.sdk_smoke`，或在 GitHub Actions 中手动运行 [SDK smoke](../.github/workflows/sdk-smoke.yml)。该测试使用临时 HOME、模拟凭据和本机回环服务，不需要个人配置或真实模型。一个测试包含 8 组子测试，覆盖 Codex 和 Claude Code、stdio 和 Streamable HTTP、允许和拒绝。两端都应读到 `pool-check` 正文，只有获准时模拟模型才能收到 `pool_snapshot` 数据。
+改动引擎、MCP 或 Skills 后，运行 `uv run --locked --offline --no-env-file python -m unittest -v tests.sdk_smoke tests.gateway_smoke` 或手动运行 [SDK smoke](../.github/workflows/sdk-smoke.yml)。使用临时 HOME、模拟凭据和回环服务。原生模式和隔离模式各有 8 组组合，覆盖两个 SDK、两种传输及允许和拒绝。模拟服务记录实际工具调用，拒绝时要求零次。隔离模式另测并发主体、个人扩展、越界读取和网络请求。网关用例验证撤权、并发发现和连接清理。
 
 - **版本范围**：已在 macOS ARM64、Python 3.12.13、`openai-codex` 和 `openai-codex-cli-bin` 0.179.0、`claude-agent-sdk` 0.2.200 上通过。升级 SDK 或替换 CLI 后需复验。模拟联调未覆盖真实供应商认证。
 - **隔离与认证**：Codex 启用 MCP 或 Skills 时同时隔离 `CODEX_HOME` 和 `HOME`，不能假定个人目录的登录态可用。临时目录随执行结束清理。使用自定义供应商时通过 `api_key_env` 引用环境变量，Claude Code 要求该变量已设置。仓库中的自定义供应商、MCP 和 Skills 示例默认关闭。
@@ -236,9 +236,7 @@ orders = ["get_order", "get_order_history"]
 
 ### 阶段一 · 让基座可独立复用
 
-1. 在 [#74](https://github.com/neobinary997/agent-foundry/issues/74) 的双 SDK 基线上，分别推进[实例组装 #100](https://github.com/neobinary997/agent-foundry/issues/100)、[执行隔离 #101](https://github.com/neobinary997/agent-foundry/issues/101)和[统一事件 #102](https://github.com/neobinary997/agent-foundry/issues/102)。
-2. 基于统一事件实现[执行状态机 #103](https://github.com/neobinary997/agent-foundry/issues/103)，在 [#104](https://github.com/neobinary997/agent-foundry/issues/104) 串联受权调用、会话创建、事件订阅和记录查询。
-3. 补齐追问、超时取消、持久化和 CLI 接入，通过双引擎并发验证及[基座综合验收 #110](https://github.com/neobinary997/agent-foundry/issues/110)后进入第二阶段。
+下一步基于 #104 并行推进[追问 #105](https://github.com/neobinary997/agent-foundry/issues/105)、[执行控制 #106](https://github.com/neobinary997/agent-foundry/issues/106)和 [CLI 接入 #108](https://github.com/neobinary997/agent-foundry/issues/108)。补齐持久化和双引擎并发验证，通过[基座综合验收 #110](https://github.com/neobinary997/agent-foundry/issues/110)后进入第二阶段。
 
 ### 阶段二 · 双场景验收
 
