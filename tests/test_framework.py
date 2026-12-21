@@ -88,7 +88,9 @@ shared = ["read"]
 
         def resolve(context, name):
             tools = self.grants.get((context, name))
-            return ToolPolicy(tools, tools, tools) if tools is not None else None
+            platform = {"shared": {"read", "list"}}
+            declared = {"shared": {"read", "inspect"}}
+            return ToolPolicy(platform, declared, tools) if tools is not None else None
 
         self.framework = AgentFramework(
             AgentFactory(

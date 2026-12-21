@@ -139,6 +139,9 @@ timeout = 13
         a = factory.get_agent("a", self.alice)
         alice = a.prepare(self.alice)
         bob = a.prepare(self.bob)
+        self.assertIs(alice.runtime.isolation.access, alice.access)
+        self.assertIs(bob.runtime.isolation.access, bob.access)
+        self.assertNotEqual(alice.runtime.isolation.session_id, bob.runtime.isolation.session_id)
         other = factory.get_agent("b", self.alice).prepare(self.alice)
         self.assertEqual(alice.runtime.skills[0].name, "demo")
         self.assertEqual(other.runtime.skills, alice.runtime.skills)
@@ -166,6 +169,7 @@ timeout = 13
     def test_required_capabilities_are_checked_even_for_a_principal_without_tools(self):
         self.runtimes.register("limited", Limited)
         for field, extra in [
+            ("runtime", ""),
             ("tools", '[tools]\nshared = ["read"]'),
             ("skills", 'skills = ["demo"]'),
             ("persist", "persist = true"),

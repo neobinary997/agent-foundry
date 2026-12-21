@@ -2,9 +2,11 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from uuid import uuid4
 
 from .authorization import Access, Authorization, CallContext
 from .definitions import AgentDefinition, AgentRegistry
+from .isolation import Isolation
 from .mcp import Server
 from .resources import ResourceCatalog
 from .runtime import Runtime, RuntimeRegistry
@@ -15,6 +17,7 @@ from .skills import Skill
 class PreparedRun:
     runtime: Runtime
     access: Access
+    session_id: str
 
 
 @dataclass(frozen=True)
@@ -35,7 +38,14 @@ class AgentInstance:
             for server in self._servers
             if server.name in tools
         )
-        return PreparedRun(replace(self._runtime, servers=servers, skills=self._skills), access)
+        session_id = str(uuid4())
+        runtime = replace(
+            self._runtime,
+            servers=servers,
+            skills=self._skills,
+            isolation=Isolation(access, session_id),
+        )
+        return PreparedRun(runtime, access, session_id)
 
 
 @dataclass(frozen=True)
@@ -88,4 +98,6 @@ class AgentFactory:
             raise ValueError(f"{label} skills 需要 Runtime 支持 Skills")
         if definition.persist and not capabilities.resume:
             raise ValueError(f"{label} persist 需要 Runtime 支持恢复会话")
+        if not capabilities.stream:
+            raise ValueError(f"{label} runtime 需要支持流式执行")
         return AgentInstance(definition, runtime, tuple(servers), skills, self.authorization)

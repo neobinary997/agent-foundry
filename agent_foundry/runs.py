@@ -32,6 +32,7 @@ class RunEvent:
     kind: str
     text: str = ""
     tool: ToolEvent | None = None
+    usage: Usage | None = None
 
 
 @dataclass(frozen=True)
@@ -67,7 +68,7 @@ class RunStore(Protocol):
 
 _CREDENTIAL = re.compile(
     r"""(?ix)(\b(?:[\w-]*(?:token|password|secret|api[_-]?key)|authorization)["']?\s*[:=]\s*"""
-    r"""(?:bearer\s+|basic\s+)?|\bbearer\s+)("[^"\n]*"|'[^'\n]*'|[^\s,;&}]+)"""
+    r"""(?:bearer\s+|basic\s+)?|\bbearer\s+)("[^"\n]*"|'[^'\n]*'|[^\s,;&}]*)"""
 )
 
 
@@ -81,6 +82,7 @@ class MemoryRunStore:
         self._lock = Lock()
         self._runs: dict[str, AgentRun] = {}
         self._events: dict[str, list[RunEvent]] = {}
+        self._message_tail: dict[str, str | None] = {}
 
     def create(self, session_id: str, message: str) -> AgentRun:
         run_id = str(uuid4())
@@ -97,10 +99,15 @@ class MemoryRunStore:
             return replace(self._runs[run_id], events=tuple(self._events[run_id]))
 
     def _append(
-        self, run_id: str, kind: str, text: str = "", tool: ToolEvent | None = None
+        self,
+        run_id: str,
+        kind: str,
+        text: str = "",
+        tool: ToolEvent | None = None,
+        usage: Usage | None = None,
     ) -> None:
         history = self._events[run_id]
-        history.append(RunEvent(run_id, len(history) + 1, kind, text, tool))
+        history.append(RunEvent(run_id, len(history) + 1, kind, text, tool, usage))
 
     def start(self, run_id: str) -> None:
         with self._lock:
@@ -116,7 +123,9 @@ class MemoryRunStore:
         with self._lock:
             if self._runs[run_id].status != RunStatus.RUNNING:
                 return
-            if event.kind not in ("message", "tool_call", "tool_result"):
+            if event.usage is not None:
+                self._runs[run_id] = replace(self._runs[run_id], usage=event.usage)
+            if event.kind not in ("message", "tool_call", "tool_result", "usage"):
                 return
             tool = event.tool
             if tool:
@@ -126,7 +135,17 @@ class MemoryRunStore:
                     name=self._redact(tool.name) if tool.name else None,
                     server=self._redact(tool.server) if tool.server else None,
                 )
-            self._append(run_id, event.kind, self._redact(event.text), tool)
+            text = self._redact(event.text)
+            if event.kind == "message":
+                # Fragments have no reliable value delimiter. Once a credential starts,
+                # suppress further fragments and redact the final answer independently.
+                tail = self._message_tail.get(run_id, "")
+                if tail is None or _CREDENTIAL.search(tail + event.text):
+                    text = "[redacted]"
+                    self._message_tail[run_id] = None
+                else:
+                    self._message_tail[run_id] = (tail + text)[-64:]
+            self._append(run_id, event.kind, text, tool, event.usage)
 
     def finish(
         self,
@@ -159,8 +178,9 @@ class MemoryRunStore:
                 ended_at=datetime.now(UTC),
                 output=output,
                 error=error,
-                usage=result.usage if result else None,
+                usage=result.usage if result and result.usage else run.usage,
                 tool_count=result.tool_count if result else None,
             )
             self._append(run_id, status.lower(), output or error or "")
+            self._message_tail.pop(run_id, None)
             return True

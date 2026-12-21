@@ -4,6 +4,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from claude_agent_sdk import (
     AssistantMessage,
     ResultMessage,
+    ServerToolResultBlock,
+    ServerToolUseBlock,
     TextBlock,
     ToolResultBlock,
     ToolUseBlock,
@@ -19,7 +21,7 @@ from openai_codex.models import Notification
 
 from agent_foundry.claude import ClaudeCodeRuntime
 from agent_foundry.codex import CodexRuntime
-from agent_foundry.runtime import AgentError, ProtocolError, Request
+from agent_foundry.runtime import AgentError, ProtocolError, Request, Usage
 
 SESSION = "0199a213-81c0-7800-8aa1-bbab2a035a53"
 
@@ -56,6 +58,39 @@ async def stream(items):
 
 
 class RuntimeEventTests(unittest.IsolatedAsyncioTestCase):
+    async def test_provider_and_dynamic_calls_have_distinct_sources(self):
+        dynamic = item(
+            {
+                "type": "dynamicToolCall",
+                "id": "c",
+                "arguments": {},
+                "tool": "demo",
+                "status": "completed",
+                "success": True,
+            }
+        )
+        blocks = [
+            ServerToolUseBlock("c", "web_search", {}),
+            ServerToolResultBlock("c", {"data": "private"}),
+        ]
+        adapters = self.adapters(
+            [dynamic, answer(), end()], [AssistantMessage(blocks, "demo"), final()]
+        )
+        for runtime, source in zip(adapters, ("dynamic", "provider"), strict=True):
+            received = []
+            result = await runtime.stream(Request("任务"), received.append)
+            self.assertEqual(result.tool_count, 1)
+            self.assertEqual([e.tool.source for e in received if e.tool], [source, source])
+            self.assertNotIn("private", repr(received))
+
+    async def test_malformed_usage_is_a_safe_protocol_error(self):
+        _, runtime = self.adapters([], [final(usage=["private"])])
+        received = []
+        with self.assertRaises(ProtocolError):
+            await runtime.stream(Request("任务"), received.append)
+        self.assertEqual(received[-1].kind, "error")
+        self.assertNotIn("private", repr(received))
+
     def adapters(self, codex, claude):
         client = self.enterContext(patch("agent_foundry.codex.AsyncCodex", autospec=True))
         thread = MagicMock(id=SESSION)
@@ -109,7 +144,7 @@ class RuntimeEventTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIs(received[3].tool.success, True)
                 self.assertNotIn("private", repr(received))
 
-    async def test_usage_is_for_this_invocation(self):
+    def usage_notice(self):
         tokens = {
             "inputTokens": 10,
             "outputTokens": 4,
@@ -117,7 +152,7 @@ class RuntimeEventTests(unittest.IsolatedAsyncioTestCase):
             "cachedInputTokens": 0,
             "totalTokens": 14,
         }
-        notice = Notification(
+        return Notification(
             "thread/tokenUsage/updated",
             ThreadTokenUsageUpdatedNotification.model_validate(
                 {
@@ -130,14 +165,31 @@ class RuntimeEventTests(unittest.IsolatedAsyncioTestCase):
                 }
             ),
         )
+
+    async def test_usage_is_for_this_invocation(self):
         for runtime in self.adapters(
-            [notice, answer(), end()], [final(usage={"input_tokens": 10, "output_tokens": 4})]
+            [self.usage_notice(), answer(), end()],
+            [final(usage={"input_tokens": 10, "output_tokens": 4})],
         ):
             received = []
             result = await runtime.stream(Request("任务"), received.append)
             self.assertTrue(runtime.capabilities.usage)
             self.assertEqual((result.usage.input_tokens, result.usage.output_tokens), (10, 4))
             self.assertEqual(received[-1].usage, result.usage)
+
+    async def test_usage_is_observable_even_if_the_turn_fails(self):
+        for runtime in self.adapters(
+            [self.usage_notice(), end("failed")],
+            [
+                final(
+                    terminal_reason="aborted_tools", usage={"input_tokens": 10, "output_tokens": 4}
+                )
+            ],
+        ):
+            received = []
+            with self.assertRaises(AgentError):
+                await runtime.stream(Request("任务"), received.append)
+            self.assertIn(Usage(10, 4), [event.usage for event in received])
 
     async def test_usage_and_call_count_are_not_inferred_from_text(self):
         for runtime in self.adapters([answer("工具调用 3 次"), end()], [final()]):

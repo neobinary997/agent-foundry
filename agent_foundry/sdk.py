@@ -2,10 +2,11 @@ import asyncio
 import hashlib
 import shutil
 from abc import abstractmethod
-from dataclasses import dataclass, replace
+from dataclasses import astuple, dataclass, replace
 from importlib.resources import files
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import ClassVar
 from uuid import UUID
 
 from agent_foundry.gateway import authorized_servers
@@ -48,6 +49,19 @@ class ToolEvents:
 @dataclass(frozen=True)
 class SdkRuntime(Runtime):
     executable: str | None = None
+    bundle: ClassVar[tuple[str, str]]
+
+    def _bundled_cli(self) -> str | None:
+        package, binary = self.bundle
+        try:
+            return shutil.which(str(files(package).joinpath(binary)))
+        except ModuleNotFoundError:
+            return None
+
+    async def health_check(self) -> bool:
+        if self.executable is not None:
+            return self.isolation is None and shutil.which(self.executable) is not None
+        return self._bundled_cli() is not None
 
     @property
     def capabilities(self) -> Capabilities:
@@ -117,6 +131,9 @@ class SdkRuntime(Runtime):
             return await self._invoke(prompt, emit, session, cwd)
         if not self.provider or self.executable is not None:
             raise UnsupportedCapability("隔离执行需要显式供应商和内置 SDK")
+        executable = self._bundled_cli()
+        if not executable:
+            raise UnsupportedCapability("缺少内置执行程序")
         access = self.isolation.access
         async with authorized_servers(self.servers, access) as servers:
             if self.persist:
@@ -128,6 +145,7 @@ class SdkRuntime(Runtime):
                     self.isolation.session_id,
                     self.provider,
                     self.skills,
+                    tuple(astuple(server) for server in self.servers),
                     tuple((s.name, s.tools) for s in servers),
                 )
                 namespace = hashlib.sha256(repr(identity).encode()).hexdigest()
@@ -135,7 +153,7 @@ class SdkRuntime(Runtime):
                 cwd.mkdir(mode=0o700, parents=True, exist_ok=True)
             # 纯文本技能随请求提供，避免为读取技能开放任意文件读取或 shell。
             prompt = "\n\n".join([s.document for s in self.skills] + [prompt])
-            runtime = replace(self, skills=(), servers=servers)
+            runtime = replace(self, skills=(), servers=servers, executable=executable)
             return await runtime._invoke(prompt, emit, session, cwd)
 
 
@@ -146,10 +164,3 @@ def session_uuid(value: str | None) -> str:
         return str(UUID(value))
     except ValueError as exc:
         raise ProtocolError("无效会话编号") from exc
-
-
-def runtime_available(executable: str | None, package: str, binary: str) -> bool:
-    # 本地检查只确认能找到可执行文件，无法验证登录状态或模型服务是否可用。
-    if executable is not None:
-        return shutil.which(executable) is not None
-    return shutil.which(str(files(package).joinpath(binary))) is not None

@@ -36,6 +36,17 @@ class IsolationTests(unittest.IsolatedAsyncioTestCase):
         self.codex.assert_not_called()
         self.claude.assert_not_called()
 
+    async def test_missing_bundled_cli_never_falls_back_to_personal_installation(self):
+        with patch("agent_foundry.sdk.files", return_value=self.home):
+            for adapter in (CodexRuntime, ClaudeCodeRuntime):
+                provider = ModelProvider(
+                    "demo", "demo", "https://test.invalid", "KEY", next(iter(adapter.protocols))
+                )
+                with self.assertRaises(UnsupportedCapability):
+                    await adapter(isolation=isolation(), provider=provider).execute(Request("test"))
+        self.codex.assert_not_called()
+        self.claude.assert_not_called()
+
     async def test_parallel_homes_and_skills_are_private_and_temporary(self):
         for adapter in (CodexRuntime, ClaudeCodeRuntime):
             await self.check_parallel(adapter)

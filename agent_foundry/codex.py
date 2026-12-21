@@ -7,6 +7,7 @@ from openai_codex.generated.v2_all import (
     AgentMessageThreadItem,
     CommandExecutionStatus,
     CommandExecutionThreadItem,
+    DynamicToolCallThreadItem,
     ItemCompletedNotification,
     ItemStartedNotification,
     McpToolCallStatus,
@@ -30,15 +31,14 @@ from agent_foundry.runtime import (
     Usage,
     WireProtocol,
 )
-from agent_foundry.sdk import SdkRuntime, ToolEvents, runtime_available
+from agent_foundry.sdk import SdkRuntime, ToolEvents
 from agent_foundry.skills import install_skills
 
 
 class CodexRuntime(SdkRuntime):
     protocols = frozenset({WireProtocol.OPENAI_RESPONSES})
 
-    async def health_check(self) -> bool:
-        return runtime_available(self.executable, "codex_cli_bin", "bin/codex")
+    bundle = ("codex_cli_bin", "bin/codex")
 
     async def _invoke(
         self, prompt: str, emit: EventHandler, session: str | None, cwd: Path
@@ -156,6 +156,10 @@ class CodexRuntime(SdkRuntime):
                             tools.call(ToolEvent(item.id, item.tool, "mcp", item.server))
                             if isinstance(payload, ItemCompletedNotification):
                                 tools.result(item.id, item.status == McpToolCallStatus.completed)
+                        elif isinstance(item, DynamicToolCallThreadItem):
+                            tools.call(ToolEvent(item.id, item.tool, "dynamic", item.namespace))
+                            if isinstance(payload, ItemCompletedNotification):
+                                tools.result(item.id, item.success)
                         elif isinstance(item, CommandExecutionThreadItem):
                             tools.call(ToolEvent(item.id, "command", "native"))
                             if isinstance(payload, ItemCompletedNotification):
@@ -173,6 +177,7 @@ class CodexRuntime(SdkRuntime):
                         # total 是会话累计值。续聊缺少之前的基线，无法得到本次用量。
                         total = payload.token_usage.total
                         usage = Usage(total.input_tokens, total.output_tokens)
+                        emit(Event("usage", usage=usage))
                     elif isinstance(payload, TurnCompletedNotification):
                         if payload.turn.status == TurnStatus.interrupted:
                             raise AgentInterrupted("Agent 执行中断")

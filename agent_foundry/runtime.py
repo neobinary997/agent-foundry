@@ -64,7 +64,7 @@ class Result:
 class ToolEvent:
     call_id: str
     name: str | None = None
-    source: Literal["mcp", "native"] | None = None
+    source: Literal["mcp", "native", "dynamic", "provider"] | None = None
     server: str | None = None
     success: bool | None = None
 
@@ -72,7 +72,7 @@ class ToolEvent:
 @dataclass(frozen=True)
 class Event:
     # message 可多次出现，completed 携带完整结果，展示时不要重复拼接。
-    kind: Literal["started", "message", "tool_call", "tool_result", "completed", "error"]
+    kind: Literal["started", "message", "tool_call", "tool_result", "usage", "completed", "error"]
     text: str = ""
     tool: ToolEvent | None = None
     usage: Usage | None = None

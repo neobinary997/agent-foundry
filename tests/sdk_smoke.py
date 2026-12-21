@@ -13,8 +13,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from agent_foundry.authorization import Authorization, CallContext, ToolPolicy
-from agent_foundry.config import load_runtime
+from agent_foundry.config import builtin_runtimes, load_runtime
+from agent_foundry.definitions import AgentRegistry
+from agent_foundry.factory import AgentFactory
+from agent_foundry.framework import AgentFramework
 from agent_foundry.isolation import Isolation
+from agent_foundry.resources import ResourceCatalog
 from agent_foundry.runtime import Request
 from agent_foundry.skills import Skill
 from tests.demo_mcp import SNAPSHOT, respond
@@ -173,7 +177,7 @@ class RuntimeSmoke(unittest.IsolatedAsyncioTestCase):
     async def test_isolated_extensions(self):
         await self.run_matrix(True)
 
-    async def run_matrix(self, isolated):
+    def loopback(self):
         home = self.enterContext(tempfile.TemporaryDirectory())
         server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), Local))
         self.enterContext(
@@ -192,6 +196,59 @@ class RuntimeSmoke(unittest.IsolatedAsyncioTestCase):
         )
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
+        return home, server
+
+    async def test_framework_drives_both_bundled_engines(self):
+        home, server = self.loopback()
+        server.isolated = True
+        server.exposed = False
+        server.parallel = []
+        root = Path(home)
+        resources = root / "resources.toml"
+        definitions = []
+        providers = []
+        for engine, protocol in (("codex", "responses"), ("claude", "anthropic-messages")):
+            providers.append(f"""
+[providers.{engine}]
+protocol = "{protocol}"
+base_url = "http://127.0.0.1:{server.server_port}"
+model = "demo"
+api_key_env = "TEST_KEY"
+""")
+            definition = root / f"{engine}.toml"
+            definition.write_text(f"""
+id = "assistant-{engine}"
+version = "1"
+current = true
+runtime = "{engine}"
+provider = "{engine}"
+instructions = "role.md"
+timeout = 20
+""")
+            definitions.append(definition)
+        (root / "role.md").write_text("second-subject")
+        resources.write_text("".join(providers))
+        owner = CallContext("user", "demo", "room")
+        auth = Authorization(lambda ctx, _: ToolPolicy({}, {}, {}) if ctx == owner else None)
+        api = AgentFramework(
+            AgentFactory(
+                AgentRegistry.load(definitions),
+                ResourceCatalog.load(resources),
+                builtin_runtimes(),
+                auth,
+            )
+        )
+        runs = [
+            await api.get_agent(name, owner).execute("test", owner)
+            for name in api.list_agents(owner)
+        ]
+        results = await asyncio.gather(*(api.wait(run.id, owner) for run in runs))
+        self.assertEqual([run.output for run in results], ["OK", "OK"])
+        self.assertEqual(server.parallel, [(False, False, False, False)] * 2)
+        self.assertFalse(server.exposed)
+
+    async def run_matrix(self, isolated):
+        home, server = self.loopback()
         await asyncio.to_thread((Path(home) / "python").symlink_to, sys.executable)
         root = Path(__file__).parents[1]
         endpoint = f"http://127.0.0.1:{server.server_port}"

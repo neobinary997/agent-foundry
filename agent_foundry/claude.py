@@ -7,6 +7,8 @@ from claude_agent_sdk import (
     ClaudeAgentOptions,
     ClaudeSDKError,
     ResultMessage,
+    ServerToolResultBlock,
+    ServerToolUseBlock,
     TextBlock,
     ToolResultBlock,
     ToolUseBlock,
@@ -28,15 +30,14 @@ from agent_foundry.runtime import (
     Usage,
     WireProtocol,
 )
-from agent_foundry.sdk import SdkRuntime, ToolEvents, runtime_available
+from agent_foundry.sdk import SdkRuntime, ToolEvents
 from agent_foundry.skills import install_skills
 
 
 class ClaudeCodeRuntime(SdkRuntime):
     protocols = frozenset({WireProtocol.ANTHROPIC_MESSAGES})
 
-    async def health_check(self) -> bool:
-        return runtime_available(self.executable, "claude_agent_sdk", "_bundled/claude")
+    bundle = ("claude_agent_sdk", "_bundled/claude")
 
     async def _invoke(
         self, prompt: str, emit: EventHandler, session: str | None, cwd: Path
@@ -125,6 +126,10 @@ class ClaudeCodeRuntime(SdkRuntime):
                     for block in message.content:
                         if isinstance(block, TextBlock):
                             emit(Event("message", block.text))
+                        elif isinstance(block, ServerToolUseBlock):
+                            tools.call(ToolEvent(block.id, block.name, "provider"))
+                        elif isinstance(block, ServerToolResultBlock):
+                            tools.result(block.tool_use_id, None)
                         elif isinstance(block, ToolUseBlock):
                             match block.name.split("__"):
                                 case ["mcp", service, name] if service and name:
@@ -142,14 +147,17 @@ class ClaudeCodeRuntime(SdkRuntime):
             raise AgentError("Agent SDK 执行失败") from None
         if final is None:
             raise ProtocolError("Agent 任务未完成")
-        if final.terminal_reason in ("aborted_streaming", "aborted_tools"):
-            raise AgentInterrupted("Agent 执行中断")
-        if final.is_error or final.subtype != "success":
-            raise AgentError("Agent 任务失败")
         usage = None
-        if final.usage:
+        if final.usage is not None:
+            if not isinstance(final.usage, dict):
+                raise ProtocolError("无效的用量")
             inputs = final.usage.get("input_tokens")
             outputs = final.usage.get("output_tokens")
             if inputs is not None or outputs is not None:
                 usage = Usage(inputs, outputs)
+                emit(Event("usage", usage=usage))
+        if final.terminal_reason in ("aborted_streaming", "aborted_tools"):
+            raise AgentInterrupted("Agent 执行中断")
+        if final.is_error or final.subtype != "success":
+            raise AgentError("Agent 任务失败")
         return Result(final.result or "", final.session_id, usage, tools.count)

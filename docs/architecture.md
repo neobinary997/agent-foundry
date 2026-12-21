@@ -228,7 +228,7 @@ orders = ["get_order", "get_order_history"]
 
 ### 双 SDK 回归基线
 
-改动引擎、MCP 或 Skills 后，运行 `uv run --locked --offline --no-env-file python -m unittest -v tests.sdk_smoke tests.gateway_smoke` 或手动运行 [SDK smoke](../.github/workflows/sdk-smoke.yml)。使用临时 HOME、模拟凭据和回环服务。原生模式和隔离模式各有 8 组组合，覆盖两个 SDK、两种传输及允许和拒绝。模拟服务记录实际工具调用，拒绝时要求零次。隔离模式另测并发主体、个人扩展、越界读取和网络请求。网关用例验证撤权、并发发现和连接清理。
+改动引擎、MCP 或 Skills 后，运行 `uv run --locked --offline --no-env-file python -m unittest -v tests.sdk_smoke tests.gateway_smoke` 或手动运行 [SDK smoke](../.github/workflows/sdk-smoke.yml)。使用临时 HOME、模拟凭据和回环服务。原生模式和隔离模式各有 8 组组合，覆盖两个 SDK、两种传输及允许和拒绝。模拟服务记录实际工具调用，拒绝时要求零次。隔离模式另测并发主体、个人扩展、越界读取和网络请求。网关用例验证撤权、并发发现、连接清理和后端变更。另用两份合成定义，通过 AgentFramework 并发驱动两个内置 SDK，验证各自只调用一次模拟模型。
 
 - **版本范围**：已在 macOS ARM64、Python 3.12.13、`openai-codex` 和 `openai-codex-cli-bin` 0.179.0、`claude-agent-sdk` 0.2.200 上通过。升级 SDK 或替换 CLI 后需复验。模拟联调未覆盖真实供应商认证。
 - **隔离与认证**：Codex 启用 MCP 或 Skills 时同时隔离 `CODEX_HOME` 和 `HOME`，不能假定个人目录的登录态可用。临时目录随执行结束清理。使用自定义供应商时通过 `api_key_env` 引用环境变量，Claude Code 要求该变量已设置。仓库中的自定义供应商、MCP 和 Skills 示例默认关闭。

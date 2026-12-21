@@ -6,12 +6,16 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from mcp import Client, MCPError
 
 from agent_foundry.authorization import Authorization, CallContext, ToolPolicy
+from agent_foundry.codex import CodexRuntime
 from agent_foundry.gateway import authorized_servers
+from agent_foundry.isolation import Isolation
 from agent_foundry.mcp import StdioServer
+from agent_foundry.runtime import AgentError, ModelProvider, Request
 
 
 class GatewaySmoke(unittest.IsolatedAsyncioTestCase):
@@ -66,3 +70,22 @@ class GatewaySmoke(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(PermissionError, "revoked"):
             async with authorized_servers((self.service,), self.access):
                 raise PermissionError("revoked")
+
+    async def test_changing_upstream_arguments_separates_persistent_directories(self):
+        agent = CodexRuntime(
+            persist=True,
+            isolation=Isolation(self.access, "session"),
+            provider=ModelProvider("demo", "test", "https://example.invalid"),
+        )
+        with (
+            patch("pathlib.Path.home", return_value=self.log.parent),
+            patch("agent_foundry.codex.AsyncCodex", side_effect=OSError("offline")) as launch,
+        ):
+            directories = []
+            other = replace(self.service, args=("demo_mcp.py",))
+            for server in (self.service, self.service, other):
+                with self.assertRaises(AgentError):
+                    await replace(agent, servers=(server,)).execute(Request("test"))
+                directories.append(launch.call_args.args[0].cwd)
+        self.assertEqual(directories[0], directories[1])
+        self.assertNotEqual(directories[0], directories[2])

@@ -2,12 +2,10 @@
 
 import asyncio
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field, replace
-from uuid import uuid4
+from dataclasses import dataclass, field
 
 from .authorization import CallContext, Tools
 from .factory import AgentFactory, AgentInstance
-from .isolation import Isolation
 from .provider import ModelProvider
 from .runs import AgentRun, MemoryRunStore, RunEvent, RunStatus, RunStore
 from .runtime import AgentTimeout, Event, ProtocolError, Request, Runtime, UnsupportedCapability
@@ -53,15 +51,15 @@ class AgentFramework:
         if not message.strip():
             raise ValueError("消息不能为空")
         definition = instance.definition
-        session_id = str(uuid4())
-        runtime = replace(prepared.runtime, isolation=Isolation(prepared.access, session_id))
+        session_id = prepared.session_id
+        runtime = prepared.runtime
         session = _Session(
             context,
             definition.id,
             definition.version,
             definition.runtime,
             runtime.provider,
-            prepared.access.tools,
+            {server.name: frozenset(server.tools) for server in runtime.servers},
         )
         request = Request(definition.instructions + "\n\n" + message)
         run = self._store.create(session_id, message)

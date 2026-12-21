@@ -5,6 +5,14 @@ from agent_foundry.runtime import Event, Result, Usage
 
 
 class RunTests(unittest.TestCase):
+    def test_failure_retains_observed_usage(self):
+        store = MemoryRunStore()
+        run = store.create("session", "question")
+        store.start(run.id)
+        store.observe(run.id, Event("usage", usage=Usage(7, None)))
+        store.finish(run.id, RunStatus.FAILED, error="failed")
+        self.assertEqual(store.get(run.id).usage, Usage(7, None))
+
     def test_interleaved_runs_have_independent_sequences_and_final_results(self):
         store = MemoryRunStore()
         a, b = [store.create("session", "question") for _ in range(2)]
@@ -100,3 +108,13 @@ class RunTests(unittest.TestCase):
         self.assertNotIn("private", repr(record))
         self.assertNotIn("native-id", repr(record))
         self.assertEqual(record.output, "ok token=[redacted]")
+
+    def test_credentials_split_across_events_do_not_reappear_in_history(self):
+        store = MemoryRunStore()
+        run = store.create("session", "question")
+        store.start(run.id)
+        for text in ("Authorization: Bearer ", "synthetic-value", "-continuation"):
+            store.observe(run.id, Event("message", text))
+        record = store.get(run.id)
+        self.assertNotIn("synthetic-value", repr(record))
+        self.assertNotIn("continuation", repr(record))
