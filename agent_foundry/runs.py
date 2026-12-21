@@ -120,11 +120,12 @@ class MemoryRunStore:
         *,
         native_id: str | None = None,
     ) -> None:
-        history = self._events.setdefault(run.id, [])
+        history = self._events.get(run.id, [])
         event = RunEvent(run.id, len(history) + 1, kind, text, tool, usage)
         self._write(run, event, native_id)
         self._runs[run.id] = run
         history.append(event)
+        self._events[run.id] = history
 
     def _write(self, run: AgentRun, event: RunEvent, native_id: str | None) -> None:
         if run.status == RunStatus.COMPLETED and self.sessions.get(run.session_id) is not None:
@@ -158,8 +159,10 @@ class MemoryRunStore:
                     name=self._redact(tool.name) if tool.name else None,
                     server=self._redact(tool.server) if tool.server else None,
                 )
-            text = self._redact(event.text)
+            # Only messages carry free text. Tool payloads stay outside the history.
+            text = ""
             if event.kind == "message":
+                text = self._redact(event.text)
                 # Fragments have no reliable value delimiter. Once a credential starts,
                 # suppress further fragments and redact the final answer independently.
                 tail = self._message_tail.get(run_id, "")

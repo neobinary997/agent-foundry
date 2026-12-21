@@ -197,6 +197,18 @@ shared = ["read", "list"]
         await self.api.wait(third.id, self.owner)
         self.assertEqual(len(self.calls), 3)
 
+    async def test_separate_frameworks_share_one_reservation_per_session(self):
+        first = await self.start()
+        other = self.framework(versions=("1", "2"))
+        agent = other.get_agent("a", self.owner)
+        second = await self.agent.resume(first.session_id, "two", self.owner)
+        with self.assertRaisesRegex(RuntimeError, "会话"):
+            await agent.resume(first.session_id, "conflict", self.owner)
+        await self.api.cancel(second.id, self.owner)
+        third = await agent.resume(first.session_id, "three", self.owner)
+        await other.wait(third.id, self.owner)
+        self.assertEqual(len(self.calls), 2)
+
     async def test_missing_mapping_never_falls_back_to_a_new_session(self):
         first = await self.start()
         self.sessions.save_native_id(first.session_id, None)

@@ -1,9 +1,12 @@
 import asyncio
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from agent_foundry.authorization import Authorization, CallContext, ToolPolicy
 from agent_foundry.definitions import AgentRegistry
@@ -35,7 +38,9 @@ class Local(Runtime):
         raise AssertionError("unexpected execute")
 
     async def stream(self, request, emit):
-        emit(Event("tool_call", tool=ToolEvent("lookup", "read", "mcp", "demo")))
+        tool = ToolEvent("lookup", "read", "mcp", "demo")
+        emit(Event("tool_call", "raw-input", tool))
+        emit(Event("tool_result", "raw-result", tool))
         emit(Event("message", "password=hidden"))
         return Result("token=private", "mapping" if self.persist else None, Usage(5, None), 1)
 
@@ -127,11 +132,15 @@ persist = {str(persist).lower()}
             self.assertEqual(self.path.stat().st_mode & 0o077, 0)
             api = self.framework(store)
             saved = await api.get_agent("demo", self.owner).execute("api_key=synthetic", self.owner)
-            await api.wait(saved.id, self.owner)
+            record = await api.wait(saved.id, self.owner)
+            tools = [event for event in record.events if event.tool]
+            self.assertEqual([(e.tool.name, e.text) for e in tools], [("read", ""), ("read", "")])
             ephemeral = self.framework(store, persist=False)
             run = await ephemeral.get_agent("demo", self.owner).execute("no-disk", self.owner)
             await ephemeral.wait(run.id, self.owner)
         contents = self.path.read_bytes()
+        self.assertNotIn(b"raw-input", contents)
+        self.assertNotIn(b"raw-result", contents)
         for text in ("synthetic", "private", "hidden", "no-disk", run.id, run.session_id):
             self.assertNotIn(text.encode(), contents)
         with SQLiteRunStore(self.path) as store:
@@ -170,12 +179,78 @@ persist = {str(persist).lower()}
                     )
 
     def test_single_owner_and_single_writer(self):
+        def probe():
+            script = """
+import sqlite3
+import sys
+from pathlib import Path
+from agent_foundry.storage import SQLiteRunStore
+
+try:
+    with SQLiteRunStore(Path(sys.argv[1])):
+        print("opened")
+except sqlite3.OperationalError as exc:
+    if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+        raise
+    print("busy")
+"""
+            return subprocess.run(
+                [sys.executable, "-c", script, self.path],
+                check=True,
+                stdout=subprocess.PIPE,
+                text=True,
+                timeout=10,
+            ).stdout.strip()
+
+        with SQLiteRunStore(self.path):
+            self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(probe(), "busy")
+            with self.assertRaises(sqlite3.OperationalError) as error, SQLiteRunStore(self.path):
+                self.fail("second writer opened")
+            self.assertEqual(error.exception.sqlite_errorcode, sqlite3.SQLITE_BUSY)
+            self.assertEqual(probe(), "busy")
+        self.assertEqual(probe(), "opened")
+
+    def test_rejects_shared_files_symlinks_and_directories(self):
+        self.path.touch(mode=0o600)
+        link = self.root / "link"
+        link.symlink_to(self.path)
+        for path in (link, self.root):
+            with self.subTest(path=path), self.assertRaises(PermissionError), SQLiteRunStore(path):
+                self.fail("non-regular history opened")
+        self.path.chmod(0o640)
+        with self.assertRaises(PermissionError), SQLiteRunStore(self.path):
+            self.fail("shared history opened")
+
+    def test_rejects_history_replaced_during_connect(self):
+        connect = sqlite3.connect
+
+        def replace_then_connect(*args, **kwargs):
+            self.path.rename(self.root / "original")
+            self.path.touch(mode=0o600)
+            return connect(*args, **kwargs)
+
         with (
-            SQLiteRunStore(self.path),
-            self.assertRaises(sqlite3.OperationalError),
+            patch("agent_foundry.storage.sqlite3.connect", replace_then_connect),
+            self.assertRaises(PermissionError),
             SQLiteRunStore(self.path),
         ):
-            self.fail("second writer opened")
+            self.fail("replaced history opened")
+        self.assertEqual(self.path.stat().st_size, 0)
+
+    async def test_failed_submission_releases_unpublished_session(self):
+        with SQLiteRunStore(self.path) as store:
+            api = self.framework(store)
+            agent = api.get_agent("demo", self.owner)
+            with patch("agent_foundry.factory.uuid4", return_value="unpublished"):
+                with (
+                    patch.object(store, "create", side_effect=StorageError("unavailable")),
+                    self.assertRaises(StorageError),
+                ):
+                    await agent.execute("one", self.owner)
+                self.assertIsNone(store.sessions.get("unpublished"))
+                retry = await agent.execute("two", self.owner)
+                self.assertEqual((await api.wait(retry.id, self.owner)).status, RunStatus.COMPLETED)
 
     async def test_persistent_write_failure_ends_wait_without_exposing_driver_errors(self):
         with SQLiteRunStore(self.path):
@@ -214,6 +289,29 @@ persist = {str(persist).lower()}
         with SQLiteRunStore(self.path) as store:
             self.assertEqual(self.framework(store).get_run(first.id, self.owner), record)
             self.assertNotIn("completed", [event.kind for event in record.events])
+
+    async def test_interrupted_followup_invalidates_native_history(self):
+        with SQLiteRunStore(self.path) as store:
+            api = self.framework(store)
+            first = await api.get_agent("demo", self.owner).execute("hello", self.owner)
+            await api.wait(first.id, self.owner)
+        with closing(sqlite3.connect(self.path)) as db:
+            db.executescript("""
+                CREATE TRIGGER interrupt_followup BEFORE INSERT ON events
+                WHEN json_extract(NEW.event, '$.kind') = 'completed'
+                BEGIN SELECT RAISE(ABORT, 'simulated interruption'); END;
+            """)
+        with SQLiteRunStore(self.path) as store:
+            api = self.framework(store)
+            agent = api.get_agent("demo", self.owner)
+            followup = await agent.resume(first.session_id, "two", self.owner)
+            record = await api.wait(followup.id, self.owner)
+            self.assertEqual(record.status, RunStatus.FAILED)
+            with self.assertRaisesRegex(ValueError, "原生会话"):
+                await agent.resume(first.session_id, "retry", self.owner)
+        with SQLiteRunStore(self.path) as store:
+            self.assertIsNone(store.sessions.native_id(first.session_id))
+            self.assertEqual(self.framework(store).get_run(followup.id, self.owner), record)
 
     async def test_failed_start_write_notifies_waiters_without_running_model(self):
         with SQLiteRunStore(self.path):

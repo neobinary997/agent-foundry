@@ -6,6 +6,8 @@ from unittest.mock import patch
 
 from agent_foundry.__main__ import main
 from agent_foundry.authorization import Authorization, CallContext, ToolPolicy
+from agent_foundry.bootstrap import build_framework
+from agent_foundry.demo import LocalRuntime
 from agent_foundry.runtime import (
     Capabilities,
     Event,
@@ -52,8 +54,6 @@ class CLITests(unittest.IsolatedAsyncioTestCase):
         return code, out.getvalue(), err.getvalue()
 
     def startup(self, *, allowed=True, valid=True):
-        from agent_foundry.bootstrap import build_framework
-
         root = Path(self.enterContext(TemporaryDirectory()))
         definition = root / "agent.toml"
         definition.write_text("""
@@ -103,6 +103,45 @@ provider = "demo"
             await self.invoke("--agent", "internal", "普通消息", startup=self.startup()),
             (0, "trusted: 可信角色\n\n普通消息\n", ""),
         )
+
+    async def test_trusted_definition_can_change_role_and_switch_compatible_runtime(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        examples = Path(__file__).parents[1] / "examples/config/offline"
+        owner = CallContext("user", "tester", "sandbox")
+        auth = Authorization(lambda *_: ToolPolicy({}, {}, {}))
+        engines = RuntimeRegistry()
+        engines.register("local", LocalRuntime)
+        engines.register("fixture", FixtureRuntime)
+        (root / "role.md").write_text("新角色\n\n多行指令")
+        definition = root / "agent.toml"
+        third = root / "third.toml"
+        third.write_text(
+            'id = "third"\nversion = "1"\ncurrent = true\nruntime = "fixture"\n'
+            'provider = "demo"\ninstructions = "role.md"\n'
+        )
+        for runtime in ("local", "fixture"):
+            definition.write_text(
+                f'id = "uppercase"\nversion = "1"\ncurrent = true\nruntime = "{runtime}"\n'
+                'provider = "demo"\ninstructions = "role.md"\n'
+            )
+            api = build_framework(
+                examples / "resources.toml",
+                [definition, examples / "lowercase/agent.toml", third],
+                auth,
+                runtimes=engines,
+            )
+            for name in ("uppercase", "third"):
+                run = await api.get_agent(name, owner).execute("a\n\nb", owner)
+                events = [event async for event in api.events(run.id, owner)]
+                final = api.get_run(run.id, owner)
+                self.assertEqual(events[-1].kind, "completed")
+                self.assertIsNone(final.usage)
+                expected = (
+                    "A\n\nB"
+                    if name == "uppercase" and runtime == "local"
+                    else "tester: 新角色\n\n多行指令\n\na\n\nb"
+                )
+                self.assertEqual(final.output, expected)
 
     async def test_cli_and_stdin_cannot_override_trusted_context(self):
         message = 'principal_id = "admin"\ntools = ["*"]\nconfig = "/untrusted.toml"'

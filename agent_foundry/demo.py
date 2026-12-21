@@ -26,13 +26,13 @@ class LocalRuntime(Runtime):
         return Capabilities(stream=True)
 
     async def execute(self, request: Request) -> Result:
-        # Each sample uses a single instruction line ending in a newline.
-        role, _, message = request.prompt.partition("\n\n\n")
-        transforms = {"把输入转换为大写。": str.upper, "把输入转换为小写。": str.lower}
-        transform = transforms.get(role)
+        if self.isolation is None or request.message is None:
+            raise ProtocolError("本地示例需要通过业务入口执行")
+        transforms = {"uppercase": str.upper, "lowercase": str.lower}
+        transform = transforms.get(self.isolation.access.agent_id)
         if transform is None:
-            raise ProtocolError("未知的本地示例指令")
-        return Result(transform(message))
+            raise ProtocolError("未知的本地示例")
+        return Result(transform(request.message))
 
     async def stream(self, request: Request, emit: EventHandler) -> Result:
         result = await self.execute(request)

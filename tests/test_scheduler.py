@@ -272,6 +272,44 @@ base_url = "https://example.invalid"
         self.assertEqual([e.kind for e in final.events], ["pending", "started", "timeout"])
         self.assertEqual(await api.cancel(run.id, self.owner), final)
 
+    async def test_overdue_startup_never_calls_runtime(self):
+        self.release.set()
+        api = AgentFramework(self.factory)
+        agent = api.get_agent("test", self.owner)
+        for target, method in ((api._store, "start"), (self.factory.authorization, "authorize")):
+            with self.subTest(method=method):
+                original = getattr(target, method)
+
+                def delayed(*args, original=original):
+                    result = original(*args)
+                    self.advance(11)
+                    return result
+
+                run = await agent.execute(method, self.owner)
+                with patch.object(target, method, side_effect=delayed):
+                    await asyncio.sleep(0)
+                async with asyncio.timeout(2):
+                    final = await api.wait(run.id, self.owner)
+                self.assertEqual(final.status, RunStatus.TIMEOUT)
+                self.assertEqual([e.kind for e in final.events], ["pending", "started", "timeout"])
+                self.assertNotIn(method, self.calls)
+
+    async def test_overdue_failure_cannot_beat_a_delayed_timer(self):
+        async def respond(message, emit):
+            self.advance(11)
+            raise RuntimeError("private")
+
+        self.respond = respond
+        api = AgentFramework(self.factory)
+        agent = api.get_agent("test", self.owner)
+        run = await agent.execute("slow", self.owner)
+        await asyncio.sleep(0)
+        async with asyncio.timeout(2):
+            final = await api.wait(run.id, self.owner)
+        self.assertEqual(final.status, RunStatus.TIMEOUT)
+        self.assertEqual([e.kind for e in final.events], ["pending", "started", "timeout"])
+        self.assertEqual(self.calls, ["slow"])
+
     async def test_queued_cancellation_and_failure_do_not_stall_later_runs(self):
         async def respond(message, emit):
             if message == "fail":

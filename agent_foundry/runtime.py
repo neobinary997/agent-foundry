@@ -2,7 +2,7 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import ClassVar, Literal
 
 from .isolation import Isolation
@@ -35,6 +35,11 @@ class ProtocolError(AgentError):
 @dataclass(frozen=True)
 class Request:
     prompt: str
+    message: str | None = field(default=None, kw_only=True, repr=False)
+
+    @classmethod
+    def for_agent(cls, instructions: str, message: str) -> "Request":
+        return cls(instructions + "\n\n" + message, message=message)
 
     def __post_init__(self) -> None:
         if not self.prompt.strip():
@@ -97,6 +102,7 @@ class Runtime(ABC):
     # 同一家供应商可能提供多种接口，适配器按请求协议判断能否接入。
     provider: ModelProvider | None = None
     timeout: float = 120
+    managed_timeout: bool = False
     persist: bool = False
     servers: tuple[Server, ...] = ()
     skills: tuple[Skill, ...] = ()

@@ -109,8 +109,7 @@ class SdkRuntime(Runtime):
     async def _perform(self, request: Request, notify: EventHandler, session: str | None) -> Result:
         try:
             # 调度器已设置执行期限时，SDK 层再次取消可能打断进程清理。
-            managed = self.isolation is not None and self.isolation.managed_timeout
-            async with asyncio.timeout(None if managed else self.timeout):
+            async with asyncio.timeout(None if self.managed_timeout else self.timeout):
                 with TemporaryDirectory() as directory:
                     result = await self._dispatch(request.prompt, notify, session, Path(directory))
         except TimeoutError:

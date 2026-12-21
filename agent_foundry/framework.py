@@ -1,4 +1,4 @@
-"""Application API for authorized, in-memory sessions on one asyncio loop."""
+"""Application API for authorized sessions on one asyncio loop."""
 
 import asyncio
 from collections.abc import AsyncIterator
@@ -23,7 +23,9 @@ class Agent:
 
     async def resume(self, session_id: str, message: str, context: CallContext) -> AgentRun:
         """Submit a follow-up using the original Agent version and platform session."""
-        session = self._framework._check(session_id, context, self._instance.definition.id)
+        session = self._framework._authorized_session(
+            session_id, context, self._instance.definition.id
+        )
         return self._framework._submit(self._instance, message, context, session)
 
 
@@ -45,7 +47,9 @@ class AgentFramework:
         self._sessions = self._store.sessions
         self._changed: dict[str, asyncio.Event] = {}
         self._unavailable: set[str] = set()
-        self._scheduler = Scheduler(max_concurrency, max_queue, queue_timeout, self._expire)
+        self._scheduler = Scheduler(
+            max_concurrency, max_queue, queue_timeout, self._expire, self._sessions.release
+        )
 
     def list_agents(self, context: CallContext) -> tuple[str, ...]:
         return self._factory.list_agents(context)
@@ -86,8 +90,6 @@ class AgentFramework:
         if previous is not None:
             if not previous.persist:
                 raise ValueError("恢复会话需要开启 persist")
-            if self._scheduler.busy(previous.id):
-                raise RuntimeError("该会话已有待处理或运行中的执行")
             instance = self._factory.get_agent(previous.agent_id, context, version=previous.version)
         prepared = instance.prepare(context, session=previous)
         if not message.strip():
@@ -96,20 +98,19 @@ class AgentFramework:
         session_id = prepared.session_id
         runtime = prepared.runtime
         session = Session.bind(session_id, context, definition, runtime)
-        request = Request(definition.instructions + "\n\n" + message)
+        request = Request.for_agent(definition.instructions, message)
         self._scheduler.check_capacity()
         native_id = None
-        if previous is None:
-            self._sessions.create(session)
-        else:
-            if session != previous:
-                raise ValueError("原会话配置已变化，无法恢复")
-            if not runtime.capabilities.resume:
-                raise UnsupportedCapability("当前 Runtime 不支持恢复会话")
-            native_id = self._sessions.native_id(session_id)
-            if not native_id or not native_id.strip():
-                raise ValueError("缺少原生会话映射")
-        run = self._store.create(session_id, message)
+        with self._sessions.reserve(session, new=previous is None):
+            if previous is not None:
+                if session != previous:
+                    raise ValueError("原会话配置已变化，无法恢复")
+                if not runtime.capabilities.resume:
+                    raise UnsupportedCapability("当前 Runtime 不支持恢复会话")
+                native_id = self._sessions.native_id(session_id)
+                if not native_id or not native_id.strip():
+                    raise ValueError("缺少原生会话映射")
+            run = self._store.create(session_id, message)
         self._changed[run.id] = asyncio.Event()
         self._scheduler.submit(
             run, runtime.timeout, lambda: self._drive(run, runtime, request, session, native_id)
@@ -133,13 +134,12 @@ class AgentFramework:
         try:
             self._store.start(run.id)
             changed.set()
-            self._check(run.session_id, session.owner)
+            self._authorized_session(run.session_id, session.owner)
             if not runtime.capabilities.stream:
                 raise UnsupportedCapability("需要流式执行能力")
-            if runtime.isolation is not None:
-                runtime = replace(
-                    runtime, isolation=replace(runtime.isolation, managed_timeout=True)
-                )
+            runtime = replace(runtime, managed_timeout=True)
+            if self._scheduler.expired(run.id):
+                raise AgentTimeout("执行超时")
             if native_id is None:
                 result = await runtime.stream(request, emit)
             else:
@@ -158,19 +158,22 @@ class AgentFramework:
             self._finish_error(
                 run.id, RunStatus.CANCELLED if pending else RunStatus.FAILED, "执行记录存储失败"
             )
-        except (AgentTimeout, TimeoutError):
-            self._finish_error(run.id, RunStatus.TIMEOUT, "执行超时")
-        except UnsupportedCapability:
-            self._finish_error(run.id, RunStatus.FAILED, "引擎不支持所需能力")
-        except PermissionError:
-            self._finish_error(run.id, RunStatus.FAILED, "授权失效")
-        except Exception:
+        except Exception as error:
             # Adapter failures may include upstream payloads or credentials.
-            self._finish_error(run.id, RunStatus.FAILED, "执行失败")
+            if isinstance(error, (AgentTimeout, TimeoutError)) or self._scheduler.expired(run.id):
+                self._finish_error(run.id, RunStatus.TIMEOUT, "执行超时")
+            elif isinstance(error, UnsupportedCapability):
+                self._finish_error(run.id, RunStatus.FAILED, "引擎不支持所需能力")
+            elif isinstance(error, PermissionError):
+                self._finish_error(run.id, RunStatus.FAILED, "授权失效")
+            else:
+                self._finish_error(run.id, RunStatus.FAILED, "执行失败")
         finally:
             changed.set()
 
-    def _check(self, session_id: str, context: CallContext, agent_id: str | None = None) -> Session:
+    def _authorized_session(
+        self, session_id: str, context: CallContext, agent_id: str | None = None
+    ) -> Session:
         session = self._sessions.get(session_id)
         if session and session.owner == context and agent_id in (None, session.agent_id):
             try:
@@ -189,7 +192,7 @@ class AgentFramework:
             run = self._store.get(run_id)
         except KeyError:
             raise PermissionError("无权访问执行记录") from None
-        self._check(run.session_id, context)
+        self._authorized_session(run.session_id, context)
         if run_id in self._unavailable:
             raise StorageError("执行记录存储失败，请检查存储并重启恢复")
         return run
@@ -200,7 +203,7 @@ class AgentFramework:
             run = self.get_run(run_id, context)
             if cursor < len(run.events):
                 for event in run.events[cursor:]:
-                    self._check(run.session_id, context)
+                    self._authorized_session(run.session_id, context)
                     cursor = event.sequence
                     yield event
             elif run.status.terminal:

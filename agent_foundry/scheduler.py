@@ -23,6 +23,7 @@ class Scheduler:
         max_queue: int,
         queue_timeout: float,
         expire: Callable[[str], None],
+        release: Callable[[str], None],
     ) -> None:
         if type(max_concurrency) is not int or max_concurrency <= 0:
             raise ValueError("max_concurrency 必须是正整数")
@@ -39,14 +40,17 @@ class Scheduler:
         self._capacity = max_concurrency + max_queue
         self._queue_timeout = queue_timeout
         self._expire = expire
+        self._release = release
         self._jobs: dict[str, _Job] = {}
 
     def check_capacity(self) -> None:
         if len(self._jobs) >= self._capacity:
             raise asyncio.QueueFull("执行队列已满")
 
-    def busy(self, session_id: str) -> bool:
-        return any(job.session_id == session_id for job in self._jobs.values())
+    def _remove(self, run_id: str) -> None:
+        job = self._jobs.pop(run_id, None)
+        if job is not None:
+            self._release(job.session_id)
 
     def expired(self, run_id: str) -> bool:
         return asyncio.get_running_loop().time() >= self._jobs[run_id].timer.when()
@@ -68,7 +72,7 @@ class Scheduler:
                     await drive()
             finally:
                 job.timer.cancel()
-                self._jobs.pop(run.id, None)
+                self._remove(run.id)
 
         job.task = asyncio.create_task(execute())
 
@@ -79,4 +83,4 @@ class Scheduler:
             job.task.cancel()
         # Cancellation before the first task step bypasses its finally block.
         if not job.running:
-            del self._jobs[run_id]
+            self._remove(run_id)
