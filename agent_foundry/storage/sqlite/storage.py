@@ -6,6 +6,7 @@ from threading import RLock
 
 from agent_foundry.framework.audit import AuditedStorage, AuditEvent
 from agent_foundry.framework.interfaces.storage import Transaction
+from agent_foundry.framework.interfaces.submission import RunStore, SessionStore
 
 from .agents import SQLiteAgents
 from .audit import SQLiteAudit, restore_event
@@ -21,6 +22,14 @@ class _Transaction:
         self.agents = SQLiteAgents(self)
         self.grants = SQLiteGrants(self)
         self.resources = SQLiteResources(self)
+
+    @property
+    def sessions(self) -> SessionStore:
+        raise NotImplementedError("SQLite 暂不支持会话提交")
+
+    @property
+    def runs(self) -> RunStore:
+        raise NotImplementedError("SQLite 暂不支持执行提交")
 
     @property
     def connection(self) -> sqlite3.Connection:

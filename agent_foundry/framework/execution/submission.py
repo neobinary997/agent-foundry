@@ -1,0 +1,174 @@
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Condition
+from uuid import uuid4
+
+from agent_foundry.framework.audit import AuditAction, AuditEvent, AuditResult, append_audit
+from agent_foundry.framework.authorization import CallContext, GrantKey
+from agent_foundry.framework.interfaces.agents import DraftBinding
+from agent_foundry.framework.interfaces.runtime import Request, Runtime
+from agent_foundry.framework.interfaces.storage import Storage, Transaction
+from agent_foundry.framework.interfaces.submission import Message, Run, RunEvent, Session
+from agent_foundry.framework.sessions import redact
+
+
+@dataclass(frozen=True, slots=True)
+class RunHandle:
+    id: str
+    session_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class Environment:
+    owner: GrantKey
+    session_id: str
+    workdir: Path
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ResolvedDraft[T: DraftBinding]:
+    binding: T
+    runtime: Runtime
+    instructions: str
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _Pending:
+    environment: Environment
+    runtime: Runtime
+    request: Request
+    directory: TemporaryDirectory[str]
+
+
+class QueueClosed(RuntimeError):
+    pass
+
+
+class PendingRuns:
+    """只在进程内持有排队所需的请求，事务失败立即释放工作目录。"""
+
+    def __init__(self, capacity: int = 64, retain_messages: bool = False) -> None:
+        if type(capacity) is not int or capacity < 1:
+            raise ValueError("排队容量须为正整数")
+        if type(retain_messages) is not bool:
+            raise ValueError("留存策略须为布尔值")
+        self._capacity = capacity
+        self._retain_messages = retain_messages
+        self._items: dict[str, _Pending] = {}
+        self._lock = Condition()
+        self._submitting = 0
+        self._closed = False
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._lock.wait_for(lambda: self._submitting == 0)
+            items, self._items = self._items, {}
+        with ExitStack() as cleanup:
+            for item in items.values():
+                cleanup.callback(item.directory.cleanup)
+
+    def _check_open(self) -> None:
+        if self._closed:
+            raise QueueClosed("提交队列已关闭")
+
+    def check_capacity(self, tx: Transaction) -> None:
+        with self._lock:
+            self._check_open()
+        tx.runs.check_capacity(self._capacity)
+
+    @contextmanager
+    def _submitting_turn(self) -> Iterator[None]:
+        # 关闭时等待在途提交完成移交，存储事务之间仍可并发。
+        with self._lock:
+            self._check_open()
+            self._submitting += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._submitting -= 1
+                self._lock.notify_all()
+
+    def submit[T: DraftBinding](
+        self,
+        storage: Storage,
+        owner: GrantKey,
+        context: CallContext,
+        prepared: str,
+        runtime: Runtime,
+        resolve: Callable[[Transaction], ResolvedDraft[T]],
+    ) -> RunHandle:
+        retained = redact(prepared) if self._retain_messages else None
+        handle = RunHandle(uuid4().hex, uuid4().hex)
+        with self._submitting_turn(), ExitStack() as cleanup:
+            directory = TemporaryDirectory(prefix="agent-foundry-")
+            cleanup.callback(directory.cleanup)
+            environment = Environment(owner, handle.session_id, Path(directory.name))
+            with storage.transaction() as tx:
+                resolved = resolve(tx)
+                binding = resolved.binding
+                request = Request(
+                    context.request_id,
+                    handle.id,
+                    handle.session_id,
+                    prepared,
+                    resolved.instructions,
+                    str(binding.version),
+                    binding.application_revision,
+                    str(binding.provider_revision),
+                    binding.configuration_fingerprint,
+                    environment.workdir,
+                )
+                self._write(tx, binding, context, handle, retained)
+            with self._lock:
+                self._items[handle.id] = _Pending(environment, runtime, request, directory)
+                cleanup.pop_all()
+        return handle
+
+    def _write(
+        self,
+        tx: Transaction,
+        binding: DraftBinding,
+        context: CallContext,
+        handle: RunHandle,
+        retained: str | None,
+    ) -> None:
+        now = datetime.now(UTC)
+        tx.sessions.insert_session(
+            Session(
+                handle.session_id,
+                context.principal_kind,
+                context.principal_id,
+                context.scope,
+                binding.agent_id,
+                binding.version,
+                binding.application_revision,
+                binding.configuration_fingerprint,
+                handle.id,
+                now,
+            )
+        )
+        tx.runs.insert_run(
+            Run(handle.id, handle.session_id, context.request_id, now), self._capacity
+        )
+        tx.runs.append_event(RunEvent(handle.id, 1, now))
+        if retained is not None:
+            tx.sessions.append_message(
+                Message(uuid4().hex, handle.session_id, handle.id, 1, retained, now)
+            )
+        append_audit(
+            tx,
+            AuditEvent(
+                context,
+                AuditAction.RUN_SUBMIT,
+                binding.agent_id,
+                result=AuditResult.SUCCESS,
+                run_id=handle.id,
+                session_id=handle.session_id,
+            ),
+        )

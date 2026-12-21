@@ -6,6 +6,7 @@ from agent_foundry.framework.authorization import CallContext
 from agent_foundry.framework.interfaces.agents import AgentStore
 from agent_foundry.framework.interfaces.grants import GrantStore
 from agent_foundry.framework.interfaces.resources import ResourceStore
+from agent_foundry.framework.interfaces.submission import RunStore, SessionStore
 
 
 class AuditStore(Protocol):
@@ -13,6 +14,12 @@ class AuditStore(Protocol):
 
 
 class Transaction(Protocol):
+    @property
+    def sessions(self) -> SessionStore: ...
+
+    @property
+    def runs(self) -> RunStore: ...
+
     @property
     def agents(self) -> AgentStore: ...
 

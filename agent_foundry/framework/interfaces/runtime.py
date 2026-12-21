@@ -51,6 +51,10 @@ class NativeHistoryUnavailable(RuntimeFailure):
 
 
 class Runtime(Protocol):
+    def for_turn(self) -> "Runtime":
+        """创建本轮专用的适配器，不继承其他轮次的原生历史。"""
+        ...
+
     @property
     def capabilities(self) -> RuntimeCapabilities: ...
 

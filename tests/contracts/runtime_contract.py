@@ -41,6 +41,20 @@ class RuntimeContract(unittest.IsolatedAsyncioTestCase):
 
         return events, await runtime.execute(request, emit)
 
+    async def test_each_turn_isolated_from_another_turns_native_history(self) -> None:
+        registered = self.create_runtime()
+        first = registered.for_turn()
+        second = registered.for_turn()
+        self.assertIsNot(first, registered)
+        self.assertIsNot(first, second)
+        self.assertEqual(first.capabilities, registered.capabilities)
+        request = report_request(retain_native_history=True)
+        _, result = await self.collect(first, request)
+        native = result.native_session_id
+        assert native is not None
+        self.assertTrue(await first.has_native_history(request.session_id, native))
+        self.assertFalse(await second.has_native_history(request.session_id, native))
+
     async def test_streams_fragments_and_returns_final_reply(self) -> None:
         runtime = self.create_runtime()
         events, result = await self.collect(runtime, report_request())

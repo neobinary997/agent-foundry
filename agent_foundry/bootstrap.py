@@ -10,6 +10,7 @@ from .framework.agents import AgentFactory, AgentService, Draft, DraftAgent
 from .framework.authorization import CallContext
 from .framework.authorization.service import GrantService
 from .framework.execution import RuntimeRegistry
+from .framework.execution.submission import PendingRuns
 from .framework.interfaces.agents import DEFAULT_APPLICATION_REVISION, DraftChanges
 from .framework.interfaces.storage import Storage
 from .framework.resources import ResourceCatalog
@@ -40,6 +41,16 @@ class Application[Host]:
     runtimes: RuntimeRegistry
     identity_source: IdentitySource[Host]
     handlers: HandlerRegistry = field(default_factory=HandlerRegistry)
+    _pending: PendingRuns = field(default_factory=PendingRuns, repr=False)
+
+    def _factory(self) -> AgentFactory:
+        return AgentFactory(
+            self.storage,
+            self.runtimes,
+            self.handlers.requirements,
+            self.handlers.prepare,
+            self._pending,
+        )
 
     @property
     def grants(self) -> GrantService:
@@ -50,7 +61,10 @@ class Application[Host]:
         return ResourceCatalog(self.storage)
 
     def close(self) -> None:
-        self.storage.close()
+        try:
+            self.storage.close()
+        finally:
+            self._pending.close()
 
     def create_agent(self, name: str, context: CallContext) -> Draft:
         return AgentService(self.storage).create_agent(name, context)
@@ -59,15 +73,15 @@ class Application[Host]:
         return AgentService(self.storage).save_draft(draft, changes, context)
 
     def get_draft_agent(self, draft: Draft, context: CallContext) -> DraftAgent:
-        factory = AgentFactory(self.storage, self.runtimes, self.handlers.requirements)
+        factory = self._factory()
         return factory.get_draft_agent(draft, context)
 
     def list_agents(self, context: CallContext) -> tuple[str, ...]:
-        factory = AgentFactory(self.storage, self.runtimes, self.handlers.requirements)
+        factory = self._factory()
         return factory.list_agents(context)
 
     def get_agent(self, agent_id: str, context: CallContext) -> Never:
-        factory = AgentFactory(self.storage, self.runtimes, self.handlers.requirements)
+        factory = self._factory()
         factory.get_agent(agent_id, context)
 
     def dispatch[Message, Result](
@@ -85,6 +99,8 @@ def start(
     *,
     sqlite_path: Path | None = None,
     require_persistent_audit: bool = False,
+    retain_messages: bool = False,
+    pending_capacity: int = 64,
 ) -> Application[object]: ...
 
 
@@ -94,6 +110,8 @@ def start[Host](
     *,
     sqlite_path: Path | None = None,
     require_persistent_audit: bool = False,
+    retain_messages: bool = False,
+    pending_capacity: int = 64,
     identity_source: IdentitySource[Host],
 ) -> Application[Host]: ...
 
@@ -103,8 +121,11 @@ def start[Host](
     *,
     sqlite_path: Path | None = None,
     require_persistent_audit: bool = False,
+    retain_messages: bool = False,
+    pending_capacity: int = 64,
     identity_source: IdentitySource[Host] | None = None,
 ) -> Application[Host]:
+    pending = PendingRuns(pending_capacity, retain_messages)
     backend: Storage
     if storage == StorageBackend.SQLITE:
         if sqlite_path is None:
@@ -127,4 +148,4 @@ def start[Host](
     source = _UnconfiguredHost() if identity_source is None else identity_source
     handlers = HandlerRegistry()
     handlers.register(DEFAULT_APPLICATION_REVISION, Handler(prepare=str, verify=str))
-    return Application(backend, runtimes, source, handlers)
+    return Application(backend, runtimes, source, handlers, pending)

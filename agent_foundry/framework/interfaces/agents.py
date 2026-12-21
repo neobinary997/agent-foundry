@@ -63,3 +63,14 @@ class AgentStore(Protocol):
     def list_agents(self) -> tuple[Agent, ...]: ...
 
     def get_draft(self, agent_id: str, version: int) -> Draft | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class DraftBinding:
+    agent_id: str
+    version: int
+    engine: str
+    resource_id: str
+    provider_revision: int
+    application_revision: str
+    configuration_fingerprint: str

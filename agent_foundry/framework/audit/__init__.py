@@ -1,4 +1,4 @@
-from .access import AuditedStorage, record_audit
+from .access import AuditedStorage, append_audit, record_audit
 from .events import AuditAction, AuditDecision, AuditEvent, AuditReason, AuditResult
 
 __all__ = [
@@ -8,5 +8,6 @@ __all__ = [
     "AuditReason",
     "AuditResult",
     "AuditedStorage",
+    "append_audit",
     "record_audit",
 ]

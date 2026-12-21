@@ -19,6 +19,7 @@ class AuditAction(StrEnum):
     AGENT_GET = "agent.get"
     DRAFT_SAVE = "draft.save"
     DRAFT_DEBUG = "draft.debug"
+    RUN_SUBMIT = "run.submit"
     AUDIT_READ = "audit.read"
     PROVIDER_SAVE = "provider.save"
     PROVIDER_READ = "provider.read"
@@ -37,6 +38,9 @@ class AuditResult(StrEnum):
 
 class AuditReason(StrEnum):
     PERMISSION_DENIED = "permission_denied"
+    QUEUE_CLOSED = "queue_closed"
+    CAPACITY_EXCEEDED = "capacity_exceeded"
+    INVALID_INPUT = "invalid_input"
     INVALID_CONFIG = "invalid_config"
     STORAGE_FAILURE = "storage_failure"
     NOT_FOUND = "not_found"

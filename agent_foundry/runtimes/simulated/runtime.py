@@ -52,11 +52,26 @@ class SimulatedRuntime:
         *,
         observe_request: Callable[[Request], None] | None = None,
     ) -> None:
-        self._default_plan = default_plan if default_plan is not None else SimulationPlan()
+        plan = default_plan if default_plan is not None else SimulationPlan()
+        self._fallback: Callable[[], SimulationPlan] = lambda: plan
         self._observe_request = observe_request
         self._call_count = 0
         self._plans: deque[SimulationPlan] = deque()
         self._native_histories: set[tuple[str, str]] = set()
+
+    def for_turn(self) -> "SimulatedRuntime":
+        # 仅保留测试控制端的观测和计划来源，历史由每个实例单独管理。
+        runtime = SimulatedRuntime(observe_request=self._observe)
+        runtime._fallback = self._next_plan
+        return runtime
+
+    def _next_plan(self) -> SimulationPlan:
+        return self._plans.popleft() if self._plans else self._fallback()
+
+    def _observe(self, request: Request) -> None:
+        self._call_count += 1
+        if self._observe_request is not None:
+            self._observe_request(request)
 
     @property
     def capabilities(self) -> RuntimeCapabilities:
@@ -87,11 +102,8 @@ class SimulatedRuntime:
         return (session_id, native_session_id) in self._native_histories
 
     async def execute(self, request: Request, emit: Callable[[Event], Awaitable[None]]) -> Result:
-        self._call_count += 1
-        if self._observe_request is not None:
-            self._observe_request(request)
-
-        plan = self._plans.popleft() if self._plans else self._default_plan
+        self._observe(request)
+        plan = self._next_plan()
         native_session_id = request.native_session_id
         if native_session_id is not None and (
             not request.retain_native_history

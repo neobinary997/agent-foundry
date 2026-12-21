@@ -1,7 +1,7 @@
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import Callable
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from typing import TYPE_CHECKING
 
 from agent_foundry.framework.authorization import CallContext
@@ -14,16 +14,26 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 
 
+@contextmanager
+def _audit_write(event: AuditEvent) -> Iterator[None]:
+    try:
+        yield
+    except Exception:
+        _logger.error("审计写入失败 action=%s request_id=%s", event.action, event.request_id)
+        raise
+
+
+def append_audit(tx: "Transaction", event: AuditEvent) -> None:
+    with _audit_write(event):
+        tx.audit.append(event)
+
+
 def record_audit(
     transaction: Callable[[], AbstractContextManager["Transaction"]], event: AuditEvent
 ) -> None:
     """独立提交访问决定或失败记录。成功的业务变更仍在业务事务内追加审计。"""
-    try:
-        with transaction() as tx:
-            tx.audit.append(event)
-    except Exception:
-        _logger.error("审计写入失败 action=%s request_id=%s", event.action, event.request_id)
-        raise
+    with _audit_write(event), transaction() as tx:
+        tx.audit.append(event)
 
 
 class AuditedStorage(ABC):
