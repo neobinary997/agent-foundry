@@ -10,6 +10,10 @@ class RuntimeRegistry:
             raise ValueError(f"Runtime 已登记：{name}")
         self._runtimes[name] = runtime
 
+    def close(self) -> None:
+        for runtime in self._runtimes.values():
+            runtime.close()
+
     def resolve(self, name: str) -> Runtime:
         try:
             return self._runtimes[name]

@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -15,6 +15,7 @@ from .framework.interfaces.agents import DEFAULT_APPLICATION_REVISION, DraftChan
 from .framework.interfaces.storage import Storage
 from .framework.interfaces.submission import RunView
 from .framework.resources import ResourceCatalog
+from .runtimes.sdk import SDKRuntime
 from .runtimes.simulated import SimulatedRuntime
 from .storage.memory import MemoryStorage
 from .storage.sqlite import SQLiteInitializationError, SQLiteStorage
@@ -65,6 +66,7 @@ class Application[Host]:
     def close(self) -> None:
         try:
             self._pending.close()
+            self.runtimes.close()
         finally:
             self.storage.close()
 
@@ -114,6 +116,7 @@ def start(
     retain_native_history: bool = False,
     pending_capacity: int = 64,
     max_concurrency: int = 1,
+    provider_credentials: Mapping[str, str] | None = None,
 ) -> Application[object]: ...
 
 
@@ -127,6 +130,7 @@ def start[Host](
     retain_native_history: bool = False,
     pending_capacity: int = 64,
     max_concurrency: int = 1,
+    provider_credentials: Mapping[str, str] | None = None,
     identity_source: IdentitySource[Host],
 ) -> Application[Host]: ...
 
@@ -140,6 +144,7 @@ def start[Host](
     retain_native_history: bool = False,
     pending_capacity: int = 64,
     max_concurrency: int = 1,
+    provider_credentials: Mapping[str, str] | None = None,
     identity_source: IdentitySource[Host] | None = None,
 ) -> Application[Host]:
     pending = PendingRuns(pending_capacity, retain_messages, max_concurrency, retain_native_history)
@@ -162,6 +167,8 @@ def start[Host](
         raise StorageUnavailable(f"存储后端 {storage} 不支持持久审计，无法启动")
     runtimes = RuntimeRegistry()
     runtimes.register("simulated", SimulatedRuntime())
+    for engine in ("codex", "claude"):
+        runtimes.register(engine, SDKRuntime(engine, provider_credentials or {}))
     source = _UnconfiguredHost() if identity_source is None else identity_source
     handlers = HandlerRegistry()
     handlers.register(DEFAULT_APPLICATION_REVISION, Handler(prepare=str, verify=str))

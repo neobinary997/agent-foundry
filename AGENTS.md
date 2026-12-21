@@ -29,7 +29,7 @@
 - 按验收条件逐项实施 TDD。先通过公共接口写出能复现缺口的失败测试，再做最小实现，测试通过后重构。多种实现复用同一组契约测试。
 - 默认使用 `unittest` 离线验证，使用合成样本或脱敏开发数据。默认检查不调用真实模型或外部服务。
 - 完成前审查差异，对照[架构第 8 节](docs/architecture.md#8-架构验收)核验成功和失败路径。运行项目已配置的格式、静态检查、类型检查和测试。
-- 涉及 Runtime、MCP 或 Skills 时，按受验版本的[分阶段回归基线](docs/architecture.md#sdk-regression)验证。P1 使用模拟 Runtime，P2 加入首个 SDK 契约并在签收时单独验证真实模型与飞书，P3 起强制双 SDK、MCP 和 Skills 回归。P5 另复验真实链路。
+- 涉及 Runtime、MCP 或 Skills 时，按受验版本的[分阶段回归基线](docs/architecture.md#sdk-regression)验证。P1 验证模拟 Runtime 和双 SDK 回环契约，单独联调两条真实模型链路，P2 增加飞书真实对话，P3 起强制双 SDK、MCP 和 Skills 回归。P5 另复验真实链路。
 - 检查失败时查明原因，不通过跳过测试、吞掉异常或放宽类型绕过检查。交付时说明验证结果，以及未运行或未通过的检查及其影响。
 - 阶段验收按[统一判定规则](docs/roadmap.md#decision)逐项核对，用[验收记录模板](docs/roadmap.md#record)关联脱敏证据。任何必验场景失败或未验证，均不能签收该阶段。
 

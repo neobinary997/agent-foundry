@@ -10,6 +10,7 @@ from agent_foundry.framework.interfaces.runtime import (
     Runtime,
     RuntimeFailure,
 )
+from tests.contracts.provider_contract import CONFIG
 
 
 def report_request(*, retain_native_history: bool = False) -> Request:
@@ -24,11 +25,14 @@ def report_request(*, retain_native_history: bool = False) -> Request:
         provider_revision="provider-1",
         configuration_fingerprint="config-1",
         workdir=Path("/synthetic/work/run-1"),
+        provider=CONFIG,
         retain_native_history=retain_native_history,
     )
 
 
 class RuntimeContract(unittest.IsolatedAsyncioTestCase):
+    request = staticmethod(report_request)
+
     def create_runtime(self, *, failing: bool = False) -> Runtime:
         """提供使用合成输入、返回两段合成输出的离线适配器。"""
         raise NotImplementedError
@@ -48,7 +52,7 @@ class RuntimeContract(unittest.IsolatedAsyncioTestCase):
         self.assertIsNot(first, registered)
         self.assertIsNot(first, second)
         self.assertEqual(first.capabilities, registered.capabilities)
-        request = report_request(retain_native_history=True)
+        request = self.request(retain_native_history=True)
         _, result = await self.collect(first, request)
         native = result.native_session_id
         assert native is not None
@@ -57,7 +61,7 @@ class RuntimeContract(unittest.IsolatedAsyncioTestCase):
 
     async def test_recovery_turn_can_only_use_the_authorized_history(self) -> None:
         registered = self.create_runtime()
-        request = report_request(retain_native_history=True)
+        request = self.request(retain_native_history=True)
         _, first = await self.collect(registered.for_turn(), request)
         _, other = await self.collect(registered.for_turn(), replace(request, session_id="other"))
         native = first.native_session_id
@@ -75,7 +79,7 @@ class RuntimeContract(unittest.IsolatedAsyncioTestCase):
 
     async def test_streams_fragments_and_returns_final_reply(self) -> None:
         runtime = self.create_runtime()
-        events, result = await self.collect(runtime, report_request())
+        events, result = await self.collect(runtime, self.request())
 
         self.assertTrue(runtime.capabilities.streaming)
         self.assertEqual(events, [Event(text="合成"), Event(text="报告")])
@@ -83,7 +87,7 @@ class RuntimeContract(unittest.IsolatedAsyncioTestCase):
 
     async def test_recovers_native_history_in_the_original_session(self) -> None:
         runtime = self.create_runtime()
-        request = report_request(retain_native_history=True)
+        request = self.request(retain_native_history=True)
         _, result = await self.collect(runtime, request)
 
         self.assertTrue(runtime.capabilities.recovery)
@@ -97,7 +101,7 @@ class RuntimeContract(unittest.IsolatedAsyncioTestCase):
             request_id="request-2",
             run_id="run-2",
             message="补上总结",
-            workdir=Path("/synthetic/work/run-2"),
+            workdir=self.request().workdir,
             native_session_id=native_session_id,
         )
         _, continued = await self.collect(runtime, followup)
@@ -108,7 +112,7 @@ class RuntimeContract(unittest.IsolatedAsyncioTestCase):
 
     async def test_unavailable_native_history_does_not_start_a_new_session(self) -> None:
         runtime = self.create_runtime()
-        request = replace(report_request(retain_native_history=True), native_session_id="missing")
+        request = replace(self.request(retain_native_history=True), native_session_id="missing")
 
         self.assertFalse(await runtime.has_native_history(request.session_id, "missing"))
         with self.assertRaises(NativeHistoryUnavailable):
@@ -122,5 +126,5 @@ class RuntimeContract(unittest.IsolatedAsyncioTestCase):
             events.append(event)
 
         with self.assertRaises(RuntimeFailure):
-            await runtime.execute(report_request(), emit)
+            await runtime.execute(self.request(), emit)
         self.assertEqual(events, [Event(text="合成")])

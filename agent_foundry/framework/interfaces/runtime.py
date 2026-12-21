@@ -3,6 +3,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+from .resources import ProviderConfig
+
 
 @dataclass(frozen=True, slots=True)
 class RuntimeCapabilities:
@@ -25,6 +27,7 @@ class Request:
     provider_revision: str
     configuration_fingerprint: str
     workdir: Path
+    provider: ProviderConfig = field(repr=False)
     retain_native_history: bool = False
     native_session_id: str | None = field(default=None, repr=False)
 
@@ -51,6 +54,10 @@ class NativeHistoryUnavailable(RuntimeFailure):
 
 
 class Runtime(Protocol):
+    def close(self) -> None:
+        """释放当前应用持有的引擎资源与临时历史。"""
+        ...
+
     def for_turn(self) -> "Runtime":
         """创建本轮专用的适配器，不继承其他轮次的原生历史。"""
         ...

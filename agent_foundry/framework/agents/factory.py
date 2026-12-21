@@ -420,4 +420,4 @@ class AgentFactory:
             stored.application_revision,
             hashlib.sha256(content.encode()).hexdigest(),
         )
-        return ResolvedDraft(entry, runtime, stored.instructions, provider.config.model)
+        return ResolvedDraft(entry, runtime, stored.instructions, provider.config)

@@ -61,6 +61,10 @@ class SimulatedRuntime:
         self._recovery: tuple[str, str] | None = None
         self._archive: set[tuple[str, str]] | None = None
 
+    def close(self) -> None:
+        self._native_histories.clear()
+        self._plans.clear()
+
     def for_turn(self) -> "SimulatedRuntime":
         # 仅保留测试控制端的观测和计划来源，历史由每个实例单独管理。
         runtime = SimulatedRuntime(observe_request=self._observe)

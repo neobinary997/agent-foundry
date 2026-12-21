@@ -19,6 +19,7 @@ from agent_foundry.framework.audit import (
 )
 from agent_foundry.framework.authorization import CallContext, GrantKey
 from agent_foundry.framework.interfaces.agents import DraftBinding
+from agent_foundry.framework.interfaces.resources import ProviderConfig
 from agent_foundry.framework.interfaces.runtime import Request, Runtime
 from agent_foundry.framework.interfaces.storage import Storage, Transaction
 from agent_foundry.framework.interfaces.submission import (
@@ -54,7 +55,7 @@ class ResolvedDraft[T: DraftBinding]:
     binding: T
     runtime: Runtime
     instructions: str
-    model: str
+    provider: ProviderConfig
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -186,10 +187,13 @@ class PendingRuns:
                     str(binding.provider_revision),
                     binding.configuration_fingerprint,
                     environment.workdir,
+                    resolved.provider,
                     retain_native_history=self._retain_native_history,
                     native_session_id=None if mapping is None else mapping.native_session_id,
                 )
-                self._write(tx, binding, context, handle, retained, resolved.model, mapping)
+                self._write(
+                    tx, binding, context, handle, retained, resolved.provider.model, mapping
+                )
             with self._lock:
                 self._items[handle.id] = _Pending(environment, runtime, request, directory)
                 cleanup.pop_all()
