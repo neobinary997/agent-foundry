@@ -2,7 +2,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import overload
+from typing import Never, overload
 
 from .applications import Handler, HandlerRegistry
 from .channels import IdentitySource, dispatch
@@ -61,6 +61,14 @@ class Application[Host]:
     def get_draft_agent(self, draft: Draft, context: CallContext) -> DraftAgent:
         factory = AgentFactory(self.storage, self.runtimes, self.handlers.requirements)
         return factory.get_draft_agent(draft, context)
+
+    def list_agents(self, context: CallContext) -> tuple[str, ...]:
+        factory = AgentFactory(self.storage, self.runtimes, self.handlers.requirements)
+        return factory.list_agents(context)
+
+    def get_agent(self, agent_id: str, context: CallContext) -> Never:
+        factory = AgentFactory(self.storage, self.runtimes, self.handlers.requirements)
+        factory.get_agent(agent_id, context)
 
     def dispatch[Message, Result](
         self,

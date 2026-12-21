@@ -2,6 +2,7 @@ import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Never
 
 from agent_foundry.framework.audit import (
     AuditAction,
@@ -12,16 +13,16 @@ from agent_foundry.framework.audit import (
     record_audit,
 )
 from agent_foundry.framework.authorization import AgentAction, CallContext, GrantKey
-from agent_foundry.framework.authorization.grants import valid_identifier
+from agent_foundry.framework.authorization.grants import InvalidGrant, valid_identifier
 from agent_foundry.framework.execution import RuntimeRegistry
 from agent_foundry.framework.interfaces.agents import Draft
 from agent_foundry.framework.interfaces.storage import Storage, Transaction
 from agent_foundry.framework.resources import ResourceCatalog
 
-from .registry import AgentRegistry, DraftConfigurationError, DraftNotFound
+from .registry import AgentRegistry, DraftConfigurationError, DraftNotFound, NoRelease
 
 
-class _DebugDenied(PermissionError):
+class _AccessRevoked(PermissionError):
     pass
 
 
@@ -46,6 +47,58 @@ class AgentFactory:
         self._storage = storage
         self._runtimes = runtimes
         self._handler_requirements = handler_requirements
+
+    @staticmethod
+    def _can_invoke(tx: Transaction, context: CallContext, agent_id: str) -> bool:
+        key = GrantKey(context.principal_kind, context.principal_id, context.scope, agent_id)
+        grant = tx.grants.get_grant(key)
+        return grant is not None and AgentAction.INVOKE in grant.actions
+
+    def list_agents(self, context: CallContext) -> tuple[str, ...]:
+        with self._storage.transaction() as tx:
+            return AgentRegistry(tx.agents).list_released(
+                lambda agent_id: self._can_invoke(tx, context, agent_id)
+            )
+
+    def get_agent(self, agent_id: str, context: CallContext) -> Never:
+        try:
+            with self._storage.transaction() as tx:
+                allowed = self._can_invoke(tx, context, agent_id)
+            record_audit(
+                self._storage.transaction,
+                AuditEvent(
+                    context,
+                    AuditAction.AGENT_GET,
+                    agent_id,
+                    decision=AuditDecision.ALLOW if allowed else AuditDecision.DENY,
+                    reason_code=None if allowed else AuditReason.PERMISSION_DENIED,
+                ),
+            )
+            if allowed:
+                with self._storage.transaction() as tx:
+                    if not self._can_invoke(tx, context, agent_id):
+                        raise _AccessRevoked("缺少 agent.invoke 授权")
+                    AgentRegistry(tx.agents).resolve_release(agent_id)
+        except Exception as error:
+            reason = AuditReason.STORAGE_FAILURE
+            if isinstance(error, NoRelease):
+                reason = AuditReason.NO_RELEASE
+            elif isinstance(error, _AccessRevoked):
+                reason = AuditReason.PERMISSION_DENIED
+            elif isinstance(error, InvalidGrant):
+                reason = AuditReason.INVALID_CONFIG
+            record_audit(
+                self._storage.transaction,
+                AuditEvent(
+                    context,
+                    AuditAction.AGENT_GET,
+                    agent_id if valid_identifier(agent_id) else "agents",
+                    result=AuditResult.FAILURE,
+                    reason_code=reason,
+                ),
+            )
+            raise
+        raise PermissionError("缺少 agent.invoke 授权")
 
     def get_draft_agent(self, draft: Draft, context: CallContext) -> DraftAgent:
         target = "drafts"
@@ -80,7 +133,7 @@ class AgentFactory:
             reason = AuditReason.STORAGE_FAILURE
             if isinstance(error, DraftConfigurationError):
                 reason = error.reason
-            elif isinstance(error, _DebugDenied):
+            elif isinstance(error, _AccessRevoked):
                 reason = AuditReason.PERMISSION_DENIED
             elif isinstance(error, DraftNotFound):
                 reason = AuditReason.NOT_FOUND
@@ -102,7 +155,7 @@ class AgentFactory:
             # 访问决定已独立提交，读取配置前再次核对有效授权。
             grant = tx.grants.get_grant(key)
             if grant is None or AgentAction.DEBUG not in grant.actions:
-                raise _DebugDenied("缺少 agent.debug 授权")
+                raise _AccessRevoked("缺少 agent.debug 授权")
             stored = AgentRegistry(tx.agents).resolve_draft(key.agent_id, version)
             return self._assemble(tx, stored, key.scope)
 

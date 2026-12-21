@@ -161,6 +161,16 @@ class AgentCreationContract(unittest.TestCase):
     def test_unavailable_audit_warns_and_never_returns_success(self) -> None:
         self.check_creation_failure("unavailable")
 
+    def test_listing_candidates_reads_agent_metadata_including_pending_changes(self) -> None:
+        first = Agent("first", "助手")
+        second = Agent("second", "停用助手", enabled=False)
+        with self.storage.transaction() as tx:
+            tx.agents.insert_agent(first)
+            tx.agents.append_draft(Draft(first.agent_id, 1, instructions="正文"))
+        with self.storage.transaction() as tx:
+            tx.agents.insert_agent(second)
+            self.assertCountEqual(tx.agents.list_agents(), (first, second))
+
     def test_store_rejects_invalid_agent_references_and_drafts(self) -> None:
         with self.storage.transaction() as tx:
             for agent in (

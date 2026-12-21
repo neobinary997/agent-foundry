@@ -1,3 +1,4 @@
+import sqlite3
 from typing import TYPE_CHECKING
 
 from agent_foundry.framework.interfaces.agents import Agent, Draft
@@ -104,8 +105,14 @@ class SQLiteAgents:
         row = self._transaction.connection.execute(
             "SELECT * FROM agents WHERE agent_id = ?", (agent_id,)
         ).fetchone()
-        if row is None:
-            return None
+        return self._agent(row) if row is not None else None
+
+    def list_agents(self) -> tuple[Agent, ...]:
+        rows = self._transaction.connection.execute("SELECT * FROM agents")
+        return tuple(self._agent(row) for row in rows)
+
+    @staticmethod
+    def _agent(row: sqlite3.Row) -> Agent:
         return Agent(
             row["agent_id"],
             row["name"],
