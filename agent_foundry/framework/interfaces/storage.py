@@ -1,0 +1,27 @@
+from contextlib import AbstractContextManager
+from typing import Protocol
+
+from agent_foundry.framework.audit import AuditEvent
+from agent_foundry.framework.authorization import CallContext
+
+
+class AuditStore(Protocol):
+    def append(self, event: AuditEvent) -> None: ...
+
+
+class Transaction(Protocol):
+    @property
+    def audit(self) -> AuditStore: ...
+
+
+class Storage(Protocol):
+    @property
+    def persistent_audit(self) -> bool: ...
+
+    def transaction(self) -> AbstractContextManager[Transaction]: ...
+
+    def query_audit(
+        self, context: CallContext, *, request_id: str | None = None
+    ) -> tuple[AuditEvent, ...]:
+        """按调用者的审计权限与范围读取已提交记录，独立审计查询行为。"""
+        ...

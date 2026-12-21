@@ -1,0 +1,58 @@
+import unittest
+
+from agent_foundry.bootstrap import StorageBackend, start
+from agent_foundry.channels import IdentityRejected, MockIdentitySource, TrustedIdentity
+from agent_foundry.framework.audit import AuditAction, AuditDecision, AuditEvent, AuditReason
+from agent_foundry.framework.authorization import CallContext, PrincipalKind
+
+
+class ReportHost:
+    def identify(self, subject: str) -> TrustedIdentity | None:
+        if subject not in {"writer", "auditor"}:
+            return None
+        permissions = frozenset({"audit.read"}) if subject == "auditor" else frozenset[str]()
+        return TrustedIdentity(PrincipalKind.USER, subject, "reports", permissions)
+
+
+class StartupTests(unittest.TestCase):
+    def test_explicit_mock_uses_one_developer_without_bypassing_permissions(self) -> None:
+        app = start(StorageBackend.MEMORY, identity_source=MockIdentitySource())
+        spoofed = {"principal_id": "admin", "permissions": ["audit.read"]}
+        first = app.dispatch(None, spoofed, lambda context, _: context)
+        second = app.dispatch("admin", "", lambda context, _: context)
+        for caller in (first, second):
+            self.assertEqual(caller.principal_kind, PrincipalKind.USER)
+            self.assertEqual(caller.principal_id, "dev-user")
+            self.assertEqual(caller.scope, "development")
+            self.assertEqual(caller.permissions, frozenset())
+        self.assertNotEqual(first.request_id, second.request_id)
+        with self.assertRaises(PermissionError):
+            app.storage.query_audit(first)
+
+    def test_requests_share_the_selected_store_only_within_one_instance(self) -> None:
+        app = start(StorageBackend.MEMORY, identity_source=ReportHost())
+
+        def record_denial(context: CallContext, target: str) -> AuditEvent:
+            event = AuditEvent(
+                context,
+                action=AuditAction.AGENT_CREATE,
+                target_id=target,
+                decision=AuditDecision.DENY,
+                reason_code=AuditReason.PERMISSION_DENIED,
+            )
+            with app.storage.transaction() as transaction:
+                transaction.audit.append(event)
+            return event
+
+        event = app.dispatch("writer", "report", record_denial)
+        reader = app.dispatch("auditor", "", lambda context, _: context)
+        self.assertNotEqual(reader.request_id, event.request_id)
+        self.assertEqual(app.storage.query_audit(reader, request_id=event.request_id), (event,))
+
+        other = start(StorageBackend.MEMORY, identity_source=ReportHost())
+        auditor = other.dispatch("auditor", "", lambda context, _: context)
+        self.assertEqual(other.storage.query_audit(auditor, request_id=event.request_id), ())
+
+    def test_unconfigured_host_has_no_implicit_authority(self) -> None:
+        with self.assertRaises(IdentityRejected):
+            start(StorageBackend.MEMORY).dispatch(None, "admin", lambda context, _: context)
