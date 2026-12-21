@@ -1,15 +1,22 @@
 # AgentFoundry 开发协作约定
 
-## 设计依据
+## 文档索引与设计依据
 
-[架构设计](docs/architecture.md)是产品设计和验收的唯一事实来源。Issue 界定本次交付范围。代码、测试或其他文档与架构冲突时，以架构为准，不为历史实现保留兼容路径。
+| 要确认的内容 | 查阅位置 |
+|---|---|
+| 产品行为、模块边界与验收规则 | [架构设计](docs/architecture.md) · [架构验收](docs/architecture.md#8-架构验收) |
+| 阶段顺序、判定与取证 | [五阶段路线图](docs/roadmap.md) · [统一判定规则](docs/roadmap.md#decision) · [验收记录模板](docs/roadmap.md#record) |
+| 分阶段操作步骤与通过标准 | [P1 基座](docs/acceptance/p1.md) · [P2 飞书调试](docs/acceptance/p2.md) · [P3 离线评测](docs/acceptance/p3.md) · [P4 发布治理](docs/acceptance/p4.md) · [P5 综合验收](docs/acceptance/p5.md) |
+| 单项交付范围、验收条件和直接依赖 | [GitHub Issues](https://github.com/neobinary997/agent-foundry/issues) 中的任务正文和 `Blocked by` |
+
+[架构设计](docs/architecture.md)是产品设计和验收的唯一事实来源。路线图安排交付顺序，Issue 界定本次交付范围。路线图、Issue、代码或测试与架构冲突时，以架构为准，不为历史实现保留兼容路径。
 
 发现架构内部矛盾或需要改变设计时，先列出相关条款、影响和建议，交由项目负责人决定。确认后先更新架构，再实施受影响的改动。
 
 ## 选择与执行任务
 
 1. 优先处理用户指定的任务。自主选题时，从 [GitHub Issues](https://github.com/neobinary997/agent-foundry/issues?q=is%3Aissue%20is%3Aopen%20label%3Aready-for-agent) 中选择直接前置均已完成的任务。查看 `Blocked by` 关系，不能仅凭标签判断可开工。
-2. 阅读任务正文、验收条件和对应架构章节。核对前置任务的交付结果，检查工作区已有改动。前置未满足时说明缺口，先推进不受阻的工作。
+2. 阅读任务正文和验收条件，在[路线图](docs/roadmap.md)定位所属阶段，查对应手册的子场景和架构原文。核对直接前置任务的交付结果，检查工作区已有改动。前置未满足时说明缺口，先推进不受阻的工作。
 3. 只修改本次交付所需的内容。影响面大的改动先说明方案和影响，获得确认后再实施。已明确授权的范围无需重复确认。
 
 ## 开发与依赖
@@ -23,6 +30,7 @@
 - 默认使用 `unittest` 离线验证，使用合成样本或脱敏开发数据。默认检查不调用真实模型或外部服务。
 - 完成前审查差异，对照[架构第 8 节](docs/architecture.md#8-架构验收)核验成功和失败路径。运行项目已配置的格式、静态检查、类型检查和测试。涉及 Runtime、MCP 或 Skills 时，另按[双 SDK 回归基线](docs/architecture.md#双-sdk-回归基线)验证。
 - 检查失败时查明原因，不通过跳过测试、吞掉异常或放宽类型绕过检查。交付时说明验证结果，以及未运行或未通过的检查及其影响。
+- 阶段验收按[统一判定规则](docs/roadmap.md#decision)逐项核对，用[验收记录模板](docs/roadmap.md#record)关联脱敏证据。任何必验场景失败或未验证，均不能签收该阶段。
 
 ## Git 与安全
 
