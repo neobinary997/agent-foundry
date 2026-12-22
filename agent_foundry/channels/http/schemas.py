@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
@@ -382,6 +383,42 @@ class HistoryRun(Payload):
     model: str
     status: HistoryStatus
     queued_at: datetime
+
+
+class RunLookup(Payload):
+    request_id: ResourceId
+
+
+class HistoryCost(Payload):
+    amount: Decimal
+    currency: str
+
+
+class UsageStats(Payload):
+    input_tokens: int | None
+    output_tokens: int | None
+    call_count: int | None
+    cost: HistoryCost | None
+
+
+class HistoryUsage(Payload):
+    granularity: Literal["call", "turn"]
+    source: Literal["provider_response", "runtime"]
+    provider: str | None
+    model: str | None
+    usage: UsageStats | None
+
+
+class RunDetail(Traced):
+    session_id: str
+    agent_id: str
+    version: int
+    run: HistoryRun
+    failure_stage: (
+        Literal["queue", "authorization", "storage", "engine", "verification", "execution"] | None
+    )
+    error_code: str | None
+    usage: tuple[HistoryUsage, ...] = Field(description="已记录的用量，空列表或空值表示未知")
 
 
 class RecentRun(Payload):

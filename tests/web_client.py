@@ -44,6 +44,9 @@ class WebHttpCase(unittest.TestCase):
 
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
+        self.start_web()
+
+    def start_web(self) -> None:
         self.app = start(
             StorageBackend.SQLITE,
             sqlite_path=Path(self.directory.name) / "test.sqlite",
@@ -74,11 +77,14 @@ class WebHttpCase(unittest.TestCase):
         self.client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.cookies))
 
     def tearDown(self) -> None:
+        self.stop_web()
+        self.directory.cleanup()
+
+    def stop_web(self) -> None:
         self.server.should_exit = True
         self.thread.join(timeout=5)
         self.assertFalse(self.thread.is_alive(), "Uvicorn 未正常关闭")
         self.app.close()
-        self.directory.cleanup()
 
     def request(self, path: str, body: object | None = None) -> tuple[int, dict[str, object]]:
         data = None if body is None else json.dumps(body).encode()

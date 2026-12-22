@@ -75,3 +75,10 @@ export function selectHistory<T extends { session_id: string }>(sessions: T[], i
 export function selectRun<T extends { run_id: string }>(runs: T[], id?: string): T | undefined {
   return id === undefined ? runs[runs.length - 1] : runs.find(run => run.run_id === id);
 }
+
+export function runSearch(search: Record<string, unknown>): { request_id?: string; session_id?: string; run_id?: string } {
+  if (Object.hasOwn(search, 'request_id')) {
+    return { request_id: typeof search.request_id === 'string' ? search.request_id : '' };
+  }
+  return historySearch(search);
+}

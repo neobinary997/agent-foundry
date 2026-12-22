@@ -62,6 +62,7 @@ from .schemas import (
     HistoryMessage,
     HistoryPage,
     HistoryRun,
+    HistoryUsage,
     InstanceCatalog,
     InstanceInfo,
     InstanceQuery,
@@ -80,6 +81,8 @@ from .schemas import (
     ProbeResult,
     RecentRun,
     RecentRuns,
+    RunDetail,
+    RunLookup,
     SaveDraft,
     SaveModel,
     SelectedMapping,
@@ -1027,6 +1030,35 @@ def session_detail(body: SessionKey, web: Web, context: CurrentUser) -> SessionD
         runs=tuple(
             HistoryRun.model_validate(record.run, from_attributes=True) for record in detail.runs
         ),
+    )
+
+
+@router.post(
+    "/history/lookup",
+    operation_id="getRunByRequest",
+    summary="按原请求 ID 查询获准执行、失败环节、脱敏原因码和用量",
+    responses={
+        **_history_errors,
+        403: {"model": Error, "description": "无权访问、未找到唯一执行或来源不受信任"},
+    },
+)
+def run_by_request(body: RunLookup, web: Web, context: CurrentUser) -> RunDetail:
+    query = web.host.history_query
+    record = query.run_by_request(context, body.request_id)
+    return RunDetail(
+        request_id=context.request_id,
+        session_id=record.run.session_id,
+        agent_id=record.agent_id,
+        version=record.version,
+        run=HistoryRun.model_validate(record.run, from_attributes=True),
+        failure_stage=record.failure_stage,
+        error_code=record.run.error_code,
+        usage=tuple(
+            HistoryUsage.model_validate(item, from_attributes=True)
+            for item in query.usage(context, record.run.run_id)
+        )
+        if record.run.ended_at is not None
+        else (),
     )
 
 

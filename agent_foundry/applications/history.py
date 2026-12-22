@@ -43,6 +43,9 @@ class HistoryQueryService:
             runs, messages[:20], messages[19].sequence if len(messages) > 20 else None
         )
 
+    def run_by_request(self, context: CallContext, request_id: str) -> RunRecord:
+        return self.history.get_run_by_request(request_id, context)
+
     def usage(self, context: CallContext, run_id: str) -> tuple[UsageRecord, ...]:
         return self.history.list_usage(run_id, context)
 

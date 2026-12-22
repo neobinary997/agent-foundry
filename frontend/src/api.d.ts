@@ -549,6 +549,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/history/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按原请求 ID 查询获准执行、失败环节、脱敏原因码和用量 */
+        post: operations["getRunByRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/history/events": {
         parameters: {
             query?: never;
@@ -905,6 +922,13 @@ export interface components {
             /** Agent Id */
             agent_id: string;
         };
+        /** HistoryCost */
+        HistoryCost: {
+            /** Amount */
+            amount: string;
+            /** Currency */
+            currency: string;
+        };
         /** HistoryCursor */
         HistoryCursor: {
             /** Snapshot */
@@ -974,6 +998,24 @@ export interface components {
              * Format: date-time
              */
             queued_at: string;
+        };
+        /** HistoryUsage */
+        HistoryUsage: {
+            /**
+             * Granularity
+             * @enum {string}
+             */
+            granularity: "call" | "turn";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "provider_response" | "runtime";
+            /** Provider */
+            provider: string | null;
+            /** Model */
+            model: string | null;
+            usage: components["schemas"]["UsageStats"] | null;
         };
         /** InstanceCatalog */
         InstanceCatalog: {
@@ -1159,6 +1201,32 @@ export interface components {
             /** Runs */
             runs: components["schemas"]["RecentRun"][];
         };
+        /** RunDetail */
+        RunDetail: {
+            /** Request Id */
+            request_id: string;
+            /** Session Id */
+            session_id: string;
+            /** Agent Id */
+            agent_id: string;
+            /** Version */
+            version: number;
+            run: components["schemas"]["HistoryRun"];
+            /** Failure Stage */
+            failure_stage: ("queue" | "authorization" | "storage" | "engine" | "verification" | "execution") | null;
+            /** Error Code */
+            error_code: string | null;
+            /**
+             * Usage
+             * @description 已记录的用量，空列表或空值表示未知
+             */
+            usage: components["schemas"]["HistoryUsage"][];
+        };
+        /** RunLookup */
+        RunLookup: {
+            /** Request Id */
+            request_id: string;
+        };
         /** SaveDraft */
         SaveDraft: {
             /** Agent Id */
@@ -1312,6 +1380,16 @@ export interface components {
             credentials?: {
                 [key: string]: string;
             };
+        };
+        /** UsageStats */
+        UsageStats: {
+            /** Input Tokens */
+            input_tokens: number | null;
+            /** Output Tokens */
+            output_tokens: number | null;
+            /** Call Count */
+            call_count: number | null;
+            cost: components["schemas"]["HistoryCost"] | null;
         };
     };
     responses: never;
@@ -3786,6 +3864,75 @@ export interface operations {
                 };
             };
             /** @description 权限不足或来源不受信任 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 服务暂时不可用 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 可按请求 ID 追溯的安全错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getRunByRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunLookup"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDetail"];
+                };
+            };
+            /** @description 请求格式、字段或账号无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未登录或身份无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 无权访问、未找到唯一执行或来源不受信任 */
             403: {
                 headers: {
                     [name: string]: unknown;

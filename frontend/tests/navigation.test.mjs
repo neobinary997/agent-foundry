@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { agentSearch, historySearch, selectHistory, selectRun, modelSearch, resolvePage, visiblePages } from '../src/navigation.ts';
+import { agentSearch, historySearch, runSearch, selectHistory, selectRun, modelSearch, resolvePage, visiblePages } from '../src/navigation.ts';
 
 const accounts = ['admin', 'developer', 'tester', 'user', 'auditor'];
 
@@ -97,4 +97,9 @@ test('history selections never fall back when an ID is supplied', () => {
   assert.equal(selectRun(runs)?.run_id, 'last');
   assert.equal(selectRun(runs, 'first')?.run_id, 'first');
   assert.equal(selectRun(runs, 'foreign'), undefined);
+});
+
+test('a request lookup targets only the supplied request, even with stale session links', () => {
+  assert.deepEqual(runSearch({ request_id: 'abc', session_id: 's', run_id: 'r' }), { request_id: 'abc' });
+  assert.deepEqual(runSearch({ request_id: 123 }), { request_id: '' });
 });

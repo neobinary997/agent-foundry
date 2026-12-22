@@ -2928,6 +2928,89 @@
         ]
       }
     },
+    "/api/history/lookup": {
+      "post": {
+        "summary": "按原请求 ID 查询获准执行、失败环节、脱敏原因码和用量",
+        "operationId": "getRunByRequest",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunLookup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "可按请求 ID 追溯的安全错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式、字段或账号无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权访问、未找到唯一执行或来源不受信任",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或身份无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务暂时不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/history/events": {
       "post": {
         "summary": "按序号分页查询获准执行的事件，每页 50 条，不含流式正文",
@@ -4050,6 +4133,25 @@
         ],
         "title": "GrantQuery"
       },
+      "HistoryCost": {
+        "properties": {
+          "amount": {
+            "type": "string",
+            "title": "Amount"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "amount",
+          "currency"
+        ],
+        "title": "HistoryCost"
+      },
       "HistoryCursor": {
         "properties": {
           "snapshot": {
@@ -4227,6 +4329,68 @@
           "queued_at"
         ],
         "title": "HistoryRun"
+      },
+      "HistoryUsage": {
+        "properties": {
+          "granularity": {
+            "type": "string",
+            "enum": [
+              "call",
+              "turn"
+            ],
+            "title": "Granularity"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "provider_response",
+              "runtime"
+            ],
+            "title": "Source"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsageStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "granularity",
+          "source",
+          "provider",
+          "model",
+          "usage"
+        ],
+        "title": "HistoryUsage"
       },
       "InstanceCatalog": {
         "properties": {
@@ -4779,6 +4943,96 @@
         ],
         "title": "RecentRuns"
       },
+      "RunDetail": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Request Id"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "agent_id": {
+            "type": "string",
+            "title": "Agent Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "run": {
+            "$ref": "#/components/schemas/HistoryRun"
+          },
+          "failure_stage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "queue",
+                  "authorization",
+                  "storage",
+                  "engine",
+                  "verification",
+                  "execution"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Stage"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "usage": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryUsage"
+            },
+            "type": "array",
+            "title": "Usage",
+            "description": "已记录的用量，空列表或空值表示未知"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_id",
+          "session_id",
+          "agent_id",
+          "version",
+          "run",
+          "failure_stage",
+          "error_code",
+          "usage"
+        ],
+        "title": "RunDetail"
+      },
+      "RunLookup": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_.:-]+$",
+            "title": "Request Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_id"
+        ],
+        "title": "RunLookup"
+      },
       "SaveDraft": {
         "properties": {
           "agent_id": {
@@ -5252,6 +5506,62 @@
           "method"
         ],
         "title": "UpdateInstance"
+      },
+      "UsageStats": {
+        "properties": {
+          "input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Tokens"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
+          },
+          "call_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Call Count"
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HistoryCost"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "input_tokens",
+          "output_tokens",
+          "call_count",
+          "cost"
+        ],
+        "title": "UsageStats"
       }
     },
     "securitySchemes": {

@@ -14,7 +14,7 @@ import { Channels } from './Channels';
 import { ChannelInstances } from './ChannelInstances';
 import { channelSearch } from './channelSelection';
 import { ConsoleShell, LoginHeader } from './ConsoleShell';
-import { agentSearch, historySearch, modelSearch, resolvePage } from './navigation';
+import { agentSearch, historySearch, runSearch, modelSearch, resolvePage } from './navigation';
 import { PasswordLogin } from './PasswordLogin';
 import { RequestError } from './RequestError';
 import { sessionApi, type Account, type Session } from './session';
@@ -183,7 +183,7 @@ const routeTree = root.addChildren([
   createRoute({ getParentRoute: () => root, path: '/accounts', component: SwitchAccount }),
   createRoute({ getParentRoute: () => root, path: '/agents', validateSearch: agentSearch, component: AgentPage }),
   createRoute({ getParentRoute: () => root, path: '/sessions', validateSearch: historySearch, component: () => <HistoryPage mode="sessions" /> }),
-  createRoute({ getParentRoute: () => root, path: '/runs', validateSearch: historySearch, component: () => <HistoryPage mode="runs" /> }),
+  createRoute({ getParentRoute: () => root, path: '/runs', validateSearch: runSearch, component: () => <HistoryPage mode="runs" /> }),
   createRoute({ getParentRoute: () => root, path: '/audit', component: AuditPage }),
   createRoute({ getParentRoute: () => root, path: '/models', validateSearch: modelSearch, component: ModelPage }),
   createRoute({ getParentRoute: () => root, path: '/channel-instances', validateSearch: channelSearch, component: InstancePage }),

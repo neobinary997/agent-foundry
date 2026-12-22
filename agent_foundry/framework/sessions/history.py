@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Literal
 
 from agent_foundry.framework.audit import (
     AuditAction,
@@ -25,6 +26,8 @@ from agent_foundry.framework.interfaces.submission import (
     SubmissionDenied,
 )
 from agent_foundry.framework.interfaces.usage import UsageRecord
+
+FailureStage = Literal["queue", "authorization", "storage", "engine", "verification", "execution"]
 
 
 def _validate_page(after_sequence: int, limit: int) -> None:
@@ -59,7 +62,7 @@ class RunRecord:
     run: Run
 
     @property
-    def failure_stage(self) -> str | None:
+    def failure_stage(self) -> FailureStage | None:
         match self.run.error_code:
             case AuditReason.QUEUE_TIMEOUT:
                 return "queue"
