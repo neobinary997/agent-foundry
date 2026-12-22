@@ -114,6 +114,8 @@ def create_app(
             and (static_dir / "index.html").is_file()
         ):
             return FileResponse(static_dir / "index.html")
+        if path.startswith(("/api/models/", "/api/agents/")):
+            return _error(404, request.state.request_id, "当前范围内找不到该版本，请刷新后核对")
         if path in ("/api/channel-instances/target", "/api/channel-instances/bind-target"):
             return _error(404, request.state.request_id, "实例或草稿版本不存在，请刷新后核对")
         if path == "/api/channel-instances/enable":
@@ -122,6 +124,18 @@ def create_app(
 
     @api.exception_handler(409)
     async def conflict(request: Request, error: Exception) -> Response:
+        if request.url.path.startswith("/api/models/"):
+            return _error(
+                409,
+                request.state.request_id,
+                "请核对服务地址、模型编码和配置版本，地址不能包含凭据或查询参数",
+            )
+        if request.url.path.startswith("/api/agents/"):
+            return _error(
+                409,
+                request.state.request_id,
+                "草稿版本已变化或配置不兼容，请刷新后核对引擎和模型版本",
+            )
         if request.url.path in (
             "/api/channel-instances/target",
             "/api/channel-instances/bind-target",

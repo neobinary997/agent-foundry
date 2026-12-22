@@ -10,6 +10,12 @@ class RuntimeRegistry:
             raise ValueError(f"Runtime 已登记：{name}")
         self._runtimes[name] = runtime
 
+    def protocols(self) -> dict[str, tuple[str, ...]]:
+        return {
+            name: tuple(sorted(runtime.capabilities.protocols))
+            for name, runtime in self._runtimes.items()
+        }
+
     def close(self) -> None:
         for runtime in self._runtimes.values():
             runtime.close()

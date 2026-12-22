@@ -36,6 +36,23 @@ class SQLiteResources:
     def __init__(self, transaction: "_Transaction") -> None:
         self._transaction = transaction
 
+    def list_providers(self, scope: str) -> tuple[ProviderRevision, ...]:
+        rows = self._transaction.connection.execute(
+            """
+            SELECT v.resource_id, v.revision FROM resource_versions v
+            JOIN resources r USING (resource_id)
+            WHERE r.scope = ? AND r.kind = 'provider'
+            ORDER BY v.resource_id, v.revision
+            """,
+            (scope,),
+        ).fetchall()
+        providers = []
+        for row in rows:
+            provider = self._read(scope, row["resource_id"], row["revision"])
+            if provider is not None:
+                providers.append(provider)
+        return tuple(providers)
+
     def get_provider(self, scope: str, resource_id: str, revision: int) -> ProviderRevision | None:
         return self._read(scope, resource_id, revision)
 

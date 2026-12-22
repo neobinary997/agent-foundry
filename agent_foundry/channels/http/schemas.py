@@ -187,3 +187,98 @@ class BindTarget(InstanceQuery):
 class BoundTarget(Traced):
     instance_id: str
     target: InstanceTarget
+
+
+ResourceId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_.:-]+$")]
+Revision = Annotated[int, Field(strict=True, ge=1, lt=2**63)]
+
+
+class ModelKey(Payload):
+    resource_id: ResourceId
+    revision: Revision
+
+
+class ModelOption(ModelKey):
+    name: str
+    protocol: str
+    model: str
+    enabled: bool
+
+
+class ModelInfo(ModelOption):
+    endpoint: str
+    credential_ref: str
+
+
+class ModelCatalog(Traced):
+    models: tuple[ModelOption, ...]
+
+
+class ModelResult(Traced):
+    service: ModelInfo
+
+
+class SaveModel(Payload):
+    name: str
+    protocol: Literal["responses", "anthropic_messages", "simulated"]
+    model: str
+    endpoint: str
+    credential_ref: Annotated[str, Field(pattern=r"^env:[A-Za-z_][A-Za-z0-9_]*$")]
+    base: ModelKey | None = None
+
+
+class DraftKey(Payload):
+    agent_id: ResourceId
+    version: Revision
+
+
+class AgentSummary(Payload):
+    agent_id: str
+    name: str
+    versions: tuple[int, ...]
+
+
+class AgentCatalog(Traced):
+    agents: tuple[AgentSummary, ...]
+
+
+class EngineOption(Payload):
+    name: str
+    protocols: tuple[str, ...]
+
+
+class DraftResult(Traced):
+    agent: AgentSummary
+    version: int
+    instructions: str | None
+    engine: str | None
+    engines: tuple[EngineOption, ...]
+    binding: ModelKey | None
+    models: tuple[ModelOption, ...]
+
+
+class SaveDraft(DraftKey):
+    instructions: str | None
+    engine: str | None
+    binding: ModelKey | None = None
+
+
+class GrantQuery(Payload):
+    agent_id: ResourceId
+
+
+class ChangeGrant(GrantQuery):
+    account: Literal["tester", "user"]
+
+
+class EmployeeAccess(Payload):
+    account: Literal["tester", "user"]
+    can_debug: bool
+    can_read_own_history: bool
+    granted: bool
+
+
+class GrantDirectory(Traced):
+    agent_id: str
+    scope: str
+    employees: tuple[EmployeeAccess, ...]

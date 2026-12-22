@@ -5,8 +5,8 @@ import { Menu } from '@base-ui/react/menu';
 import { Dialog } from '@base-ui/react/dialog';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
-  ArrowDown01Icon, DashboardSquare01Icon, Exchange01Icon, Menu01Icon,
-  Moon01Icon, Robot01Icon, SidebarLeft01Icon, Sun01Icon,
+  ArrowDown01Icon, CodeIcon, Database01Icon, DashboardSquare01Icon, Exchange01Icon, Menu01Icon,
+  Moon01Icon, ShieldUserIcon, Robot01Icon, SidebarLeft01Icon, Sun01Icon,
 } from '@hugeicons/core-free-icons';
 import { roles, RoleIcon } from './Accounts';
 import { visiblePages, type Page } from './navigation';
@@ -36,6 +36,12 @@ export function LoginHeader() {
   return <header className="cs-login"><Brand /><span className="environment">开发环境</span><Theme /></header>;
 }
 
+const pageIcons = {
+  '/': DashboardSquare01Icon, '/agents': CodeIcon, '/models': Database01Icon,
+  '/channel-instances': Robot01Icon, '/channels': Exchange01Icon,
+  '/account': ShieldUserIcon, '/accounts': Exchange01Icon,
+};
+
 function Navigation({ account, compact = false, close }: {
   account: Account; compact?: boolean; close?: () => void;
 }) {
@@ -48,7 +54,7 @@ function Navigation({ account, compact = false, close }: {
             <div className="cs-group">{group}</div>}
           <Link to={path} activeOptions={{ exact: true, includeSearch: false }} onClick={close}
             title={compact ? title : undefined} aria-label={title}>
-            <HugeiconsIcon icon={path === '/' ? DashboardSquare01Icon : path === '/channel-instances' ? Robot01Icon : Exchange01Icon} size={19} />
+            <HugeiconsIcon icon={pageIcons[path]} size={19} />
             {!compact && <span>{title}</span>}
           </Link>
         </div>

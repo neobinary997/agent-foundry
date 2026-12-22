@@ -625,6 +625,16 @@ class _Transaction:
         self._check_open()
         return self._updates.get(resource_id, self._snapshot.get(resource_id, ()))
 
+    def list_providers(self, scope: str) -> tuple[ProviderRevision, ...]:
+        self._check_open()
+        providers = self._snapshot | self._updates
+        return tuple(
+            version
+            for key in sorted(providers)
+            for version in providers[key]
+            if version.scope == scope
+        )
+
     def get_provider(self, scope: str, resource_id: str, revision: int) -> ProviderRevision | None:
         versions = self._versions(resource_id)
         if 1 <= revision <= len(versions) and versions[0].scope == scope:

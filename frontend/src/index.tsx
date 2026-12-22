@@ -5,11 +5,13 @@ import {
 } from '@tanstack/react-router';
 import './styles.css';
 import { AccountDetails, AccountPicker, roles, Workbench } from './Accounts';
+import { Agents } from './Agents';
+import { Models } from './Models';
 import { Channels } from './Channels';
 import { ChannelInstances } from './ChannelInstances';
 import { channelSearch } from './channelSelection';
 import { ConsoleShell, LoginHeader } from './ConsoleShell';
-import { resolvePage } from './navigation';
+import { agentSearch, modelSearch, resolvePage } from './navigation';
 import { PasswordLogin } from './PasswordLogin';
 import { RequestError } from './RequestError';
 import { sessionApi, type Account, type Session } from './session';
@@ -74,11 +76,17 @@ function App() {
 
   const account = session?.account;
   const devLogin = !!session?.accounts.length;
-  const detail = useLocation({ select: location => Object.hasOwn(location.search, 'instance_id') });
+  const detailKey = useLocation({ select: ({ search }) =>
+    Object.hasOwn(search, 'instance_id') ? 'instance'
+      : Object.hasOwn(search, 'agent_id') || Object.hasOwn(search, 'version') ? 'agent'
+      : Object.hasOwn(search, 'resource_id') || Object.hasOwn(search, 'revision') ? 'model' : 'list',
+  });
   const current = account && resolvePage(pathname, account, devLogin);
-  const page = current?.path === '/channel-instances' && detail
-    ? { ...current, title: '实例详情', group: '渠道实例' }
-    : current;
+  const detail = current?.path === '/channel-instances' && detailKey === 'instance' ? '实例详情'
+    : current?.path === '/agents' && detailKey === 'agent' ? '草稿详情'
+    : current?.path === '/models' && detailKey === 'model' ? '模型服务详情'
+    : undefined;
+  const page = current && detail ? { ...current, title: detail, group: current.title } : current;
   const title = account ? page?.title ?? '页面不可用' : devLogin ? '选择账号登录' : '账号登录';
   useEffect(() => { document.title = `${title} · AgentFoundry`; }, [title]);
 
@@ -128,6 +136,15 @@ function SwitchAccount() {
   return <AccountPicker session={session} pending={null} update={update} />;
 }
 
+function AgentPage() {
+  const { account, update } = useSession();
+  return <Agents account={account} refreshSession={update} />;
+}
+
+function ModelPage() {
+  return <Models refreshSession={useSession().update} />;
+}
+
 function InstancePage() {
   const { update } = useSession();
   return <ChannelInstances refreshSession={update} />;
@@ -143,6 +160,8 @@ const routeTree = root.addChildren([
   createRoute({ getParentRoute: () => root, path: '/', component: Home }),
   createRoute({ getParentRoute: () => root, path: '/account', component: Profile }),
   createRoute({ getParentRoute: () => root, path: '/accounts', component: SwitchAccount }),
+  createRoute({ getParentRoute: () => root, path: '/agents', validateSearch: agentSearch, component: AgentPage }),
+  createRoute({ getParentRoute: () => root, path: '/models', validateSearch: modelSearch, component: ModelPage }),
   createRoute({ getParentRoute: () => root, path: '/channel-instances', validateSearch: channelSearch, component: InstancePage }),
   createRoute({ getParentRoute: () => root, path: '/channels', validateSearch: channelSearch, component: ChannelPage }),
 ]);

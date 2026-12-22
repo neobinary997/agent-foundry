@@ -45,8 +45,10 @@
   .cs-main { padding: 20px 16px; }
   .cs-icon, .cs-user { min-height: 44px; min-width: 40px; }
 }
-@media (max-width: 360px) {
+@media (max-width: 460px) {
   .cs-crumb span { display: none; }
+}
+@media (max-width: 360px) {
   .cs-top { gap: 4px; padding-inline: 8px; }
   .cs-top .environment { padding: 3px 5px; font-size: 11px; }
 }

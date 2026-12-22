@@ -10,6 +10,8 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Respons
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import APIKeyCookie
 
+from agent_foundry.applications.drafts import DraftManagement
+from agent_foundry.applications.models import ModelManagement, ProviderRevision
 from agent_foundry.channels.adapters import ChannelFailure, ChannelRegistry
 from agent_foundry.channels.identity import (
     ChannelHost,
@@ -22,9 +24,12 @@ from agent_foundry.framework.authorization import AgentAction, CallContext, Prin
 
 from .passwords import verify_password
 from .schemas import (
+    AgentCatalog,
+    AgentSummary,
     BindEmployee,
     BindTarget,
     BoundTarget,
+    ChangeGrant,
     ChannelDirectory,
     ChannelOption,
     ChannelTypeInfo,
@@ -32,9 +37,15 @@ from .schemas import (
     CreateAgent,
     CreatedAgent,
     CreateInstance,
+    DraftKey,
     DraftOption,
+    DraftResult,
+    EmployeeAccess,
     EmployeeMapping,
+    EngineOption,
     Error,
+    GrantDirectory,
+    GrantQuery,
     InstanceCatalog,
     InstanceInfo,
     InstanceQuery,
@@ -44,7 +55,14 @@ from .schemas import (
     Logout,
     MappingList,
     MappingQuery,
+    ModelCatalog,
+    ModelInfo,
+    ModelKey,
+    ModelOption,
+    ModelResult,
     ProbeResult,
+    SaveDraft,
+    SaveModel,
     SelectedMapping,
     Session,
     SetInstanceEnabled,
@@ -92,7 +110,15 @@ class BotManager(Protocol):
     ) -> None: ...
 
 
-class GrantReader(Protocol):
+class GrantManager(Protocol):
+    def review_employee(
+        self, context: CallContext, agent_id: str, employee: CallContext
+    ) -> tuple[frozenset[AgentAction], bool]: ...
+
+    def change_debug(
+        self, context: CallContext, agent_id: str, employee: CallContext, *, enabled: bool
+    ) -> None: ...
+
     def review_actions(
         self, context: CallContext, agent_id: str, employee: CallContext
     ) -> frozenset[AgentAction]: ...
@@ -149,10 +175,16 @@ class MappingManager(Protocol):
 
 class WebApplication(ChannelHost, Protocol):
     @property
+    def models(self) -> ModelManagement: ...
+
+    @property
+    def drafts(self) -> DraftManagement: ...
+
+    @property
     def bots(self) -> BotManager: ...
 
     @property
-    def grants(self) -> GrantReader: ...
+    def grants(self) -> GrantManager: ...
 
     @property
     def mappings(self) -> MappingManager: ...
@@ -286,7 +318,7 @@ def create_agent(body: CreateAgent, web: Web, context: CurrentUser) -> CreatedAg
 
 
 @contextmanager
-def _channel_operation() -> Iterator[None]:
+def _management_operation() -> Iterator[None]:
     try:
         yield
     except LookupError:
@@ -339,7 +371,7 @@ def _external_hint(external_id: str) -> str:
     responses=_mapping_errors,
 )
 def list_mappings(body: MappingQuery, web: Web, context: CurrentUser) -> MappingList:
-    with _channel_operation():
+    with _management_operation():
         rows = web.host.mappings.list(context, body.instance_id)
     return MappingList(
         request_id=context.request_id,
@@ -361,7 +393,7 @@ def list_mappings(body: MappingQuery, web: Web, context: CurrentUser) -> Mapping
     responses=_mapping_errors,
 )
 def bind_employee(body: BindEmployee, web: Web, context: CurrentUser) -> Traced:
-    with _channel_operation():
+    with _management_operation():
         web.host.mappings.bind(context, body.instance_id, body.external_id, body.account.value)
     return Traced(request_id=context.request_id)
 
@@ -382,7 +414,7 @@ def _selected(body: SelectedMapping, web: WebState) -> Callable[[str, str], bool
     responses=_mapping_errors,
 )
 def correct_employee(body: CorrectEmployee, web: Web, context: CurrentUser) -> Traced:
-    with _channel_operation():
+    with _management_operation():
         web.host.mappings.update_selected(
             context, body.instance_id, _selected(body, web), body.account.value
         )
@@ -396,7 +428,7 @@ def correct_employee(body: CorrectEmployee, web: Web, context: CurrentUser) -> T
     responses=_mapping_errors,
 )
 def unbind_employee(body: SelectedMapping, web: Web, context: CurrentUser) -> Traced:
-    with _channel_operation():
+    with _management_operation():
         web.host.mappings.update_selected(context, body.instance_id, _selected(body, web), None)
     return Traced(request_id=context.request_id)
 
@@ -442,7 +474,7 @@ def _instance_result(context: CallContext, item: ChannelSummary) -> InstanceResu
     responses=_instance_errors,
 )
 def create_instance(body: CreateInstance, web: Web, context: CurrentUser) -> InstanceResult:
-    with _channel_operation():
+    with _management_operation():
         item = web.host.channels.create(
             context,
             name=body.name,
@@ -461,7 +493,7 @@ def create_instance(body: CreateInstance, web: Web, context: CurrentUser) -> Ins
     responses=_instance_errors,
 )
 def update_instance(body: UpdateInstance, web: Web, context: CurrentUser) -> InstanceResult:
-    with _channel_operation():
+    with _management_operation():
         item = web.host.channels.update(
             context,
             body.instance_id,
@@ -480,7 +512,7 @@ def update_instance(body: UpdateInstance, web: Web, context: CurrentUser) -> Ins
     responses=_instance_errors,
 )
 def enable_instance(body: SetInstanceEnabled, web: Web, context: CurrentUser) -> InstanceResult:
-    with _channel_operation():
+    with _management_operation():
         item = web.host.channels.update(
             context, body.instance_id, revision=body.revision, enabled=body.enabled
         )
@@ -494,7 +526,7 @@ def enable_instance(body: SetInstanceEnabled, web: Web, context: CurrentUser) ->
     responses=_instance_errors,
 )
 def test_instance(body: InstanceQuery, web: Web, context: CurrentUser) -> ProbeResult:
-    with _channel_operation():
+    with _management_operation():
         failure = web.host.channels.test_connection(context, body.instance_id)
     return ProbeResult(
         request_id=context.request_id, failure=ChannelFailure(failure) if failure else None
@@ -508,7 +540,7 @@ def test_instance(body: InstanceQuery, web: Web, context: CurrentUser) -> ProbeR
     responses=_instance_errors,
 )
 def reconnect_instance(body: InstanceQuery, web: Web, context: CurrentUser) -> InstanceResult:
-    with _channel_operation():
+    with _management_operation():
         item = web.host.channels.reconnect(context, body.instance_id)
     return _instance_result(context, item)
 
@@ -527,7 +559,7 @@ _target_errors: dict[int | str, dict[str, object]] = {
     responses=_target_errors,
 )
 def review_target(body: InstanceQuery, web: Web, context: CurrentUser) -> TargetReview:
-    with _channel_operation():
+    with _management_operation():
         instance = web.host.channels.get(context, body.instance_id)
         target = InstanceInfo.model_validate(instance, from_attributes=True).target
         options = web.host.bots.options(context)
@@ -573,7 +605,7 @@ def review_target(body: InstanceQuery, web: Web, context: CurrentUser) -> Target
     responses=_target_errors,
 )
 def bind_target(body: BindTarget, web: Web, context: CurrentUser) -> BoundTarget:
-    with _channel_operation():
+    with _management_operation():
         web.host.bots.bind(
             context, body.instance_id, body.agent_id, body.version, require_instance=True
         )
@@ -582,6 +614,217 @@ def bind_target(body: BindTarget, web: Web, context: CurrentUser) -> BoundTarget
         instance_id=body.instance_id,
         target=InstanceTarget(agent_id=body.agent_id, version=body.version),
     )
+
+
+_management_errors: dict[int | str, dict[str, object]] = {
+    **_instance_errors,
+    404: {"model": Error, "description": "当前范围内未找到该版本"},
+    409: {"model": Error, "description": "配置无效或版本已变化"},
+}
+
+
+@router.get(
+    "/models",
+    operation_id="listModels",
+    summary="管理员查看模型服务及修订",
+    responses={401: _unauthorized, 403: _forbidden, 500: _management_errors[500]},
+)
+def list_models(web: Web, context: CurrentUser) -> ModelCatalog:
+    return ModelCatalog(
+        request_id=context.request_id,
+        models=tuple(
+            ModelOption(
+                resource_id=item.resource_id,
+                revision=item.revision,
+                name=item.name,
+                enabled=item.enabled,
+                protocol=item.config.protocol,
+                model=item.config.model,
+            )
+            for item in web.host.models.list(context)
+        ),
+    )
+
+
+def _model_result(context: CallContext, item: ProviderRevision) -> ModelResult:
+    return ModelResult(
+        request_id=context.request_id,
+        service=ModelInfo(
+            resource_id=item.resource_id,
+            revision=item.revision,
+            name=item.name,
+            enabled=item.enabled,
+            protocol=item.config.protocol,
+            model=item.config.model,
+            endpoint=item.config.endpoint,
+            credential_ref=item.config.credential_ref,
+        ),
+    )
+
+
+@router.post(
+    "/models/detail",
+    operation_id="getModel",
+    summary="管理员读取指定模型服务修订",
+    responses=_management_errors,
+)
+def get_model(body: ModelKey, web: Web, context: CurrentUser) -> ModelResult:
+    with _management_operation():
+        item = web.host.models.get(context, body.resource_id, body.revision)
+    return _model_result(context, item)
+
+
+@router.post(
+    "/models/save",
+    operation_id="saveModel",
+    summary="新增模型服务或基于当前修订保存新版本，不发起连接",
+    responses=_management_errors,
+)
+def save_model(body: SaveModel, web: Web, context: CurrentUser) -> ModelResult:
+    with _management_operation():
+        item = web.host.models.save_revision(
+            context,
+            base=(body.base.resource_id, body.base.revision) if body.base else None,
+            name=body.name,
+            protocol=body.protocol,
+            model=body.model,
+            endpoint=body.endpoint,
+            credential_ref=body.credential_ref,
+        )
+    return _model_result(context, item)
+
+
+@router.get(
+    "/agents",
+    operation_id="listDraftAgents",
+    summary="查看有编辑权的 Agent 和草稿版本",
+    responses={401: _unauthorized, 403: _forbidden, 500: _management_errors[500]},
+)
+def list_draft_agents(web: Web, context: CurrentUser) -> AgentCatalog:
+    return AgentCatalog(
+        request_id=context.request_id,
+        agents=tuple(
+            AgentSummary(agent_id=key, name=name, versions=versions)
+            for key, name, versions in web.host.drafts.list(context)
+        ),
+    )
+
+
+@router.post(
+    "/agents/draft",
+    operation_id="getDraft",
+    summary="读取有编辑权的指定草稿版本",
+    responses=_management_errors,
+)
+def get_draft(body: DraftKey, web: Web, context: CurrentUser) -> DraftResult:
+    with _management_operation():
+        overview = web.host.drafts.get(context, body.agent_id, body.version)
+    draft = overview.draft
+    binding = draft.resources[0] if len(draft.resources) == 1 else None
+    return DraftResult(
+        request_id=context.request_id,
+        agent=AgentSummary(agent_id=draft.agent_id, name=overview.name, versions=overview.versions),
+        binding=ModelKey(resource_id=binding[0], revision=binding[1]) if binding else None,
+        models=tuple(ModelOption.model_validate(m, from_attributes=True) for m in overview.models),
+        version=draft.version,
+        instructions=draft.instructions,
+        engine=draft.engine,
+        engines=tuple(
+            EngineOption(name=engine, protocols=protocols)
+            for engine, protocols in web.host.drafts.engines().items()
+        ),
+    )
+
+
+@router.post(
+    "/agents/save",
+    operation_id="saveDraft",
+    summary="基于指定草稿保存新版本，允许配置不完整",
+    responses=_management_errors,
+)
+def save_draft(body: SaveDraft, web: Web, context: CurrentUser) -> DraftResult:
+    with _management_operation():
+        draft = web.host.drafts.save(
+            context,
+            body.agent_id,
+            body.version,
+            body.instructions,
+            body.engine,
+            (body.binding.resource_id, body.binding.revision) if body.binding else None,
+            replace_binding="binding" in body.model_fields_set,
+        )
+    return get_draft(DraftKey(agent_id=draft.agent_id, version=draft.version), web, context)
+
+
+def _employee(web: Web, account: str) -> CallContext:
+    try:
+        employee = resolve_call_context(
+            web.host.identity_source, ExternalIdentity(WEB_CHANNEL, web.application_id, account)
+        )
+    except IdentityRejected:
+        raise LookupError("员工不可用") from None
+    if employee.principal_id != account:
+        raise LookupError("账号映射不匹配")
+    return employee
+
+
+@router.post(
+    "/agents/grants",
+    operation_id="reviewAgentGrants",
+    summary="管理员核对指定 Agent 的员工调试与本人历史权限",
+    responses=_management_errors,
+)
+def review_agent_grants(body: GrantQuery, web: Web, context: CurrentUser) -> GrantDirectory:
+    with _management_operation():
+        rows = []
+        for account in ("tester", "user"):
+            actions, granted = web.host.grants.review_employee(
+                context, body.agent_id, _employee(web, account)
+            )
+            rows.append(
+                EmployeeAccess(
+                    account=account,
+                    can_debug=AgentAction.DEBUG in actions,
+                    can_read_own_history=AgentAction.READ_OWN_HISTORY in actions,
+                    granted=granted,
+                )
+            )
+    return GrantDirectory(
+        request_id=context.request_id,
+        agent_id=body.agent_id,
+        scope=context.scope,
+        employees=tuple(rows),
+    )
+
+
+def _change_debug(
+    body: ChangeGrant, web: Web, context: CurrentUser, enabled: bool
+) -> GrantDirectory:
+    with _management_operation():
+        web.host.grants.change_debug(
+            context, body.agent_id, _employee(web, body.account), enabled=enabled
+        )
+    return review_agent_grants(GrantQuery(agent_id=body.agent_id), web, context)
+
+
+@router.post(
+    "/agents/grant",
+    operation_id="grantAgentDebug",
+    summary="管理员授予指定员工调试和本人历史读取权",
+    responses=_management_errors,
+)
+def grant_agent_debug(body: ChangeGrant, web: Web, context: CurrentUser) -> GrantDirectory:
+    return _change_debug(body, web, context, True)
+
+
+@router.post(
+    "/agents/revoke",
+    operation_id="revokeAgentDebug",
+    summary="管理员撤销指定员工的 Agent 调试授权，保留岗位权限",
+    responses=_management_errors,
+)
+def revoke_agent_debug(body: ChangeGrant, web: Web, context: CurrentUser) -> GrantDirectory:
+    return _change_debug(body, web, context, False)
 
 
 def build_api() -> FastAPI:

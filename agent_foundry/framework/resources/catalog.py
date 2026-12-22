@@ -74,23 +74,58 @@ class ResourceCatalog:
             )
             raise
 
+    @staticmethod
+    def _append_provider(
+        resources: ResourceStore,
+        context: CallContext,
+        resource_id: str,
+        name: str,
+        config: ProviderConfig,
+        latest: ProviderRevision | None,
+    ) -> ProviderRevision:
+        provider = ProviderRevision(
+            scope=context.scope,
+            resource_id=resource_id,
+            revision=1 if latest is None else latest.revision + 1,
+            name=name,
+            config=config,
+            digest=config_digest(config),
+            enabled=latest.enabled if latest is not None else True,
+        )
+        resources.append_provider(provider)
+        return provider
+
     def save_provider(
         self, context: CallContext, resource_id: str, name: str, config: ProviderConfig
     ) -> ProviderRevision:
         with self._operation(context, AuditAction.PROVIDER_SAVE, resource_id) as resources:
             validate_provider(name, config)
             latest = resources.latest_provider(context.scope, resource_id)
-            provider = ProviderRevision(
-                scope=context.scope,
-                resource_id=resource_id,
-                revision=1 if latest is None else latest.revision + 1,
-                name=name,
-                config=config,
-                digest=config_digest(config),
-                enabled=latest.enabled if latest is not None else True,
-            )
-            resources.append_provider(provider)
-            return provider
+            return self._append_provider(resources, context, resource_id, name, config, latest)
+
+    def list_providers(self, context: CallContext) -> tuple[ProviderRevision, ...]:
+        with self._operation(context, AuditAction.PROVIDER_READ, "providers") as resources:
+            return resources.list_providers(context.scope)
+
+    def save_provider_revision(
+        self,
+        context: CallContext,
+        resource_id: str,
+        base_revision: int | None,
+        name: str,
+        config: ProviderConfig,
+    ) -> ProviderRevision:
+        with self._operation(context, AuditAction.PROVIDER_SAVE, resource_id) as resources:
+            validate_provider(name, config)
+            latest = resources.latest_provider(context.scope, resource_id)
+            if base_revision is None:
+                if latest is not None:
+                    raise ValueError("模型服务已存在")
+            elif latest is None:
+                raise LookupError("模型服务不存在")
+            elif type(base_revision) is not int or latest.revision != base_revision:
+                raise ValueError("模型服务修订已过期")
+            return self._append_provider(resources, context, resource_id, name, config, latest)
 
     def get_provider(
         self, context: CallContext, resource_id: str, revision: int

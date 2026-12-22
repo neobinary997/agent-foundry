@@ -1,7 +1,7 @@
 import { Button } from '@base-ui/react/button';
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react';
 import {
-  ArrowRight01Icon, Audit01Icon, CodeIcon, Exchange01Icon, Loading03Icon,
+  ArrowRight01Icon, Audit01Icon, CodeIcon, Database01Icon, Exchange01Icon, Loading03Icon,
   Refresh01Icon, Robot01Icon, ShieldUserIcon, TestTube01Icon, User02Icon,
 } from '@hugeicons/core-free-icons';
 import { Link } from '@tanstack/react-router';
@@ -85,7 +85,8 @@ export function AccountDetails({ session, refresh }: { session: Session; refresh
 }
 
 export function Workbench({ account }: { account: Account }) {
-  const channels = visiblePages(account).some(page => page.path === '/channels');
+  const pages = visiblePages(account);
+  const channels = pages.some(page => page.path === '/channels');
   return (
     <>
       <h1>工作台</h1>
@@ -95,6 +96,20 @@ export function Workbench({ account }: { account: Account }) {
       <section className="mt-7" aria-labelledby="workbench-actions">
         <h2 id="workbench-actions" className="mb-3 font-semibold">常用操作</h2>
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {pages.some(page => page.path === '/agents') && (
+            <Link to="/agents" className="account">
+              <span className="role-icon developer"><HugeiconsIcon icon={CodeIcon} size={21} /></span>
+              <span><strong>Agent 管理</strong><span className="description">创建 Agent，编辑草稿和查看版本</span></span>
+              <HugeiconsIcon className="arrow" icon={ArrowRight01Icon} size={18} />
+            </Link>
+          )}
+          {pages.some(page => page.path === '/models') && (
+            <Link to="/models" className="account">
+              <span className="role-icon tester"><HugeiconsIcon icon={Database01Icon} size={21} /></span>
+              <span><strong>模型管理</strong><span className="description">配置模型服务和查看版本</span></span>
+              <HugeiconsIcon className="arrow" icon={ArrowRight01Icon} size={18} />
+            </Link>
+          )}
           {channels && (
             <Link to="/channel-instances" className="account">
               <span className="role-icon admin" aria-hidden="true">

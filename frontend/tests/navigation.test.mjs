@@ -1,18 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resolvePage, visiblePages } from '../src/navigation.ts';
+import { agentSearch, modelSearch, resolvePage, visiblePages } from '../src/navigation.ts';
 
 const accounts = ['admin', 'developer', 'tester', 'user', 'auditor'];
 
 for (const account of accounts) {
   test(`${account} sees only delivered sidebar entries`, () => {
     const pages = visiblePages(account);
-    assert.deepEqual(pages.map(page => page.path), account === 'admin' ? ['/', '/channel-instances', '/channels'] : ['/']);
+    const paths = account === 'admin'
+      ? ['/', '/agents', '/models', '/channel-instances', '/channels']
+      : account === 'developer' ? ['/', '/agents'] : ['/'];
+    assert.deepEqual(pages.map(page => page.path), paths);
     assert.equal(pages[0].title, '工作台');
     if (account === 'admin') {
-      assert.equal(pages[1].title, '渠道实例');
-      assert.equal(pages[2].title, '员工映射');
-      assert.equal(pages[1].group, '渠道管理');
+      assert.equal(pages[3].title, '渠道实例');
+      assert.equal(pages[4].title, '员工映射');
+      assert.equal(pages[3].group, '渠道管理');
+    }
+  });
+
+  test(`${account} can only open authorized management pages`, () => {
+    for (const debug of [true, false]) {
+      assert.equal(resolvePage('/models', account, debug)?.title, account === 'admin' ? '模型管理' : undefined);
+      assert.equal(resolvePage('/agents', account, debug)?.title,
+        ['admin', 'developer'].includes(account) ? 'Agent 管理' : undefined);
     }
   });
 
@@ -39,3 +50,14 @@ for (const account of accounts) {
     assert.equal(resolvePage('/unknown', account, true), undefined);
   });
 }
+
+test('management links keep exact versions and reject incomplete or invalid selections', () => {
+  assert.deepEqual(agentSearch({}), {});
+  assert.deepEqual(modelSearch({}), {});
+  assert.deepEqual(agentSearch({ agent_id: 'a', version: 3 }), { agent_id: 'a', version: 3 });
+  assert.deepEqual(modelSearch({ resource_id: 'm', revision: 1 }), { resource_id: 'm', revision: 1 });
+  for (const value of [undefined, -1, 0, 1.5, 'latest', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.deepEqual(agentSearch({ agent_id: 'a', version: value }), { agent_id: 'a', version: 0 });
+    assert.deepEqual(modelSearch({ resource_id: 'm', revision: value }), { resource_id: 'm', revision: 0 });
+  }
+});

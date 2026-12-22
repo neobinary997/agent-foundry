@@ -8,6 +8,7 @@ from typing import Never, overload
 from .applications import Handler, HandlerRegistry
 from .applications.debug import DebugService
 from .applications.direct_chat import ChatDebug
+from .applications.drafts import DraftManagement
 from .applications.models import ModelManagement
 from .channels import ExternalIdentity, IdentitySource, MockIdentitySource, dispatch
 from .channels.adapters import ChannelRegistry
@@ -166,6 +167,10 @@ class Application[Host]:
     @property
     def resources(self) -> ResourceCatalog:
         return ResourceCatalog(self.storage)
+
+    @property
+    def drafts(self) -> DraftManagement:
+        return DraftManagement(AgentService(self.storage), self.runtimes)
 
     @property
     def models(self) -> ModelManagement:

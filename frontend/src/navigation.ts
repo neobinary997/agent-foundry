@@ -1,7 +1,7 @@
 import type { Account } from './session';
 
 export type Page = {
-  path: '/' | '/channel-instances' | '/channels' | '/account' | '/accounts';
+  path: '/' | '/agents' | '/models' | '/channel-instances' | '/channels' | '/account' | '/accounts';
   title: string;
   group?: string;
   personal?: boolean;
@@ -10,6 +10,8 @@ export type Page = {
 
 const pages: Page[] = [
   { path: '/', title: '工作台' },
+  { path: '/agents', title: 'Agent 管理' },
+  { path: '/models', title: '模型管理', adminOnly: true },
   { path: '/channel-instances', title: '渠道实例', group: '渠道管理', adminOnly: true },
   { path: '/channels', title: '员工映射', group: '渠道管理', adminOnly: true },
   { path: '/account', title: '我的账号', personal: true },
@@ -17,6 +19,7 @@ const pages: Page[] = [
 ];
 
 function canVisit(page: Page, account: Account) {
+  if (page.path === '/agents') return account === 'admin' || account === 'developer';
   return !page.adminOnly || account === 'admin';
 }
 
@@ -27,4 +30,24 @@ export function visiblePages(account: Account) {
 export function resolvePage(pathname: string, account: Account, devLogin: boolean) {
   if (pathname === '/accounts' && !devLogin) return undefined;
   return pages.find(page => page.path === pathname && canVisit(page, account));
+}
+
+function versionNumber(value: unknown) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0;
+}
+
+export function modelSearch(search: Record<string, unknown>): { resource_id?: string; revision?: number } {
+  if (!Object.hasOwn(search, 'resource_id') && !Object.hasOwn(search, 'revision')) return {};
+  return {
+    resource_id: typeof search.resource_id === 'string' ? search.resource_id : '',
+    revision: versionNumber(search.revision),
+  };
+}
+
+export function agentSearch(search: Record<string, unknown>): { agent_id?: string; version?: number } {
+  if (!Object.hasOwn(search, 'agent_id') && !Object.hasOwn(search, 'version')) return {};
+  return {
+    agent_id: typeof search.agent_id === 'string' ? search.agent_id : '',
+    version: versionNumber(search.version),
+  };
 }

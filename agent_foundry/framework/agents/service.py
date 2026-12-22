@@ -1,4 +1,4 @@
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from uuid import uuid4
 
 from agent_foundry.framework.audit import (
@@ -13,7 +13,7 @@ from agent_foundry.framework.authorization import AgentAction, CallContext, Gran
 from agent_foundry.framework.authorization.grants import valid_identifier
 from agent_foundry.framework.authorization.service import has_agent_action
 from agent_foundry.framework.interfaces.agents import Agent, Draft, DraftChanges, DraftConflict
-from agent_foundry.framework.interfaces.storage import Storage
+from agent_foundry.framework.interfaces.storage import Storage, Transaction
 
 
 class AgentCreationDenied(PermissionError):
@@ -30,9 +30,84 @@ class _InvalidChanges(ValueError):
     pass
 
 
+@dataclass(frozen=True, slots=True)
+class ModelChoice:
+    resource_id: str
+    revision: int
+    name: str
+    protocol: str
+    model: str
+    enabled: bool
+
+
+@dataclass(frozen=True, slots=True)
+class DraftOverview:
+    name: str
+    versions: tuple[int, ...]
+    draft: Draft
+    models: tuple[ModelChoice, ...]
+
+
 class AgentService:
     def __init__(self, storage: Storage) -> None:
         self._storage = storage
+
+    @staticmethod
+    def _versions(tx: Transaction, context: CallContext, agent_id: str) -> tuple[int, ...]:
+        versions = []
+        for version in tx.agents.list_draft_versions(agent_id):
+            draft = tx.agents.get_draft(agent_id, version)
+            if draft and all(
+                tx.resources.get_provider(context.scope, *ref) is not None
+                for ref in draft.resources
+            ):
+                versions.append(version)
+        return tuple(versions)
+
+    def _authorize_read(self, context: CallContext, agent_id: str | None = None) -> None:
+        if agent_id is None:
+            allowed = AgentAction.EDIT.covers_all_agents(context)
+        else:
+            with self._storage.transaction() as tx:
+                allowed = has_agent_action(tx.grants, context, agent_id, AgentAction.EDIT)
+        record_audit(
+            self._storage.transaction,
+            AuditEvent(
+                context,
+                AuditAction.DRAFT_READ,
+                agent_id or "drafts",
+                decision=AuditDecision.ALLOW if allowed else AuditDecision.DENY,
+                reason_code=None if allowed else AuditReason.PERMISSION_DENIED,
+            ),
+        )
+        if not allowed:
+            raise PermissionError("缺少草稿编辑权限")
+
+    def list_drafts(self, context: CallContext) -> tuple[tuple[str, str, tuple[int, ...]], ...]:
+        self._authorize_read(context)
+        with self._storage.transaction() as tx:
+            return tuple(
+                (agent.agent_id, agent.name, versions)
+                for agent in tx.agents.list_agents()
+                if agent.enabled and (versions := self._versions(tx, context, agent.agent_id))
+            )
+
+    def read_draft(self, context: CallContext, agent_id: str, version: int) -> DraftOverview:
+        self._authorize_read(context, agent_id)
+        with self._storage.transaction() as tx:
+            agent = tx.agents.get_agent(agent_id)
+            draft = tx.agents.get_draft(agent_id, version)
+            versions = self._versions(tx, context, agent_id)
+            if not agent or not agent.enabled or not draft or version not in versions:
+                raise LookupError("草稿版本不可用")
+            # 编辑者只获得绑定所需的模型信息，不暴露服务地址和凭据引用。
+            models = tuple(
+                ModelChoice(
+                    p.resource_id, p.revision, p.name, p.config.protocol, p.config.model, p.enabled
+                )
+                for p in tx.resources.list_providers(context.scope)
+            )
+            return DraftOverview(agent.name, versions, draft, models)
 
     def create_agent(self, name: str, context: CallContext) -> Draft:
         if AuditAction.AGENT_CREATE not in context.permissions:

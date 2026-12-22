@@ -22,6 +22,8 @@ class ProviderRevision:
 
 
 class ResourceStore(Protocol):
+    def list_providers(self, scope: str) -> tuple[ProviderRevision, ...]: ...
+
     def get_provider(
         self, scope: str, resource_id: str, revision: int
     ) -> ProviderRevision | None: ...
