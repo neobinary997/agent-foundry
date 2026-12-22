@@ -1,7 +1,7 @@
 import sqlite3
 from typing import TYPE_CHECKING
 
-from agent_foundry.framework.interfaces.agents import Agent, Draft
+from agent_foundry.framework.interfaces.agents import Agent, BotBinding, Draft
 
 if TYPE_CHECKING:
     from .storage import _Transaction
@@ -27,6 +27,16 @@ AGENT_SCHEMA = {
             PRIMARY KEY (agent_id, version)
         )
     """,
+    "bot_bindings": """
+        CREATE TABLE bot_bindings (
+            scope TEXT NOT NULL,
+            bot_id TEXT NOT NULL,
+            agent_id TEXT NOT NULL,
+            version INTEGER NOT NULL,
+            PRIMARY KEY (scope, bot_id),
+            FOREIGN KEY (agent_id, version) REFERENCES agent_versions(agent_id, version)
+        )
+    """,
     "agent_resources": """
         CREATE TABLE agent_resources (
             agent_id TEXT NOT NULL,
@@ -44,6 +54,24 @@ AGENT_SCHEMA = {
 class SQLiteAgents:
     def __init__(self, transaction: "_Transaction") -> None:
         self._transaction = transaction
+
+    def get_bot_binding(self, scope: str, bot_id: str) -> BotBinding | None:
+        row = self._transaction.connection.execute(
+            "SELECT agent_id, version FROM bot_bindings WHERE scope = ? AND bot_id = ?",
+            (scope, bot_id),
+        ).fetchone()
+        return BotBinding(row["agent_id"], row["version"]) if row is not None else None
+
+    def save_bot_binding(self, scope: str, bot_id: str, binding: BotBinding) -> None:
+        if self.get_draft(binding.agent_id, binding.version) is None:
+            raise ValueError("草稿修订不存在")
+        self._transaction.connection.execute(
+            """INSERT INTO bot_bindings (scope, bot_id, agent_id, version)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (scope, bot_id) DO UPDATE SET
+            agent_id = excluded.agent_id, version = excluded.version""",
+            (scope, bot_id, binding.agent_id, binding.version),
+        )
 
     def insert_agent(self, agent: Agent) -> None:
         if agent.active_plan_id is not None or agent.current_release_seq is not None:

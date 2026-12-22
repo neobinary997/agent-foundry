@@ -18,6 +18,8 @@ class AuditAction(StrEnum):
     AGENT_REVOKE = "agent.revoke"
     AGENT_CREATE = "agent.create"
     AGENT_GET = "agent.get"
+    BOT_BIND = "bot.bind"
+    BOT_RESOLVE = "bot.resolve"
     DRAFT_SAVE = "draft.save"
     DRAFT_DEBUG = "draft.debug"
     SESSION_LIST = "session.list"

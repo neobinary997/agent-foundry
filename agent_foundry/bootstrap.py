@@ -6,11 +6,13 @@ from pathlib import Path
 from typing import Never, overload
 
 from .applications import Handler, HandlerRegistry
+from .applications.debug import DebugService
 from .applications.models import ModelManagement
 from .channels import IdentitySource, dispatch
 from .channels.identity import DenialReason, validate_channel
 from .channels.mock_identity import DEVELOPMENT_SCOPE
 from .framework.agents import AgentFactory, AgentService, Draft, DraftAgent, SessionAgent
+from .framework.agents.bots import BotBindings
 from .framework.audit import AuditAction, AuditDecision, AuditEvent, AuditReason, record_audit
 from .framework.authorization import CallContext, PrincipalKind
 from .framework.authorization.service import GrantService
@@ -64,6 +66,10 @@ class Application[Host]:
         )
 
     @property
+    def bots(self) -> BotBindings:
+        return BotBindings(self.storage)
+
+    @property
     def grants(self) -> GrantService:
         return GrantService(self.storage)
 
@@ -78,6 +84,10 @@ class Application[Host]:
     @property
     def models(self) -> ModelManagement:
         return ModelManagement(self.resources)
+
+    @property
+    def debug(self) -> DebugService:
+        return DebugService(self.get_draft_agent, self.get_session_agent, self.wait)
 
     def record_channel_denial(
         self,

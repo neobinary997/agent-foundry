@@ -16,6 +16,12 @@ class Agent:
 
 
 @dataclass(frozen=True, slots=True)
+class BotBinding:
+    agent_id: str
+    version: int
+
+
+@dataclass(frozen=True, slots=True)
 class Draft:
     agent_id: str
     version: int
@@ -54,6 +60,10 @@ class DraftChanges(TypedDict, total=False):
 
 
 class AgentStore(Protocol):
+    def get_bot_binding(self, scope: str, bot_id: str) -> BotBinding | None: ...
+
+    def save_bot_binding(self, scope: str, bot_id: str, binding: BotBinding) -> None: ...
+
     def insert_agent(self, agent: Agent) -> None: ...
 
     def append_draft(self, draft: Draft) -> None: ...

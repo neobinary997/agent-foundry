@@ -20,6 +20,7 @@ _PERMISSIONS: dict[Account, frozenset[str]] = {
         {
             "agent.create",
             "resource.manage",
+            "bot.manage",
             "grant.manage",
             "audit.read",
             "agent.edit.all",

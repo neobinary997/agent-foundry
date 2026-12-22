@@ -19,7 +19,13 @@ from agent_foundry.framework.authorization import (
     GrantKey,
     PrincipalKind,
 )
-from agent_foundry.framework.interfaces.agents import Agent, AgentStore, Draft, DraftConflict
+from agent_foundry.framework.interfaces.agents import (
+    Agent,
+    AgentStore,
+    BotBinding,
+    Draft,
+    DraftConflict,
+)
 from agent_foundry.framework.interfaces.grants import GrantStore
 from agent_foundry.framework.interfaces.resources import ProviderRevision, ResourceStore
 from agent_foundry.framework.interfaces.storage import AuditStore, Transaction
@@ -168,7 +174,10 @@ class _Transaction:
         definitions: dict[str, _Definition],
         grants: _Grants,
         records: _Records,
+        bindings: dict[tuple[str, str], BotBinding],
     ) -> None:
+        self._bindings = bindings
+        self._binding_updates: dict[tuple[str, str], BotBinding] = {}
         self._records = records
         self._delta = _Records()
         self._claims: dict[str, RecoveryMapping] = {}
@@ -557,6 +566,16 @@ class _Transaction:
         self._check_open()
         return self._agent_updates.get(agent_id, self._definitions.get(agent_id))
 
+    def get_bot_binding(self, scope: str, bot_id: str) -> BotBinding | None:
+        self._check_open()
+        key = (scope, bot_id)
+        return self._binding_updates.get(key, self._bindings.get(key))
+
+    def save_bot_binding(self, scope: str, bot_id: str, binding: BotBinding) -> None:
+        if self.get_draft(binding.agent_id, binding.version) is None:
+            raise ValueError("草稿修订不存在")
+        self._binding_updates[scope, bot_id] = binding
+
     def insert_agent(self, agent: Agent) -> None:
         if agent.active_plan_id is not None or agent.current_release_seq is not None:
             raise ValueError("创建 Agent 时不能引用方案或发布")
@@ -624,6 +643,7 @@ class MemoryStorage(AuditedStorage):
         self._providers: _History = {}
         self._grants: _Grants = {}
         self._definitions: dict[str, _Definition] = {}
+        self._bindings: dict[tuple[str, str], BotBinding] = {}
         self._lock = Lock()
         self._closed = False
 
@@ -637,6 +657,7 @@ class MemoryStorage(AuditedStorage):
             self._providers = {}
             self._grants = {}
             self._definitions = {}
+            self._bindings = {}
             self._records = _Records()
             self._events.clear()
 
@@ -648,7 +669,9 @@ class MemoryStorage(AuditedStorage):
     def transaction(self) -> Iterator[Transaction]:
         with self._lock:
             self._check_open()
-            tx = _Transaction(self._providers, self._definitions, self._grants, self._records)
+            tx = _Transaction(
+                self._providers, self._definitions, self._grants, self._records, self._bindings
+            )
         try:
             yield tx
             with self._lock:
@@ -656,6 +679,9 @@ class MemoryStorage(AuditedStorage):
                 if not self._events.keys().isdisjoint(tx._events):
                     raise ValueError("审计 ID 重复")
                 # 先核对所有写入对象的快照，避免覆盖并发提交的修订。
+                for binding_key in tx._binding_updates:
+                    if self._bindings.get(binding_key) is not tx._bindings.get(binding_key):
+                        raise RuntimeError("机器人绑定已被并发修改")
                 for key in tx._updates:
                     if self._providers.get(key) is not tx._snapshot.get(key):
                         raise RuntimeError("资源已被并发修改")
@@ -706,6 +732,8 @@ class MemoryStorage(AuditedStorage):
                 self._grants = grants
                 self._definitions = definitions
                 self._providers = providers
+                if tx._binding_updates:
+                    self._bindings = self._bindings | tx._binding_updates
         finally:
             tx._closed = True
 
