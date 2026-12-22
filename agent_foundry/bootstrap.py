@@ -10,6 +10,7 @@ from .applications.audit import AuditQueryService
 from .applications.debug import DebugResult, DebugService
 from .applications.direct_chat import ChatDebug
 from .applications.drafts import DraftManagement
+from .applications.history import HistoryQueryService
 from .applications.models import ModelManagement
 from .channels import ExternalIdentity, IdentitySource, MockIdentitySource, dispatch
 from .channels.adapters import ChannelRegistry
@@ -205,6 +206,10 @@ class Application[Host]:
     @property
     def history(self) -> HistoryService:
         return HistoryService(self.storage, require_persistent_audit=self._require_persistent_audit)
+
+    @property
+    def history_query(self) -> HistoryQueryService:
+        return HistoryQueryService(self.history)
 
     @property
     def resources(self) -> ResourceCatalog:

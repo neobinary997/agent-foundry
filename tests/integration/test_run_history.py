@@ -6,6 +6,11 @@ from tempfile import TemporaryDirectory
 from agent_foundry.bootstrap import Application, StorageBackend, start
 from agent_foundry.channels import MockIdentitySource
 from agent_foundry.framework.authorization import AgentAction
+from agent_foundry.framework.interfaces.runtime import (
+    ModelCallResult,
+    ResponseEvidence,
+    UsageGranularity,
+)
 from agent_foundry.runtimes.simulated import SimulatedRuntime, SimulationPlan
 from tests.contracts.provider_contract import CONFIG
 from tests.mock_accounts import configure_agent, login
@@ -151,3 +156,46 @@ class RunHistoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             app.history.get_run_by_request(first.request_id, login(app, "admin")), expected
         )
+
+    async def test_confirmed_model_is_saved_for_both_backends(self) -> None:
+        for backend in (StorageBackend.MEMORY, StorageBackend.SQLITE):
+            with self.subTest(backend=backend):
+                path = Path(self.enterContext(TemporaryDirectory())) / "history.sqlite"
+                app = start(
+                    backend,
+                    sqlite_path=path if backend == StorageBackend.SQLITE else None,
+                    identity_source=MockIdentitySource(),
+                )
+                try:
+                    draft = configure_agent(app, "simulated", CONFIG)
+                    runtime = app.runtimes.resolve("simulated")
+                    assert isinstance(runtime, SimulatedRuntime)
+                    runtime.enqueue(
+                        SimulationPlan(
+                            model_calls=(
+                                ModelCallResult(
+                                    UsageGranularity.TURN,
+                                    model="actual-model",
+                                    evidence=ResponseEvidence.PROVIDER_RESPONSE,
+                                ),
+                            )
+                        )
+                    )
+                    submitted = await app.debug.submit(
+                        login(app, "tester"), draft.agent_id, draft.version, "合成"
+                    )
+                    await app.debug.wait(login(app, "tester"), submitted.run_id)
+                    record = app.history.get_run_by_request(
+                        submitted.request_id, login(app, "tester")
+                    )
+                    self.assertEqual(record.run.model, "actual-model")
+                finally:
+                    await app.aclose()
+                if backend == StorageBackend.SQLITE:
+                    reopened = self.open_app(path)
+                    self.assertEqual(
+                        reopened.history.get_run_by_request(
+                            submitted.request_id, login(reopened, "tester")
+                        ).run.model,
+                        "actual-model",
+                    )

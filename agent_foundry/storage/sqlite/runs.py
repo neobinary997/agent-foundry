@@ -13,7 +13,11 @@ from agent_foundry.framework.interfaces.submission import (
     SubmissionDenied,
 )
 
+from .usage import SQLiteUsage
+
 if TYPE_CHECKING:
+    from agent_foundry.framework.interfaces.usage import UsageRecord
+
     from .storage import _Transaction
 
 
@@ -74,9 +78,16 @@ def _event(row: sqlite3.Row) -> RunEvent:
 class SQLiteRuns:
     def __init__(self, transaction: "_Transaction") -> None:
         self._transaction = transaction
+        self._usage = SQLiteUsage(transaction)
         self._submitted: dict[str, tuple[Session, CallContext]] = {}
         self._started: dict[str, str] = {}
         self._releases: set[str] = set()
+
+    def append_usage(self, record: "UsageRecord") -> None:
+        self._usage.append(record)
+
+    def list_usage(self, run_id: str) -> tuple["UsageRecord", ...]:
+        return self._usage.list_records(run_id)
 
     def recoverable_runs(self) -> tuple[Run, ...]:
         rows = self._transaction.connection.execute(
@@ -175,7 +186,12 @@ class SQLiteRuns:
         return self._started.get(run_id) == session_id
 
     def finish_run(
-        self, run_id: str, at: datetime, *, error_code: AuditReason | None = None
+        self,
+        run_id: str,
+        at: datetime,
+        *,
+        error_code: AuditReason | None = None,
+        model: str | None = None,
     ) -> None:
         if error_code is not None and not isinstance(error_code, AuditReason):
             raise ValueError("无效的执行错误类别")
@@ -184,7 +200,7 @@ class SQLiteRuns:
         else:
             expected = "PENDING" if error_code == AuditReason.QUEUE_TIMEOUT else "RUNNING"
             run = self._active_run(run_id, expected)
-        finished = replace(run, ended_at=at, error_code=error_code)
+        finished = replace(run, ended_at=at, error_code=error_code, model=model or run.model)
         self._advance(finished, at)
         if not finished.defers_session_release:
             self._releases.add(run_id)
@@ -192,12 +208,13 @@ class SQLiteRuns:
     def _advance(self, run: Run, at: datetime) -> None:
         # BEGIN IMMEDIATE 在状态复核到事件落库期间排除其他写者。
         self._transaction.connection.execute(
-            """UPDATE runs SET started_at = ?, ended_at = ?, error_code = ?
+            """UPDATE runs SET started_at = ?, ended_at = ?, error_code = ?, model = ?
             WHERE run_id = ?""",
             (
                 run.started_at.isoformat() if run.started_at else None,
                 run.ended_at.isoformat() if run.ended_at else None,
                 run.error_code,
+                run.model,
                 run.run_id,
             ),
         )

@@ -331,3 +331,76 @@ class AuditEntry(Payload):
 class AuditPage(Traced):
     records: tuple[AuditEntry, ...]
     next_before: str | None
+
+
+class DebugCatalog(AgentCatalog):
+    can_read_history: bool
+
+
+class HistoryCursor(Payload):
+    snapshot: Revision
+    before: Revision
+
+
+class SessionQuery(Payload):
+    cursor: HistoryCursor | None = None
+
+
+class SessionSummary(Payload):
+    session_id: str
+    agent_id: str
+    version: int
+    created_at: datetime
+
+
+class HistoryPage(Traced):
+    sessions: tuple[SessionSummary, ...]
+    next_cursor: HistoryCursor | None
+
+
+class SessionKey(Payload):
+    session_id: ResourceId
+    include_messages: StrictBool = Field(default=True, description="仅核对执行时可关闭正文读取")
+    after_sequence: Annotated[int, Field(strict=True, ge=0, lt=2**63)] = 0
+
+
+class HistoryMessage(Payload):
+    sequence: int
+    run_id: str
+    role: Literal["user", "assistant"]
+    body: str = Field(repr=False)
+    created_at: datetime
+
+
+class HistoryRun(Payload):
+    run_id: str
+    request_id: str
+    engine: str
+    model: str
+    status: Literal["PENDING", "RUNNING", "COMPLETED", "FAILED", "TIMEOUT", "CANCELLED"]
+    queued_at: datetime
+
+
+class SessionDetail(Traced):
+    session_id: str
+    agent_id: str
+    version: int
+    messages: tuple[HistoryMessage, ...]
+    next_after: int | None
+    runs: tuple[HistoryRun, ...]
+
+
+class EventQuery(Payload):
+    run_id: ResourceId
+    after_sequence: Annotated[int, Field(strict=True, ge=0, lt=2**63)] = 0
+
+
+class HistoryEvent(Payload):
+    sequence: int
+    kind: Literal["PENDING", "RUNNING", "DELTA", "COMPLETED", "FAILED", "TIMEOUT", "CANCELLED"]
+    occurred_at: datetime
+
+
+class EventPage(Traced):
+    events: tuple[HistoryEvent, ...]
+    next_after: int | None

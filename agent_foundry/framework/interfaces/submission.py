@@ -1,10 +1,13 @@
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from agent_foundry.framework.audit import AuditReason
 from agent_foundry.framework.authorization import CallContext, GrantKey, PrincipalKind
+
+if TYPE_CHECKING:
+    from .usage import UsageRecord
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,6 +197,10 @@ class ExecutorUnconfirmed(RuntimeError):
 
 
 class RunStore(Protocol):
+    def append_usage(self, record: "UsageRecord") -> None: ...
+
+    def list_usage(self, run_id: str) -> tuple["UsageRecord", ...]: ...
+
     def recoverable_runs(self) -> tuple[Run, ...]:
         """在启动事务内查找执行者已失效的占用，归属不明时拒绝恢复。"""
         ...
@@ -220,6 +227,7 @@ class RunStore(Protocol):
         at: datetime,
         *,
         error_code: AuditReason | None = None,
+        model: str | None = None,
     ) -> None:
         """按原状态提交唯一终态和事件。排队时只可取消或排队超时。"""
         ...

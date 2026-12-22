@@ -83,7 +83,8 @@ class RuntimeContract(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(runtime.capabilities.streaming)
         self.assertEqual(events, [Event(text="合成"), Event(text="报告")])
-        self.assertEqual(result, Result(reply="合成报告"))
+        self.assertEqual(result.reply, "合成报告")
+        self.assertIsNone(result.native_session_id)
 
     async def test_recovers_native_history_in_the_original_session(self) -> None:
         runtime = self.create_runtime()

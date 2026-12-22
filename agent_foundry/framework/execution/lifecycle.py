@@ -11,7 +11,7 @@ from agent_foundry.framework.audit import (
     append_audit,
 )
 from agent_foundry.framework.interfaces.agents import DEFAULT_APPLICATION_REVISION
-from agent_foundry.framework.interfaces.runtime import Event, Request, Runtime
+from agent_foundry.framework.interfaces.runtime import Event, Request, ResponseEvidence, Runtime
 from agent_foundry.framework.interfaces.submission import RecoveryMapping
 from agent_foundry.framework.sessions import StreamRedactor, redact
 
@@ -23,6 +23,7 @@ class _Outcome:
     failure: AuditReason | None = None
     reply: str | None = None
     mapping: RecoveryMapping | None = None
+    model: str | None = None
 
 
 class _FragmentWriteFailed(RuntimeError):
@@ -71,6 +72,7 @@ class Turn:
                     request.run_id,
                     datetime.now(UTC),
                     error_code=outcome.failure,
+                    model=outcome.model,
                 )
                 tx.sessions.release_session(
                     request.session_id,
@@ -174,11 +176,18 @@ class Turn:
 
         if discard_result():
             return _Outcome(AuditReason.CANCELLED)
+        models = {
+            call.model if call.evidence == ResponseEvidence.PROVIDER_RESPONSE else None
+            for call in result.model_calls
+        }
+        model = next(iter(models)) if len(models) == 1 else None
         try:
             reply = self.verify(request.application_revision, result.reply)
             if type(reply) is not str or not reply.strip():
                 raise ValueError("核验未返回最终回复")
             reply.encode()
-            return _Outcome(reply=redact(reply) if self.retain_messages else None, mapping=mapping)
+            return _Outcome(
+                reply=redact(reply) if self.retain_messages else None, mapping=mapping, model=model
+            )
         except Exception:
-            return _Outcome(AuditReason.VERIFICATION_FAILURE)
+            return _Outcome(AuditReason.VERIFICATION_FAILURE, model=model)

@@ -17,6 +17,7 @@ class Loopback:
     def __init__(self, case: TestCase, engine: str, failing: bool = False) -> None:
         self.requests: list[tuple[str, str, str]] = []
         self.commentary = False
+        self.usage_mode = "normal"
         fixture = self
         requests = self.requests
 
@@ -35,7 +36,7 @@ class Loopback:
                 if engine == "codex":
                     codex_server.respond(self, failing, commentary=fixture.commentary)
                 else:
-                    claude_server.respond(self, failing)
+                    claude_server.respond(self, failing, usage_mode=fixture.usage_mode)
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         case.addCleanup(server.server_close)

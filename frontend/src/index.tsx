@@ -8,12 +8,13 @@ import { DebugAccessContext, useDebugAccessLoader } from './DebugAccess';
 import { AccountDetails, AccountPicker, roles, Workbench } from './Accounts';
 import { Agents } from './Agents';
 import { Audit } from './Audit';
+import { History } from './History';
 import { Models } from './Models';
 import { Channels } from './Channels';
 import { ChannelInstances } from './ChannelInstances';
 import { channelSearch } from './channelSelection';
 import { ConsoleShell, LoginHeader } from './ConsoleShell';
-import { agentSearch, modelSearch, resolvePage } from './navigation';
+import { agentSearch, historySearch, modelSearch, resolvePage } from './navigation';
 import { PasswordLogin } from './PasswordLogin';
 import { RequestError } from './RequestError';
 import { sessionApi, type Account, type Session } from './session';
@@ -86,7 +87,7 @@ function App() {
       : Object.hasOwn(search, 'agent_id') || Object.hasOwn(search, 'version') ? 'agent'
       : Object.hasOwn(search, 'resource_id') || Object.hasOwn(search, 'revision') ? 'model' : 'list',
   });
-  const current = account && resolvePage(pathname, account, devLogin, debuggable);
+  const current = account && resolvePage(pathname, account, devLogin, debuggable, debugAccess.history);
   const detail = current?.path === '/channel-instances' && detailKey === 'instance' ? '实例详情'
     : current?.path === '/agents' && detailKey === 'agent' && (account === 'admin' || account === 'developer') ? '草稿详情'
     : current?.path === '/models' && detailKey === 'model' ? '模型服务详情'
@@ -115,9 +116,9 @@ function App() {
   return (
     <DebugAccessContext.Provider value={debugAccess}>
       <SessionContext.Provider value={{ session, account, update }}>
-        <ConsoleShell account={account} debuggable={debuggable} devLogin={devLogin} page={page ?? { title }} logout={() => update('logout')}>
-          {pathname === '/agents' && debugAccess.loading ? <p role="status">正在读取试调权限…</p>
-            : pathname === '/agents' && debugAccess.error ? <RequestError message={debugAccess.error} retry={debugAccess.retry} />
+        <ConsoleShell account={account} debuggable={debuggable} history={debugAccess.history} devLogin={devLogin} page={page ?? { title }} logout={() => update('logout')}>
+          {['/agents', '/sessions', '/runs'].includes(pathname) && debugAccess.loading ? <p role="status">正在读取访问权限…</p>
+            : ['/agents', '/sessions', '/runs'].includes(pathname) && debugAccess.error ? <RequestError message={debugAccess.error} retry={debugAccess.retry} />
             : page ? <Outlet /> : (
             <>
               <h1>页面不可用</h1>
@@ -151,6 +152,11 @@ function AgentPage() {
   return <Agents account={account} refreshSession={update} />;
 }
 
+function HistoryPage({ mode }: { mode: 'sessions' | 'runs' }) {
+  const { account, update } = useSession();
+  return <History key={account} mode={mode} refreshSession={update} />;
+}
+
 function AuditPage() {
   const { account, update } = useSession();
   return <Audit key={account} refreshSession={update} />;
@@ -176,6 +182,8 @@ const routeTree = root.addChildren([
   createRoute({ getParentRoute: () => root, path: '/account', component: Profile }),
   createRoute({ getParentRoute: () => root, path: '/accounts', component: SwitchAccount }),
   createRoute({ getParentRoute: () => root, path: '/agents', validateSearch: agentSearch, component: AgentPage }),
+  createRoute({ getParentRoute: () => root, path: '/sessions', validateSearch: historySearch, component: () => <HistoryPage mode="sessions" /> }),
+  createRoute({ getParentRoute: () => root, path: '/runs', validateSearch: historySearch, component: () => <HistoryPage mode="runs" /> }),
   createRoute({ getParentRoute: () => root, path: '/audit', component: AuditPage }),
   createRoute({ getParentRoute: () => root, path: '/models', validateSearch: modelSearch, component: ModelPage }),
   createRoute({ getParentRoute: () => root, path: '/channel-instances', validateSearch: channelSearch, component: InstancePage }),

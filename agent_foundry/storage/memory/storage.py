@@ -42,6 +42,7 @@ from agent_foundry.framework.interfaces.submission import (
     SessionStore,
     SubmissionDenied,
 )
+from agent_foundry.framework.interfaces.usage import UsageRecord
 
 from .channels import ChannelRecords, MemoryChannels
 
@@ -178,7 +179,10 @@ class _Transaction:
         records: _Records,
         bindings: dict[tuple[str, str], BotBinding],
         channels: ChannelRecords,
+        usage: tuple[UsageRecord, ...],
     ) -> None:
+        self._usage = usage
+        self._usage_updates: tuple[UsageRecord, ...] = ()
         self.channels = MemoryChannels(self, channels)
         self._bindings = bindings
         self._binding_updates: dict[tuple[str, str], BotBinding] = {}
@@ -204,6 +208,19 @@ class _Transaction:
     def _check_open(self) -> None:
         if self._closed:
             raise RuntimeError("事务已结束")
+
+    def list_usage(self, run_id: str) -> tuple[UsageRecord, ...]:
+        self._check_open()
+        return tuple(r for r in self._usage + self._usage_updates if r.run_id == run_id)
+
+    def append_usage(self, record: UsageRecord) -> None:
+        self._check_open()
+        if self.get_run(record.run_id) is None:
+            raise LookupError("执行不存在")
+        if record.should_append_to(self.list_usage(record.run_id)):
+            if any(r.usage_id == record.usage_id for r in self._usage + self._usage_updates):
+                raise ValueError("用量 ID 重复")
+            self._usage_updates += (record,)
 
     @property
     def sessions(self) -> SessionStore:
@@ -402,6 +419,7 @@ class _Transaction:
         at: datetime,
         *,
         error_code: AuditReason | None = None,
+        model: str | None = None,
     ) -> None:
         if error_code is not None and not isinstance(error_code, AuditReason):
             raise ValueError("无效的执行错误类别")
@@ -410,7 +428,11 @@ class _Transaction:
         else:
             expected = "PENDING" if error_code == AuditReason.QUEUE_TIMEOUT else "RUNNING"
             run = self._expect_run(run_id, expected)
-        self._stage(_Transition(run, replace(run, ended_at=at, error_code=error_code), at))
+        self._stage(
+            _Transition(
+                run, replace(run, ended_at=at, error_code=error_code, model=model or run.model), at
+            )
+        )
 
     def release_session(
         self,
@@ -658,6 +680,7 @@ class MemoryStorage(AuditedStorage):
     def __init__(self) -> None:
         self._events: dict[str, AuditEvent] = {}
         self._records = _Records()
+        self._usage: tuple[UsageRecord, ...] = ()
         self._providers: _History = {}
         self._grants: _Grants = {}
         self._definitions: dict[str, _Definition] = {}
@@ -679,6 +702,7 @@ class MemoryStorage(AuditedStorage):
             self._bindings = {}
             self._channels = ChannelRecords()
             self._records = _Records()
+            self._usage = ()
             self._events.clear()
 
     def _check_open(self) -> None:
@@ -696,6 +720,7 @@ class MemoryStorage(AuditedStorage):
                 self._records,
                 self._bindings,
                 self._channels,
+                self._usage,
             )
         try:
             yield tx
@@ -754,8 +779,17 @@ class MemoryStorage(AuditedStorage):
                             or not current.active_at(datetime.now(UTC))
                         ):
                             raise SubmissionDenied("调试授权已失效")
+                usage = self._usage
+                for record in tx._usage_updates:
+                    if record.should_append_to(
+                        tuple(r for r in usage if r.run_id == record.run_id)
+                    ):
+                        if any(r.usage_id == record.usage_id for r in usage):
+                            raise ValueError("用量 ID 重复")
+                        usage += (record,)
                 channels = tx.channels.merge(self._channels)
                 self._records = tx.merge_submissions(self._records, grants)
+                self._usage = usage
                 self._channels = channels
                 self._events.update(tx._events)
                 self._grants = grants

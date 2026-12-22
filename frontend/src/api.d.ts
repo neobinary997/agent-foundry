@@ -437,7 +437,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 仅列出当前员工可试调的 Agent 名称、标识和草稿版本 */
+        /** 列出当前员工可试调的 Agent 及本人历史入口权限 */
         get: operations["listDebuggableAgents"];
         put?: never;
         post?: never;
@@ -492,6 +492,57 @@ export interface paths {
         put?: never;
         /** 按请求 ID 查询当前范围的审计日志，按记录顺序倒序返回，每页 20 条 */
         post: operations["queryAudit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/history/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按最近提交倒序分页查询本人获准的会话，每页 20 条 */
+        post: operations["listHistorySessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/history/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 查询获准会话的执行和消息，按序号每页读取 20 条消息 */
+        post: operations["getSessionDetail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/history/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按序号分页查询获准执行的事件，每页 50 条，不含流式正文 */
+        post: operations["listRunEvents"];
         delete?: never;
         options?: never;
         head?: never;
@@ -697,6 +748,15 @@ export interface components {
             /** Agent Id */
             agent_id: string;
         };
+        /** DebugCatalog */
+        DebugCatalog: {
+            /** Request Id */
+            request_id: string;
+            /** Agents */
+            agents: components["schemas"]["AgentSummary"][];
+            /** Can Read History */
+            can_read_history: boolean;
+        };
         /** DebugRequest */
         DebugRequest: {
             /** Agent Id */
@@ -793,6 +853,25 @@ export interface components {
             /** Error */
             error: string;
         };
+        /** EventPage */
+        EventPage: {
+            /** Request Id */
+            request_id: string;
+            /** Events */
+            events: components["schemas"]["HistoryEvent"][];
+            /** Next After */
+            next_after: number | null;
+        };
+        /** EventQuery */
+        EventQuery: {
+            /** Run Id */
+            run_id: string;
+            /**
+             * After Sequence
+             * @default 0
+             */
+            after_sequence: number;
+        };
         /** GrantDirectory */
         GrantDirectory: {
             /** Request Id */
@@ -808,6 +887,76 @@ export interface components {
         GrantQuery: {
             /** Agent Id */
             agent_id: string;
+        };
+        /** HistoryCursor */
+        HistoryCursor: {
+            /** Snapshot */
+            snapshot: number;
+            /** Before */
+            before: number;
+        };
+        /** HistoryEvent */
+        HistoryEvent: {
+            /** Sequence */
+            sequence: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "PENDING" | "RUNNING" | "DELTA" | "COMPLETED" | "FAILED" | "TIMEOUT" | "CANCELLED";
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+        };
+        /** HistoryMessage */
+        HistoryMessage: {
+            /** Sequence */
+            sequence: number;
+            /** Run Id */
+            run_id: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
+            /** Body */
+            body: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** HistoryPage */
+        HistoryPage: {
+            /** Request Id */
+            request_id: string;
+            /** Sessions */
+            sessions: components["schemas"]["SessionSummary"][];
+            next_cursor: components["schemas"]["HistoryCursor"] | null;
+        };
+        /** HistoryRun */
+        HistoryRun: {
+            /** Run Id */
+            run_id: string;
+            /** Request Id */
+            request_id: string;
+            /** Engine */
+            engine: string;
+            /** Model */
+            model: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "PENDING" | "RUNNING" | "COMPLETED" | "FAILED" | "TIMEOUT" | "CANCELLED";
+            /**
+             * Queued At
+             * Format: date-time
+             */
+            queued_at: string;
         };
         /** InstanceCatalog */
         InstanceCatalog: {
@@ -1009,6 +1158,57 @@ export interface components {
              * @description 仅调试登录时提供可选账号，普通模式为空
              */
             accounts: components["schemas"]["Account"][];
+        };
+        /** SessionDetail */
+        SessionDetail: {
+            /** Request Id */
+            request_id: string;
+            /** Session Id */
+            session_id: string;
+            /** Agent Id */
+            agent_id: string;
+            /** Version */
+            version: number;
+            /** Messages */
+            messages: components["schemas"]["HistoryMessage"][];
+            /** Next After */
+            next_after: number | null;
+            /** Runs */
+            runs: components["schemas"]["HistoryRun"][];
+        };
+        /** SessionKey */
+        SessionKey: {
+            /** Session Id */
+            session_id: string;
+            /**
+             * Include Messages
+             * @description 仅核对执行时可关闭正文读取
+             * @default true
+             */
+            include_messages: boolean;
+            /**
+             * After Sequence
+             * @default 0
+             */
+            after_sequence: number;
+        };
+        /** SessionQuery */
+        SessionQuery: {
+            cursor?: components["schemas"]["HistoryCursor"] | null;
+        };
+        /** SessionSummary */
+        SessionSummary: {
+            /** Session Id */
+            session_id: string;
+            /** Agent Id */
+            agent_id: string;
+            /** Version */
+            version: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /** SetInstanceEnabled */
         SetInstanceEnabled: {
@@ -3098,7 +3298,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AgentCatalog"];
+                    "application/json": components["schemas"]["DebugCatalog"];
                 };
             };
             /** @description 未登录或身份无效 */
@@ -3346,6 +3546,213 @@ export interface operations {
             };
             /** @description 分页位置无效，请重新查询 */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 服务暂时不可用 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 可按请求 ID 追溯的安全错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listHistorySessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionQuery"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryPage"];
+                };
+            };
+            /** @description 请求格式、字段或账号无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未登录或身份无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足或来源不受信任 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 服务暂时不可用 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 可按请求 ID 追溯的安全错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getSessionDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionKey"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionDetail"];
+                };
+            };
+            /** @description 请求格式、字段或账号无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未登录或身份无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足或来源不受信任 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 服务暂时不可用 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 可按请求 ID 追溯的安全错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listRunEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EventQuery"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventPage"];
+                };
+            };
+            /** @description 请求格式、字段或账号无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未登录或身份无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足或来源不受信任 */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

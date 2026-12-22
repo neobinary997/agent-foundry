@@ -10,15 +10,19 @@ def emit(text: str) -> None:
 
 
 async def main() -> None:
-    if sys.argv[1] == "codex":
+    payload = json.load(sys.stdin)
+    if sys.argv[1] == "claude":
+        from .claude import run as claude_run
+
+        reply, native, evidence = await claude_run(**payload, emit=emit)
+    elif sys.argv[1] == "codex":
         from .codex import run
-    elif sys.argv[1] == "claude":
-        from .claude import run
+
+        reply, native = await run(**payload, emit=emit)
+        evidence = None
     else:
         raise ValueError("未知引擎")
-    payload = json.load(sys.stdin)
-    reply, native = await run(**payload, emit=emit)
-    print(json.dumps({"reply": reply, "native": native}), flush=True)
+    print(json.dumps({"reply": reply, "native": native, "evidence": evidence}), flush=True)
 
 
 if __name__ == "__main__":

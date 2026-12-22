@@ -1,10 +1,15 @@
 import json
 import unittest
 from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from agent_foundry.bootstrap import StorageBackend, start
 from agent_foundry.channels import MockIdentitySource
 from agent_foundry.framework.interfaces.resources import ProviderConfig
+from agent_foundry.framework.interfaces.runtime import ResponseEvidence, UsageGranularity
+from agent_foundry.runtimes.sdk import SDKRuntime
+from tests.contracts.runtime_contract import report_request
 from tests.contracts.test_sdk import Loopback
 from tests.mock_accounts import FEISHU_TESTER, TESTER_BINDINGS, WEB_TESTER, configure_agent, login
 
@@ -73,3 +78,52 @@ class SDKTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("汇总报告", body)
                     self.assertIn("首轮标记XYZ", body)
                 self.assertIn("追问ABC", server.requests[1][2])
+
+    async def test_claude_reports_turn_evidence(self) -> None:
+        server = Loopback(self, "claude")
+        config = server.config
+        runtime = SDKRuntime("claude", {config.endpoint: config.credential_ref})
+        self.addCleanup(runtime.close)
+        workdir = self.enterContext(TemporaryDirectory())
+        request = replace(report_request(), provider=config, workdir=Path(workdir))
+
+        async def emit(event: object) -> None:
+            pass
+
+        result = await runtime.execute(request, emit)
+        self.assertEqual(len(result.model_calls), 1)
+        call = result.model_calls[0]
+        self.assertEqual(call.model, config.model)
+        self.assertEqual(call.granularity, UsageGranularity.TURN)
+        self.assertEqual(call.evidence, ResponseEvidence.PROVIDER_RESPONSE)
+        self.assertIsNotNone(call.usage)
+        assert call.usage is not None
+        self.assertEqual(call.usage.input_tokens, 1)
+        self.assertEqual(call.usage.output_tokens, 2)
+        self.assertIsNone(call.usage.call_count)
+
+    async def test_claude_distinguishes_missing_and_zero_usage(self) -> None:
+        for mode, expected in (("missing", None), ("zero", 0)):
+            with self.subTest(mode=mode):
+                server = Loopback(self, "claude")
+                server.usage_mode = mode
+                runtime = SDKRuntime(
+                    "claude", {server.config.endpoint: server.config.credential_ref}
+                )
+                self.addCleanup(runtime.close)
+                workdir = self.enterContext(TemporaryDirectory())
+                request = replace(report_request(), provider=server.config, workdir=Path(workdir))
+
+                async def emit(event: object) -> None:
+                    pass
+
+                result = await runtime.execute(request, emit)
+                usage = result.model_calls[0].usage
+                if expected is None:
+                    self.assertIsNone(usage)
+                else:
+                    self.assertIsNotNone(usage)
+                    assert usage is not None
+                    self.assertEqual(
+                        (usage.input_tokens, usage.output_tokens), (expected, expected)
+                    )

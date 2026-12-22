@@ -30,6 +30,7 @@ class WebHttpCase(unittest.TestCase):
     channel_options: ChannelOptions | None = None
     provider_credentials: dict[str, str] | None = None
     retain_messages = False
+    retain_native_history = False
     dev_login = True
     password_file: Path | None = None
 
@@ -49,6 +50,7 @@ class WebHttpCase(unittest.TestCase):
             identity_source=self.identity_source(),
             channel_key=self.channel_key,
             retain_messages=self.retain_messages,
+            retain_native_history=self.retain_native_history,
             provider_credentials=self.provider_credentials,
             channel_options=self.channel_options,
         )

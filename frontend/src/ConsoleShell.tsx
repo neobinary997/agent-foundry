@@ -7,7 +7,7 @@ import { Dialog } from '@base-ui/react/dialog';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   ArrowDown01Icon, Audit01Icon, CodeIcon, Database01Icon, DashboardSquare01Icon, Exchange01Icon, Menu01Icon,
-  Moon01Icon, ShieldUserIcon, Robot01Icon, SidebarLeft01Icon, Sun01Icon,
+  Clock01Icon, File01Icon, Moon01Icon, ShieldUserIcon, Robot01Icon, SidebarLeft01Icon, Sun01Icon,
 } from '@hugeicons/core-free-icons';
 import { roles, RoleIcon } from './Accounts';
 import { visiblePages, type Page } from './navigation';
@@ -45,13 +45,13 @@ export function LoginHeader() {
 const pageIcons = {
   '/': DashboardSquare01Icon, '/agents': CodeIcon, '/models': Database01Icon,
   '/channel-instances': Robot01Icon, '/channels': Exchange01Icon,
-  '/audit': Audit01Icon, '/account': ShieldUserIcon, '/accounts': Exchange01Icon,
+  '/sessions': File01Icon, '/runs': Clock01Icon, '/audit': Audit01Icon, '/account': ShieldUserIcon, '/accounts': Exchange01Icon,
 };
 
-function Navigation({ account, debuggable, compact = false, close }: {
-  account: Account; debuggable: boolean; compact?: boolean; close?: () => void;
+function Navigation({ account, debuggable, history, compact = false, close }: {
+  account: Account; debuggable: boolean; history: boolean; compact?: boolean; close?: () => void;
 }) {
-  const pages = visiblePages(account, debuggable);
+  const pages = visiblePages(account, debuggable, history);
   return (
     <nav className="cs-nav" aria-label="后台导航">
       {pages.map(({ path, title, group }, index) => {
@@ -77,7 +77,7 @@ function Navigation({ account, debuggable, compact = false, close }: {
   );
 }
 
-function MobileNavigation({ account, debuggable }: { account: Account; debuggable: boolean }) {
+function MobileNavigation({ account, debuggable, history }: { account: Account; debuggable: boolean; history: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
@@ -89,7 +89,7 @@ function MobileNavigation({ account, debuggable }: { account: Account; debuggabl
         <Dialog.Popup className="cs-drawer">
           <Dialog.Title className="sr-only">后台导航</Dialog.Title>
           <Brand />
-          <Navigation account={account} debuggable={debuggable} close={() => setOpen(false)} />
+          <Navigation account={account} debuggable={debuggable} history={history} close={() => setOpen(false)} />
           <Dialog.Close className="cs-close">关闭导航</Dialog.Close>
         </Dialog.Popup>
       </Dialog.Portal>
@@ -121,8 +121,8 @@ function PersonalMenu({ account, devLogin, logout }: MenuProps) {
   );
 }
 
-export function ConsoleShell({ account, debuggable, page, devLogin, logout, children }: MenuProps & {
-  debuggable: boolean; page: Pick<Page, 'title' | 'group'>; children: ReactNode;
+export function ConsoleShell({ account, debuggable, history, page, devLogin, logout, children }: MenuProps & {
+  debuggable: boolean; history: boolean; page: Pick<Page, 'title' | 'group'>; children: ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem('sidebar-collapsed') === 'true'; }
@@ -143,7 +143,7 @@ export function ConsoleShell({ account, debuggable, page, devLogin, logout, chil
           }}>
           <HugeiconsIcon icon={SidebarLeft01Icon} size={18} />
         </Button>
-        <MobileNavigation account={account} debuggable={debuggable} />
+        <MobileNavigation account={account} debuggable={debuggable} history={history} />
         <Brand />
         <div className="cs-crumb">
           {page.group && <><span>{page.group}</span><span aria-hidden="true">/</span></>}
@@ -154,7 +154,7 @@ export function ConsoleShell({ account, debuggable, page, devLogin, logout, chil
         <PersonalMenu account={account} devLogin={devLogin} logout={logout} />
       </header>
       <aside className="cs-sidebar" id="sidebar">
-        <Navigation account={account} debuggable={debuggable} compact={collapsed} />
+        <Navigation account={account} debuggable={debuggable} history={history} compact={collapsed} />
       </aside>
       <main className="cs-main" id="content" tabIndex={-1}>{children}</main>
     </div>

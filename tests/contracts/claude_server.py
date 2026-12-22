@@ -2,7 +2,7 @@ import json
 from http.server import BaseHTTPRequestHandler
 
 
-def respond(handler: BaseHTTPRequestHandler, failing: bool) -> None:
+def respond(handler: BaseHTTPRequestHandler, failing: bool, *, usage_mode: str = "normal") -> None:
     handler.send_response(200)
     handler.send_header("Content-Type", "text/event-stream")
     handler.send_header("Connection", "close")
@@ -26,7 +26,9 @@ def respond(handler: BaseHTTPRequestHandler, failing: bool) -> None:
                 "content": [],
                 "stop_reason": None,
                 "stop_sequence": None,
-                "usage": {"input_tokens": 1, "output_tokens": 0},
+                "usage": {}
+                if usage_mode == "missing"
+                else {"input_tokens": 0 if usage_mode == "zero" else 1, "output_tokens": 0},
             },
         },
     )
@@ -55,7 +57,9 @@ def respond(handler: BaseHTTPRequestHandler, failing: bool) -> None:
         {
             "type": "message_delta",
             "delta": {"stop_reason": "end_turn", "stop_sequence": None},
-            "usage": {"output_tokens": 2},
+            "usage": {}
+            if usage_mode == "missing"
+            else {"output_tokens": 0 if usage_mode == "zero" else 2},
         },
     )
     send("message_stop", {"type": "message_stop"})

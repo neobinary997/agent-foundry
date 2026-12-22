@@ -11,12 +11,17 @@ from urllib.parse import urlsplit
 
 from agent_foundry.framework.interfaces.runtime import (
     Event,
+    ModelCallResult,
+    ModelUsage,
     NativeHistoryUnavailable,
     ProviderUnavailable,
     Request,
+    ResponseEvidence,
     Result,
     RuntimeCapabilities,
     RuntimeFailure,
+    UsageGranularity,
+    UsageSource,
 )
 
 _PACKAGE_ROOT = str(Path(__file__).resolve().parents[3])
@@ -166,8 +171,34 @@ class SDKRuntime:
                 if "delta" in record:
                     await emit(Event(record["delta"]))
                 else:
+                    evidence = record.get("evidence")
+                    calls: tuple[ModelCallResult, ...] = ()
+                    if evidence is not None:
+                        usage = None
+                        if (
+                            evidence["input_tokens"] is not None
+                            or evidence["output_tokens"] is not None
+                        ):
+                            usage = ModelUsage(
+                                UsageSource.PROVIDER,
+                                UsageGranularity.TURN,
+                                input_tokens=evidence["input_tokens"],
+                                output_tokens=evidence["output_tokens"],
+                            )
+                        calls = (
+                            ModelCallResult(
+                                UsageGranularity.TURN,
+                                model=evidence["model"],
+                                evidence=ResponseEvidence.PROVIDER_RESPONSE
+                                if evidence["response"]
+                                else ResponseEvidence.UNKNOWN,
+                                usage=usage,
+                            ),
+                        )
                     result = Result(
-                        record["reply"], record["native"] if request.retain_native_history else None
+                        record["reply"],
+                        record["native"] if request.retain_native_history else None,
+                        calls,
                     )
             if await process.wait() != 0 or result is None:
                 raise RuntimeFailure("SDK 执行失败")

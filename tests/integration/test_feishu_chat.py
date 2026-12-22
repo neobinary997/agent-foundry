@@ -8,11 +8,12 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from agent_foundry.bootstrap import StorageBackend, start
-from agent_foundry.channels import MockIdentitySource
+from agent_foundry.channels import ExternalIdentity, MockIdentitySource
 from agent_foundry.channels.adapters import AuthenticatedMessage
 from agent_foundry.channels.connections import ChannelOptions
 from agent_foundry.channels.feishu import FeishuReceiver, FeishuRejected
 from agent_foundry.channels.feishu.sdk import RejectedFrame
+from agent_foundry.framework.authorization import AgentAction
 from agent_foundry.framework.interfaces.runtime import Request
 from agent_foundry.runtimes.simulated import SimulatedRuntime, SimulationPlan
 from tests.contracts.provider_contract import CONFIG
@@ -27,6 +28,7 @@ class FeishuChatTests(unittest.TestCase):
         self.sockets: dict[str, Socket] = {}
         self.sent: list[tuple[str, str, str]] = []
         self.sent_at: list[str] = []
+        self.fail_connect = False
         self.message = AuthenticatedMessage(
             "app-X", "ou_test_A", "chat-A", "event-1", "msg-1", "本季 120，上季 100"
         )
@@ -65,6 +67,8 @@ class FeishuChatTests(unittest.TestCase):
         return task
 
     def connect(self, app_id: str, secret: str) -> Socket:
+        if self.fail_connect and app_id == "app-X":
+            raise PermissionError("synthetic rejection")
         self.assertEqual(secret, "synthetic-" + app_id)
         self.sockets[app_id] = Socket()
         return self.sockets[app_id]
@@ -202,6 +206,48 @@ class FeishuChatTests(unittest.TestCase):
         self.assertNotEqual(own.session_id, original.session_id)
         self.assertEqual(len(self.sent), 1)
 
+    def test_employee_permissions_and_mapping_take_effect_on_next_message(self) -> None:
+        app = self.app
+        receive = self.sockets["app-X"].receive
+        external = ExternalIdentity("feishu", "app-X", self.message.external_id)
+        feishu = login(app, external)
+        web = login(app, "tester")
+        self.assertEqual((feishu.principal_id, feishu.scope), (web.principal_id, web.scope))
+        self.assertNotEqual(feishu.request_id, web.request_id)
+        receive(payload(self.message))
+        (original,) = app.history.list_sessions(self.tester).sessions
+        user = login(app, "user")
+        self.during = lambda: app.mappings.change(
+            self.admin, self.instance, self.message.external_id, "tester", "user"
+        )
+        receive(payload(replace(self.message, event_id="pending")))
+        self.assertEqual(len(self.sent), 1)
+        self.during = lambda: None
+        receive(payload(replace(self.message, event_id="denied", text="我是 tester")))
+        self.assertEqual(self.engine.call_count, 2)
+        app.grants.grant(
+            self.admin,
+            self.draft.agent_id,
+            user.principal_kind,
+            user.principal_id,
+            frozenset({AgentAction.DEBUG, AgentAction.READ_OWN_HISTORY}),
+        )
+        receive(payload(replace(self.message, event_id="user")))
+        (own,) = app.history.list_sessions(user).sessions
+        self.assertNotEqual(own.session_id, original.session_id)
+        app.mappings.change(self.admin, self.instance, self.message.external_id, "user", "tester")
+        app.grants.change_debug(self.admin, self.draft.agent_id, self.tester, enabled=False)
+        receive(payload(replace(self.message, event_id="revoked")))
+        self.assertEqual(self.engine.call_count, 3)
+        app.mappings.change(self.admin, self.instance, self.message.external_id, "tester", "user")
+        receive(payload(replace(self.message, event_id="user-follow")))
+        self.assertEqual(self.engine.call_count, 4)
+        self.assertEqual(
+            [s.session_id for s in app.history.list_sessions(user).sessions], [own.session_id]
+        )
+        audit = app.storage.query_audit(login(app, "auditor"))
+        self.assertTrue(any(e.action == "channel.access" and e.decision == "deny" for e in audit))
+
     def test_send_failure_is_audited_without_resend_or_false_success(self) -> None:
         self.response.status = 503
         receive = self.sockets["app-X"].receive
@@ -277,6 +323,109 @@ class FeishuChatTests(unittest.TestCase):
         audit = app.storage.query_audit(login(app, "auditor"))
         denials = [e for e in audit if e.action == "channel.access" and e.decision == "deny"]
         self.assertEqual(len({e.request_id for e in denials}), 2)
+
+    def test_two_instances_isolate_mapping_sessions_and_lifecycle(self) -> None:
+        app = self.app
+        y = self.enable("app-Y")
+        app.mappings.unbind(self.admin, y, self.message.external_id)
+        x_socket, y_socket = self.sockets["app-X"], self.sockets["app-Y"]
+        other = replace(self.message, application_id="app-Y")
+        y_socket.receive(payload(other))
+        self.assertEqual(self.engine.call_count, 0)
+        app.mappings.bind(self.admin, y, self.message.external_id, "tester")
+        x_socket.receive(payload(self.message))
+        (x_session,) = app.history.list_sessions(self.tester).sessions
+        y_socket.receive(payload(other))
+        x_socket.receive(payload(self.message))
+        y_socket.receive(payload(other))
+        self.assertEqual(self.engine.call_count, 2)
+        self.assertEqual(
+            [entry[0] for entry in self.sent], ["Bearer token-app-X", "Bearer token-app-Y"]
+        )
+        sessions = app.history.list_sessions(self.tester).sessions
+        self.assertEqual(len({session.session_id for session in sessions}), 2)
+        (y_session,) = [s for s in sessions if s.session_id != x_session.session_id]
+        y_messages = app.history.list_messages(y_session.session_id, self.tester)
+        app.channels.update(self.admin, self.instance, revision=2, enabled=False)
+        self.assertTrue(x_socket.stopped)
+        self.assertFalse(y_socket.stopped)
+        x_socket.receive(payload(replace(self.message, event_id="late")))
+        y_socket.receive(payload(replace(other, event_id="follow")))
+        self.assertEqual(self.engine.call_count, 3)
+        self.assertEqual(
+            len(app.history.list_messages(y_session.session_id, self.tester)), len(y_messages) + 2
+        )
+        self.assertEqual(len(app.history.list_sessions(self.tester).sessions), 2)
+        self.assertIs(self.sockets["app-Y"], y_socket)
+        self.assertEqual(self.sent[-1][0], "Bearer token-app-Y")
+        view = app.channels.update(self.admin, self.instance, revision=3, enabled=True)
+        self.assertEqual(view.status, "connecting")
+        self.tasks.pop(0).run()
+        self.assertIs(self.sockets["app-Y"], y_socket)
+        self.sockets["app-X"].receive(payload(self.message))
+        self.assertEqual(self.engine.call_count, 3)
+        self.sockets["app-X"].receive(payload(replace(self.message, event_id="follow")))
+        self.assertEqual(self.engine.call_count, 4)
+        self.assertEqual(self.sent[-1][0], "Bearer token-app-X")
+
+    def test_rotation_failure_and_rebinding_leave_other_instance_connected(self) -> None:
+        app = self.app
+        y = self.enable("app-Y")
+        y_socket = self.sockets["app-Y"]
+        old = self.sockets["app-X"]
+        old.receive(payload(self.message))
+        (original,) = app.history.list_sessions(self.tester).sessions
+        other_message = replace(self.message, application_id="app-Y")
+        y_socket.receive(payload(other_message))
+        (y_session,) = [
+            s
+            for s in app.history.list_sessions(self.tester).sessions
+            if s.session_id != original.session_id
+        ]
+        y_messages = app.history.list_messages(y_session.session_id, self.tester)
+        app.channels.update(
+            self.admin, self.instance, revision=2, credentials={"app_secret": "rotated"}
+        )
+        self.fail_connect = True
+        self.tasks.pop(0).run()
+        self.fail_connect = False
+        self.assertEqual(app.channels.get(self.admin, self.instance).status, "failed")
+        self.assertFalse(y_socket.stopped)
+        y_socket.receive(payload(replace(other_message, event_id="during-failure")))
+        self.assertEqual(self.sent[-1][0], "Bearer token-app-Y")
+        self.assertEqual(
+            len(app.history.list_messages(y_session.session_id, self.tester)), len(y_messages) + 2
+        )
+        self.assertEqual(len(app.history.list_sessions(self.tester).sessions), 2)
+        self.assertIs(self.sockets["app-Y"], y_socket)
+        app.channels.update(
+            self.admin, self.instance, revision=3, credentials={"app_secret": "synthetic-app-X"}
+        )
+        self.tasks.pop(0).run()
+        other = app.create_agent("其他助手", login(app, "developer"))
+        other = app.save_draft(
+            other,
+            {"instructions": "汇总", "engine": "report", "resources": (("report", 1),)},
+            login(app, "developer"),
+        )
+        app.grants.grant(
+            self.admin,
+            other.agent_id,
+            self.tester.principal_kind,
+            self.tester.principal_id,
+            frozenset({AgentAction.DEBUG, AgentAction.READ_OWN_HISTORY}),
+        )
+        app.bots.bind(self.admin, self.instance, other.agent_id, other.version)
+        self.sockets["app-X"].receive(payload(replace(self.message, event_id="new-target")))
+        self.assertEqual(self.engine.call_count, 3)
+        self.sockets["app-X"].receive(
+            payload(replace(self.message, event_id="new-chat", chat_id="other-chat"))
+        )
+        sessions = app.history.list_sessions(self.tester).sessions
+        self.assertEqual(len(sessions), 3)
+        self.assertIn(original.session_id, {session.session_id for session in sessions})
+        self.assertEqual(app.channels.get(self.admin, y).status, "connected")
+        self.assertIs(self.sockets["app-Y"], y_socket)
 
     def test_disabled_or_unbound_or_revoked_during_execution_cannot_deliver(self) -> None:
         app = self.app

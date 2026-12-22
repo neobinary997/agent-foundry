@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { agentSearch, modelSearch, resolvePage, visiblePages } from '../src/navigation.ts';
+import { agentSearch, historySearch, selectHistory, selectRun, modelSearch, resolvePage, visiblePages } from '../src/navigation.ts';
 
 const accounts = ['admin', 'developer', 'tester', 'user', 'auditor'];
 
@@ -8,8 +8,8 @@ for (const account of accounts) {
   test(`${account} sees only delivered sidebar entries`, () => {
     const pages = visiblePages(account);
     const paths = account === 'admin'
-      ? ['/', '/agents', '/models', '/channel-instances', '/channels', '/audit']
-      : account === 'developer' ? ['/', '/agents'] : account === 'auditor' ? ['/', '/audit'] : ['/'];
+      ? ['/', '/agents', '/models', '/channel-instances', '/channels', '/sessions', '/runs', '/audit']
+      : account === 'developer' ? ['/', '/agents', '/sessions', '/runs'] : account === 'auditor' ? ['/', '/audit'] : account === 'user' ? ['/', '/sessions', '/runs'] : ['/'];
     assert.deepEqual(pages.map(page => page.path), paths);
     assert.equal(pages[0].title, '工作台');
     if (account === 'admin') {
@@ -74,4 +74,27 @@ test('audit is restricted to administrators and auditors', () => {
   for (const account of accounts) {
     assert.equal(resolvePage('/audit', account, true)?.title, ['admin', 'auditor'].includes(account) ? '审计日志' : undefined);
   }
+});
+
+test('history access and stable execution links', () => {
+  for (const account of accounts) {
+    const allowed = ['admin', 'developer', 'user'].includes(account);
+    assert.equal(!!resolvePage('/sessions', account, false), allowed);
+    assert.equal(!!resolvePage('/runs', account, false, false, true), account !== 'auditor');
+  }
+  assert.deepEqual(historySearch({}), {});
+  assert.deepEqual(historySearch({ session_id: 's', run_id: 'r' }), { session_id: 's', run_id: 'r' });
+  assert.deepEqual(historySearch({ run_id: 'r' }), { session_id: '', run_id: 'r' });
+  assert.deepEqual(historySearch({ session_id: 3 }), { session_id: '' });
+});
+
+test('history selections never fall back when an ID is supplied', () => {
+  const sessions = [{ session_id: 'new' }, { session_id: 'old' }];
+  const runs = [{ run_id: 'first' }, { run_id: 'last' }];
+  assert.equal(selectHistory(sessions)?.session_id, 'new');
+  assert.equal(selectHistory(sessions, 'old')?.session_id, 'old');
+  assert.equal(selectHistory(sessions, 'foreign'), undefined);
+  assert.equal(selectRun(runs)?.run_id, 'last');
+  assert.equal(selectRun(runs, 'first')?.run_id, 'first');
+  assert.equal(selectRun(runs, 'foreign'), undefined);
 });

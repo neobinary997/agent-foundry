@@ -13,6 +13,7 @@ from fastapi.security import APIKeyCookie
 from agent_foundry.applications.audit import AuditQueryService
 from agent_foundry.applications.debug import DebugService
 from agent_foundry.applications.drafts import DraftManagement
+from agent_foundry.applications.history import HistoryQueryService
 from agent_foundry.applications.models import ModelManagement, ProviderRevision
 from agent_foundry.channels.adapters import ChannelFailure, ChannelRegistry
 from agent_foundry.channels.identity import (
@@ -42,6 +43,7 @@ from .schemas import (
     CreateAgent,
     CreatedAgent,
     CreateInstance,
+    DebugCatalog,
     DebugRequest,
     DebugResponse,
     DraftKey,
@@ -51,8 +53,15 @@ from .schemas import (
     EmployeeMapping,
     EngineOption,
     Error,
+    EventPage,
+    EventQuery,
     GrantDirectory,
     GrantQuery,
+    HistoryCursor,
+    HistoryEvent,
+    HistoryMessage,
+    HistoryPage,
+    HistoryRun,
     InstanceCatalog,
     InstanceInfo,
     InstanceQuery,
@@ -73,6 +82,10 @@ from .schemas import (
     SaveModel,
     SelectedMapping,
     Session,
+    SessionDetail,
+    SessionKey,
+    SessionQuery,
+    SessionSummary,
     SetInstanceEnabled,
     TargetEmployee,
     TargetReview,
@@ -119,6 +132,8 @@ class BotManager(Protocol):
 
 
 class GrantManager(Protocol):
+    def can_read_own_history(self, context: CallContext) -> bool: ...
+
     def review_employee(
         self, context: CallContext, agent_id: str, employee: CallContext
     ) -> tuple[frozenset[AgentAction], bool]: ...
@@ -187,6 +202,9 @@ class WebApplication(ChannelHost, Protocol):
 
     @property
     def debug(self) -> DebugService: ...
+
+    @property
+    def history_query(self) -> HistoryQueryService: ...
 
     @property
     def models(self) -> ModelManagement: ...
@@ -844,11 +862,12 @@ def revoke_agent_debug(body: ChangeGrant, web: Web, context: CurrentUser) -> Gra
 @router.get(
     "/agents/debuggable",
     operation_id="listDebuggableAgents",
-    summary="仅列出当前员工可试调的 Agent 名称、标识和草稿版本",
+    summary="列出当前员工可试调的 Agent 及本人历史入口权限",
     responses={401: _unauthorized, 403: _forbidden, 500: _management_errors[500]},
 )
-def list_debuggable_agents(web: Web, context: CurrentUser) -> AgentCatalog:
-    return AgentCatalog(
+def list_debuggable_agents(web: Web, context: CurrentUser) -> DebugCatalog:
+    return DebugCatalog(
+        can_read_history=web.host.grants.can_read_own_history(context),
         request_id=context.request_id,
         agents=tuple(
             AgentSummary(agent_id=key, name=name, versions=versions)
@@ -925,6 +944,78 @@ def query_audit(body: AuditQuery, web: Web, context: CurrentUser) -> AuditPage:
             AuditEntry.model_validate(event, from_attributes=True) for event in page.records
         ),
         next_before=page.next_before,
+    )
+
+
+_history_errors: dict[int | str, dict[str, object]] = {
+    **_post_errors,
+    401: _unauthorized,
+    500: _management_errors[500],
+}
+
+
+@router.post(
+    "/history/sessions",
+    operation_id="listHistorySessions",
+    summary="按最近提交倒序分页查询本人获准的会话，每页 20 条",
+    responses=_history_errors,
+)
+def history_sessions(body: SessionQuery, web: Web, context: CurrentUser) -> HistoryPage:
+    cursor = body.cursor
+    if cursor and cursor.before > cursor.snapshot:
+        raise HTTPException(400)
+    page = web.host.history_query.sessions(
+        context, (cursor.snapshot, cursor.before) if cursor else None
+    )
+    return HistoryPage(
+        request_id=context.request_id,
+        sessions=tuple(
+            SessionSummary.model_validate(item, from_attributes=True) for item in page.sessions
+        ),
+        next_cursor=HistoryCursor.model_validate(page.next_cursor, from_attributes=True)
+        if page.next_cursor
+        else None,
+    )
+
+
+@router.post(
+    "/history/detail",
+    operation_id="getSessionDetail",
+    summary="查询获准会话的执行和消息，按序号每页读取 20 条消息",
+    responses=_history_errors,
+)
+def session_detail(body: SessionKey, web: Web, context: CurrentUser) -> SessionDetail:
+    detail = web.host.history_query.detail(
+        context, body.session_id, body.after_sequence, include_messages=body.include_messages
+    )
+    session = detail.runs[0]
+    return SessionDetail(
+        request_id=context.request_id,
+        session_id=body.session_id,
+        agent_id=session.agent_id,
+        version=session.version,
+        messages=tuple(
+            HistoryMessage.model_validate(item, from_attributes=True) for item in detail.messages
+        ),
+        next_after=detail.next_after,
+        runs=tuple(
+            HistoryRun.model_validate(record.run, from_attributes=True) for record in detail.runs
+        ),
+    )
+
+
+@router.post(
+    "/history/events",
+    operation_id="listRunEvents",
+    summary="按序号分页查询获准执行的事件，每页 50 条，不含流式正文",
+    responses=_history_errors,
+)
+def run_events(body: EventQuery, web: Web, context: CurrentUser) -> EventPage:
+    events, next_after = web.host.history_query.events(context, body.run_id, body.after_sequence)
+    return EventPage(
+        request_id=context.request_id,
+        events=tuple(HistoryEvent.model_validate(item, from_attributes=True) for item in events),
+        next_after=next_after,
     )
 
 

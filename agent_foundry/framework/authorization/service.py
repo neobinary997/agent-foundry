@@ -51,6 +51,17 @@ class GrantService:
         with self._storage.transaction() as tx:
             return tx.grants.get_grant(key, at=self._clock())
 
+    def can_read_own_history(self, context: CallContext) -> bool:
+        """只决定导航可见性，具体会话仍按当前授权和归属读取。"""
+        action = AgentAction.READ_OWN_HISTORY
+        if action.covers_all_agents(context):
+            return True
+        with self._storage.transaction() as tx:
+            return any(
+                has_agent_action(tx.grants, context, agent.agent_id, action)
+                for agent in tx.agents.list_agents()
+            )
+
     def review_actions(
         self, context: CallContext, agent_id: str, employee: CallContext
     ) -> frozenset[AgentAction]:

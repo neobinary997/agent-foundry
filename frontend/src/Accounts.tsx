@@ -8,7 +8,7 @@ import { RequestError } from './RequestError';
 import { Button } from '@base-ui/react/button';
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react';
 import {
-  ArrowRight01Icon, Audit01Icon, CodeIcon, Database01Icon, Exchange01Icon, Loading03Icon,
+  ArrowRight01Icon, Audit01Icon, Clock01Icon, CodeIcon, Database01Icon, Exchange01Icon, File01Icon, Loading03Icon,
   Refresh01Icon, Robot01Icon, ShieldUserIcon, TestTube01Icon, User02Icon,
 } from '@hugeicons/core-free-icons';
 import { Link } from '@tanstack/react-router';
@@ -153,12 +153,14 @@ export function Workbench({ account, refreshSession }: {
 }) {
   const access = useDebugAccess();
   const manage = account === 'admin' || account === 'developer';
-  const pages = visiblePages(account, access.agents.length > 0);
+  const pages = visiblePages(account, access.agents.length > 0, access.history);
   const shortcuts = [
     { path: '/agents', icon: CodeIcon, tone: 'developer', description: manage ? '创建 Agent，编辑草稿和查看版本' : '试调已获授权的 Agent 版本' },
     { path: '/models', icon: Database01Icon, tone: 'tester', description: '配置模型服务和测试连接' },
     { path: '/channel-instances', icon: Robot01Icon, tone: 'admin', description: '管理机器人、连接和调试目标' },
     { path: '/channels', icon: Exchange01Icon, tone: 'tester', description: '为飞书用户关联内部员工' },
+    { path: '/sessions', icon: File01Icon, tone: 'developer', description: '按会话查看本人消息和草稿版本' },
+    { path: '/runs', icon: Clock01Icon, tone: 'tester', description: '核对每轮请求、事件和执行状态' },
     { path: '/audit', icon: Audit01Icon, tone: 'auditor', description: '查询授权决定和操作结果' },
   ] as const;
   return <div className="workbench">
