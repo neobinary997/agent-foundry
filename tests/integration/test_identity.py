@@ -1,7 +1,15 @@
+import json
 import unittest
 from dataclasses import FrozenInstanceError
 
-from agent_foundry.channels import IdentityRejected, MockIdentitySource, TrustedIdentity, dispatch
+from agent_foundry.channels import (
+    ExternalIdentity,
+    IdentityRejected,
+    MockIdentitySource,
+    TrustedIdentity,
+    dispatch,
+)
+from agent_foundry.channels.mock_identity import Account
 from agent_foundry.framework.authorization import CallContext, PrincipalKind
 
 
@@ -19,6 +27,53 @@ def reject_if_called(_context: CallContext, _message: dict[str, object]) -> None
 
 
 class IdentityTests(unittest.TestCase):
+    def test_external_identity_requires_complete_fields_and_an_audit_safe_channel(self) -> None:
+        sender = ExternalIdentity("custom_im", "app", "sender")
+        with self.assertRaises(FrozenInstanceError):
+            type(sender).__setattr__(sender, "external_id", "admin")
+        for fields in (
+            ("", "app", "sender"),
+            ("custom im", "app", "sender"),
+            ("custom/im", "app", "sender"),
+            ("web", "", "sender"),
+            ("web", " app", "sender"),
+            ("web", "app", " "),
+            ("web", "app", "sender "),
+        ):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                ExternalIdentity(*fields)
+
+    def test_invalid_or_conflicting_bindings_fail_at_startup(self) -> None:
+        sender = ExternalIdentity("custom_im", "app", "sender")
+        for bindings in (
+            [(sender, Account.TESTER), (sender, Account.ADMIN)],
+            [(sender, json.loads('"unknown"'))],
+            [(json.loads("null"), Account.ADMIN)],
+            json.loads('[["incomplete"]]'),
+        ):
+            with self.subTest(bindings=bindings), self.assertRaises(ValueError):
+                MockIdentitySource(bindings=bindings)
+        with self.assertRaises(ValueError):
+            MockIdentitySource({}, bindings=[(sender, Account.ADMIN)])
+
+    def test_only_the_complete_bound_identity_reaches_application(self) -> None:
+        sender = ExternalIdentity("custom_im", "app", "sender")
+        source = MockIdentitySource(bindings=[(sender, Account.TESTER)])
+        message: dict[str, object] = {"external_id": "sender", "principal_id": "admin"}
+        self.assertEqual(dispatch(source, sender, message, application).principal_id, "tester")
+        for identities, host in (
+            (source, ExternalIdentity("other", "app", "sender")),
+            (source, ExternalIdentity("custom_im", "other", "sender")),
+            (source, ExternalIdentity("custom_im", "app", "admin")),
+            (source, {"channel": "custom_im", "application_id": "app"}),
+            (MockIdentitySource(), sender),
+            (MockIdentitySource({}), "admin"),
+            (MockIdentitySource({}), sender),
+        ):
+            with self.subTest(host=host), self.assertRaises(IdentityRejected) as failure:
+                dispatch(identities, host, message, reject_if_called)
+            self.assertEqual(failure.exception.reason, "unauthenticated")
+
     def test_unauthenticated_requests_cannot_reach_application(self) -> None:
         source = MockIdentitySource({})
         message: dict[str, object] = {"principal_id": "admin", "request_id": "supplied"}

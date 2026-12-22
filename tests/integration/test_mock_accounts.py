@@ -5,7 +5,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from agent_foundry.bootstrap import StorageBackend, start
-from agent_foundry.channels import MockIdentitySource
+from agent_foundry.channels import ExternalIdentity, MockIdentitySource, resolve_call_context
+from agent_foundry.channels.mock_identity import Account
 from agent_foundry.framework.authorization import AgentAction
 from tests.contracts.provider_contract import CONFIG
 from tests.mock_accounts import configure_agent, grant_tester, login
@@ -16,7 +17,8 @@ class EmployeeTests(unittest.IsolatedAsyncioTestCase):
         for backend in (StorageBackend.MEMORY, StorageBackend.SQLITE):
             with self.subTest(backend=backend), TemporaryDirectory() as root:
                 path = Path(root) / "test.sqlite" if backend == StorageBackend.SQLITE else None
-                source = MockIdentitySource()
+                sender = ExternalIdentity("feishu", "bot", "ou_test")
+                source = MockIdentitySource(bindings=[(sender, Account.TESTER)])
                 with closing(start(backend, sqlite_path=path, identity_source=source)) as app:
                     admin, developer, tester, user, auditor = (
                         login(app, name)
@@ -62,11 +64,13 @@ class EmployeeTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(app.list_agents(user), ())
                     with self.assertRaisesRegex(LookupError, "无正式版本"):
                         app.get_agent(draft.agent_id, user)
+                    mobile = resolve_call_context(app.identity_source, sender)
+                    with self.assertRaises(PermissionError):
+                        app.get_draft_agent(draft, mobile)
                     grant_tester(app, draft.agent_id)
                     other = app.create_agent("另一个", admin)
                     with self.assertRaises(PermissionError):
                         app.get_draft_agent(other, tester)
-                    mobile = login(app, "feishu:tester")
                     self.assertEqual(app.get_draft_agent(draft, mobile).agent_id, draft.agent_id)
                     app.grants.revoke(
                         admin, draft.agent_id, tester.principal_kind, tester.principal_id

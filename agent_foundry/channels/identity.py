@@ -1,9 +1,32 @@
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, Protocol
 from uuid import uuid4
 
 from agent_foundry.framework.authorization import CallContext, PrincipalKind
+
+
+def validate_channel(channel: str) -> None:
+    """校验宿主配置的渠道名，字符范围与审计目标标识一致。"""
+    if not isinstance(channel, str) or not re.fullmatch(r"[a-zA-Z0-9_.:-]+", channel):
+        raise ValueError("无效的渠道标识")
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalIdentity:
+    """由渠道适配器在认证成功后构造，三个字段均参与精确匹配。"""
+
+    channel: str
+    application_id: str
+    external_id: str
+
+    def __post_init__(self) -> None:
+        validate_channel(self.channel)
+        if not CallContext.valid_identity_field(self.application_id):
+            raise ValueError("无效的应用标识")
+        if not CallContext.valid_identity_field(self.external_id):
+            raise ValueError("无效的外部用户标识")
 
 
 @dataclass(frozen=True, slots=True)

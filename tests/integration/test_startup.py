@@ -1,7 +1,13 @@
 import unittest
 
 from agent_foundry.bootstrap import StorageBackend, start
-from agent_foundry.channels import IdentityRejected, MockIdentitySource, TrustedIdentity
+from agent_foundry.channels import (
+    ExternalIdentity,
+    IdentityRejected,
+    MockIdentitySource,
+    TrustedIdentity,
+)
+from agent_foundry.channels.mock_identity import Account
 from agent_foundry.framework.audit import AuditAction, AuditDecision, AuditEvent, AuditReason
 from agent_foundry.framework.authorization import CallContext, PrincipalKind
 from agent_foundry.runtimes.simulated import SimulatedRuntime
@@ -17,15 +23,29 @@ class ReportHost:
 
 class StartupTests(unittest.TestCase):
     def test_mock_accounts_are_stable_across_channels_and_ignore_message_claims(self) -> None:
-        app = start(StorageBackend.MEMORY, identity_source=MockIdentitySource())
+        bindings = [
+            (ExternalIdentity("web", "console", account.value), account) for account in Account
+        ]
+        bindings.extend(
+            (ExternalIdentity("feishu", "bot", f"ou_{account}"), account) for account in Account
+        )
+        source = MockIdentitySource(bindings=bindings)
+        bindings.clear()
+        app = start(StorageBackend.MEMORY, identity_source=source)
         self.addCleanup(app.close)
         spoofed = {"principal_id": "admin", "permissions": ["audit.read"], "scope": "other"}
         for account in ("admin", "developer", "tester", "user", "auditor"):
             callers = [
                 app.dispatch(host, spoofed, lambda ctx, _: ctx)
-                for host in (account, f"web:{account}", f"feishu:{account}")
+                for host in (
+                    account,
+                    f"web:{account}",
+                    f"feishu:{account}",
+                    ExternalIdentity("web", "console", account),
+                    ExternalIdentity("feishu", "bot", f"ou_{account}"),
+                )
             ]
-            self.assertEqual(len({c.request_id for c in callers}), 3)
+            self.assertEqual(len({c.request_id for c in callers}), 5)
             self.assertEqual(
                 {(c.principal_kind, c.principal_id, c.scope) for c in callers},
                 {(PrincipalKind.USER, account, "development")},
