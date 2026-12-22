@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import uuid4
 
 from agent_foundry.framework.authorization import CallContext, PrincipalKind
@@ -18,6 +18,22 @@ class IdentitySource[Host](Protocol):
     def identify(self, host_context: Host, /) -> TrustedIdentity | None:
         """从可信宿主核验主体、范围和权限，验证失败时返回 None。"""
         ...
+
+
+type DenialReason = Literal["unauthenticated", "invalid_input", "permission_denied"]
+
+
+class ChannelHost(Protocol):
+    @property
+    def identity_source(self) -> IdentitySource[object]: ...
+
+    def record_channel_denial(
+        self,
+        channel: Literal["web", "feishu"],
+        request_id: str,
+        reason: DenialReason,
+        context: CallContext | None = None,
+    ) -> None: ...
 
 
 class IdentityRejected(PermissionError):

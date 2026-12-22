@@ -1,12 +1,22 @@
 from collections.abc import Mapping
+from enum import StrEnum
 
 from agent_foundry.framework.authorization import PrincipalKind
 
 from .identity import TrustedIdentity
 
+
+class Account(StrEnum):
+    ADMIN = "admin"
+    DEVELOPER = "developer"
+    TESTER = "tester"
+    USER = "user"
+    AUDITOR = "auditor"
+
+
 # 岗位权限随账号固定。tester 对指定 Agent 的动作由授权服务管理。
-_PERMISSIONS: dict[str, frozenset[str]] = {
-    "admin": frozenset(
+_PERMISSIONS: dict[Account, frozenset[str]] = {
+    Account.ADMIN: frozenset(
         {
             "agent.create",
             "resource.manage",
@@ -19,13 +29,15 @@ _PERMISSIONS: dict[str, frozenset[str]] = {
             "session.manage_all",
         }
     ),
-    "developer": frozenset(
+    Account.DEVELOPER: frozenset(
         {"agent.create", "agent.edit.all", "agent.debug.all", "history.read_own.all"}
     ),
-    "tester": frozenset(),
-    "user": frozenset({"agent.invoke.all", "history.read_own.all"}),
-    "auditor": frozenset({"audit.read"}),
+    Account.TESTER: frozenset(),
+    Account.USER: frozenset({"agent.invoke.all", "history.read_own.all"}),
+    Account.AUDITOR: frozenset({"audit.read"}),
 }
+DEVELOPMENT_ACCOUNTS = tuple(_PERMISSIONS)
+DEVELOPMENT_SCOPE = "development"
 
 
 class MockIdentitySource:
@@ -37,7 +49,9 @@ class MockIdentitySource:
             return
         self._identities = {}
         for account, permissions in _PERMISSIONS.items():
-            employee = TrustedIdentity(PrincipalKind.USER, account, "development", permissions)
+            employee = TrustedIdentity(
+                PrincipalKind.USER, account.value, DEVELOPMENT_SCOPE, permissions
+            )
             for prefix in ("", "web:", "feishu:"):
                 self._identities[prefix + account] = employee
 

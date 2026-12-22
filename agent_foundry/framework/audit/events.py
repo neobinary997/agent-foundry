@@ -13,6 +13,7 @@ from agent_foundry.framework.authorization import (
 
 
 class AuditAction(StrEnum):
+    CHANNEL_ACCESS = "channel.access"
     AGENT_GRANT = "agent.grant"
     AGENT_REVOKE = "agent.revoke"
     AGENT_CREATE = "agent.create"
@@ -47,6 +48,7 @@ class AuditResult(StrEnum):
 
 
 class AuditReason(StrEnum):
+    UNAUTHENTICATED = "unauthenticated"
     PERMISSION_DENIED = "permission_denied"
     QUEUE_CLOSED = "queue_closed"
     CANCELLED = "cancelled"

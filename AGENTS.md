@@ -26,6 +26,15 @@
 - 在仓库根目录使用 Python 3.12+ 和 uv。用 `uv sync` 同步环境、`uv run` 执行命令、`uv add` 添加依赖。新增依赖前说明必要性。
 - 产品代码显式标注类型，保持 mypy 严格检查。按[架构第 1.4 节](docs/architecture.md#14-模块依赖与代码组织)检查导入方向，随功能建立目录和契约。
 
+## 前后端协作
+
+所有涉及 Web 前后端交互的任务，先确定 HTTP 接口契约，再并行开发。
+
+1. **定义契约。** 先核对已有接口。新增或变更接口时，在 [FastAPI 路由](agent_foundry/channels/http/routes.py)和 [Pydantic 模型](agent_foundry/channels/http/schemas.py)中明确请求方法、路径、参数、鉴权要求、成功响应、错误结构和状态码。
+2. **同步契约。** 在仓库根目录运行 `make api`，从后端定义生成 [OpenAPI 契约](agent_foundry/channels/http/openapi.json)，再生成[前端类型](frontend/src/api.d.ts)。核对差异，将两份生成文件随接口定义一同交付，禁止手改。开发中若契约变化，先重新生成并同步给双方。
+3. **并行实现。** 契约确定后，后端按契约实现业务逻辑和接口测试，前端在 `frontend/` 引用生成类型开发页面和请求逻辑。前端可用符合契约的合成响应先行验证，无需等待后端实现完成。
+4. **联调验收。** 在根目录运行 `make check`，在 `frontend/` 依次运行 `bun run api --check` 和 `bun run build`。用实际开发接口联调本次任务的成功和关键失败路径，合成响应不能代替联调。
+
 ## 测试与审查
 
 - 按验收条件逐项实施 TDD。先通过公共接口写出能复现缺口的失败测试，再做最小实现，测试通过后重构。多种实现复用同一组契约测试。

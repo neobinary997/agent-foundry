@@ -1,0 +1,147 @@
+@import "tailwindcss";
+@import "./theme.css";
+
+@theme inline {
+  --color-muted-foreground: var(--muted-foreground);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+#root {
+  display: flex;
+  min-height: 100dvh;
+  flex-direction: column;
+  background:
+    radial-gradient(ellipse at 50% 40%, color-mix(in oklch, var(--saas-ui-glow) 9%, transparent), transparent 64%),
+    color-mix(in oklch, var(--background) 60%, var(--muted));
+}
+
+button {
+  cursor: pointer;
+  transition: background-color 140ms, border-color 140ms, color 140ms;
+}
+button:disabled { cursor: wait; }
+button:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+button:active:not(:disabled) { transform: translateY(1px); }
+
+.environment, .status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--primary);
+  background: var(--accent);
+}
+.dark .environment { color: var(--ring); }
+.status { color: light-dark(#087852, #71dbb2); background: light-dark(#e4f7ef, #153b30); }
+.status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 100%;
+  background: currentColor;
+}
+
+.theme, .action, .account, .skeleton {
+  display: flex;
+  align-items: center;
+  border-radius: 12px;
+}
+.theme, .action {
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  border: 1px solid var(--border);
+  padding: 4px 12px;
+  font-weight: 500;
+}
+.theme { width: 36px; height: 36px; padding: 0; background: var(--card); }
+.theme:hover, .action:hover { background: var(--muted); }
+.primary { background: var(--primary); color: var(--primary-foreground); border-color: transparent; }
+.primary:hover { background: color-mix(in oklch, var(--primary) 90%, black); }
+
+.panel {
+  padding: 32px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: 20px;
+  box-shadow: 0 4px 24px rgb(0 0 0 / 3%);
+}
+h1 { font-size: 22px; font-weight: 600; letter-spacing: -.025em; }
+.account, .skeleton {
+  min-height: 72px;
+  gap: 12px;
+  text-align: left;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+}
+.skeleton { background: var(--muted); }
+.account:hover:not(:disabled), .account:focus-visible {
+  background: var(--accent);
+  border-color: color-mix(in oklch, var(--ring) 45%, var(--border));
+}
+.arrow, .spinner { margin-left: auto; flex-shrink: 0; color: var(--muted-foreground); }
+.account:hover .arrow { color: var(--ring); }
+.description, code, dt { font-size: 13px; color: var(--muted-foreground); }
+code { font-size: 12px; overflow-wrap: anywhere; }
+.description { display: block; margin-top: 2px; }
+.role-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  flex-shrink: 0;
+  background: color-mix(in oklch, currentColor 11%, transparent);
+}
+.admin { color: light-dark(#0967bf, #7abbff); }
+.developer { color: light-dark(#7046c5, #bb9af8); }
+.tester { color: light-dark(#08765f, #77ddc2); }
+.user { color: light-dark(#a55b09, #f3b86c); }
+.auditor { color: light-dark(#51637c, #b1c2dc); }
+dt { margin: 16px 0 4px; }
+dd code { color: var(--foreground); font-size: 13px; }
+[role="alert"] {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  color: light-dark(#a12525, #ffa7a7);
+}
+@media (max-width: 540px) {
+  .panel { padding: 20px; }
+  .account { gap: 10px; padding: 12px; }
+  .description { font-size: 12px; }
+}
+@media (pointer: coarse), (max-width: 540px) {
+  .action, .theme { min-height: 44px; }
+  .theme { width: 44px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .spinner { animation: spin 800ms linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+}
+@media (prefers-reduced-motion: reduce) {
+  button:active:not(:disabled) { transform: none; }
+}
+
+nav a {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 8px;
+  color: var(--muted-foreground);
+  transition: background-color 140ms;
+}
+nav a:hover { background: var(--muted); }
+nav a[data-status="active"] { color: var(--foreground); background: var(--accent); font-weight: 500; }
+nav a:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+@media (pointer: coarse), (max-width: 540px) {
+  nav a { min-height: 44px; }
+}

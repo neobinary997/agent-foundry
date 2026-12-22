@@ -1,0 +1,13 @@
+import createClient from 'openapi-fetch';
+import type { components, paths } from './api';
+
+export type Account = components['schemas']['Account'];
+export type Session = components['schemas']['Session'];
+
+const client = createClient<paths>();
+
+export const sessionApi = {
+  current: () => client.GET('/api/session'),
+  login: (account: Account) => client.POST('/api/login', { body: { account } }),
+  logout: () => client.POST('/api/logout', { body: {} }),
+};

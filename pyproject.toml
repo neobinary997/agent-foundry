@@ -4,11 +4,20 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
     "claude-agent-sdk>=0.2.200",
+    "cryptography>=51.0.1",
+    "fastapi>=0.168.4",
     "openai-codex>=0.179.0",
+    "pydantic>=2.14.4",
+    "uvicorn>=0.58.0",
 ]
 
 [dependency-groups]
-dev = ["mypy>=1.15", "ruff>=0.11"]
+dev = [
+    "jsonschema>=4.26.0",
+    "mypy>=1.15",
+    "ruff>=0.11",
+    "types-jsonschema>=4.26.0.20261220",
+]
 
 [tool.mypy]
 strict = true
