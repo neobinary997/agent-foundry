@@ -28,7 +28,7 @@
 
 各阶段沿用[固定开发账号](architecture.md#mock-identity)。同一员工跨端共用身份，后续阶段的材料区域、评测和发布范围仅表示业务边界。
 
-**P2 高优先级。** Web 登录（#207）和飞书验签（#208）完成后，先落实[统一身份映射契约](architecture.md#external-identity)（[#238](https://github.com/neobinary997/agent-foundry/issues/238)），再并行迁移 [Web](https://github.com/neobinary997/agent-foundry/issues/239)、[飞书](https://github.com/neobinary997/agent-foundry/issues/240)和[渠道拒绝审计](https://github.com/neobinary997/agent-foundry/issues/241)。最后按 [P2-4a](acceptance/p2.md#p2-4) [验证新增渠道及身份隔离，移除旧前缀](https://github.com/neobinary997/agent-foundry/issues/242)。飞书收发装配（#227）和后台身份复查（#231）复用同一身份源。
+**P2 高优先级。** Web 登录（#207）和飞书验签（#208）完成后，先落实[统一身份映射契约](architecture.md#external-identity)（[#238](https://github.com/neobinary997/agent-foundry/issues/238)），再并行迁移 [Web](https://github.com/neobinary997/agent-foundry/issues/239)、[飞书](https://github.com/neobinary997/agent-foundry/issues/240)和[渠道拒绝审计](https://github.com/neobinary997/agent-foundry/issues/241)。最后按 [P2-4a](acceptance/p2.md#p2-4) [验证新增渠道及身份隔离，移除旧前缀](https://github.com/neobinary997/agent-foundry/issues/242)。[飞书收发装配](https://github.com/neobinary997/agent-foundry/issues/227)优先接入官方 SDK 的 WebSocket 长连接，Webhook 可选。两种方式与后台身份复查（#231）复用同一身份源。
 
 1. **拆分任务。** Issue 引用架构条款和手册编号，列出交付行为、关键反例及直接依赖。按 GitHub 的 `Blocked by` 核实前置成果。P1～P4 不将 P5 项设为前置。原 P1 的 #193、#198 随 P5-A 启动，#197 直接依赖 #192 验证基本禁留。
 2. **固定范围。** P1～P4 只验手册正文列出的核心场景和本阶段回归。使用合成材料、公共入口和可控故障。拒绝场景确认原因、必要审计及无禁止的副作用。仅对明确要求的角色、后端或引擎分别验证，不自行扩展组合。P5-A 按[任务清单](acceptance/p5.md#p5-a)补齐能力与测试，P5-B 按原场景编号逐项展开全部适用变体。
