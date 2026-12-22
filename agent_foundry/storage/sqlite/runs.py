@@ -78,6 +78,17 @@ class SQLiteRuns:
         self._started: dict[str, str] = {}
         self._releases: set[str] = set()
 
+    def recoverable_runs(self) -> tuple[Run, ...]:
+        rows = self._transaction.connection.execute(
+            """SELECT runs.* FROM runs LEFT JOIN sessions USING (session_id)
+            WHERE runs.ended_at IS NULL OR sessions.active_run_id = runs.run_id
+            ORDER BY runs.rowid"""
+        )
+        occupied = tuple(_run(row) for row in rows)
+        if occupied:
+            self._transaction.executors.confirm_loss()
+        return occupied
+
     def check_capacity(self, capacity: int) -> None:
         if type(capacity) is not int or capacity < 1:
             raise ValueError("排队容量须为正整数")
@@ -95,6 +106,7 @@ class SQLiteRuns:
         session = self._transaction.sessions.get_session(run.session_id)
         if session is None or session.active_run_id != run.run_id:
             raise ValueError("执行未占用会话")
+        self._transaction.executors.register()
         self._transaction.connection.execute(
             """INSERT INTO runs (run_id, session_id, request_id, queued_at, engine, model)
             VALUES (?, ?, ?, ?, ?, ?)""",

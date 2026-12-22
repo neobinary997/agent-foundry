@@ -263,6 +263,11 @@ class _Transaction:
         self._check_open()
         return self._records.messages + self._delta.messages
 
+    def recoverable_runs(self) -> tuple[Run, ...]:
+        # 内存实例没有前一执行者遗留的会话。
+        self._check_open()
+        return ()
+
     def list_runs(self) -> tuple[Run, ...]:
         self._check_open()
         return self._records.runs + self._delta.runs

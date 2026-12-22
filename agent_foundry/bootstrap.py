@@ -11,10 +11,11 @@ from .framework.agents import AgentFactory, AgentService, Draft, DraftAgent, Ses
 from .framework.authorization import CallContext
 from .framework.authorization.service import GrantService
 from .framework.execution import RuntimeRegistry
+from .framework.execution.recovery import recover_interrupted_runs
 from .framework.execution.submission import PendingRuns
 from .framework.interfaces.agents import DEFAULT_APPLICATION_REVISION, DraftChanges
 from .framework.interfaces.storage import Storage
-from .framework.interfaces.submission import RunEvent, RunView
+from .framework.interfaces.submission import ExecutorUnconfirmed, RunEvent, RunView
 from .framework.resources import ResourceCatalog
 from .framework.sessions import HistoryService
 from .runtimes.sdk import SDKRuntime
@@ -205,6 +206,14 @@ def start[Host](
     if require_persistent_audit and not backend.persistent_audit:
         backend.close()
         raise StorageUnavailable(f"存储后端 {storage} 不支持持久审计，无法启动")
+    try:
+        with backend.transaction() as tx:
+            recover_interrupted_runs(tx)
+    except Exception as error:
+        backend.close()
+        if isinstance(error, ExecutorUnconfirmed):
+            raise StorageUnavailable(f"存储后端 {storage} 无法确认原执行者已失效") from error
+        raise StorageUnavailable(f"存储后端 {storage} 恢复执行失败") from error
     runtimes = RuntimeRegistry()
     runtimes.register("simulated", SimulatedRuntime())
     for engine in ("codex", "claude"):

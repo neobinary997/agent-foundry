@@ -189,7 +189,15 @@ class CapacityExceeded(RuntimeError):
     pass
 
 
+class ExecutorUnconfirmed(RuntimeError):
+    """原执行者可能仍在运行，不能接管它占用的会话。"""
+
+
 class RunStore(Protocol):
+    def recoverable_runs(self) -> tuple[Run, ...]:
+        """在启动事务内查找执行者已失效的占用，归属不明时拒绝恢复。"""
+        ...
+
     def check_capacity(self, capacity: int) -> None:
         """按排队和运行的总容量检查，提交时复核。"""
         ...
