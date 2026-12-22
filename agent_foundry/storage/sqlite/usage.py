@@ -5,6 +5,7 @@ from uuid import UUID
 
 from agent_foundry.framework.interfaces.runtime import (
     ModelUsage,
+    ResponseEvidence,
     UsageCost,
     UsageGranularity,
     UsageSource,
@@ -15,8 +16,7 @@ if TYPE_CHECKING:
     from .storage import _Transaction
 
 
-USAGE_SCHEMA = {
-    "usage_records": """
+_USAGE_TABLE = """
         CREATE TABLE usage_records (
             usage_id TEXT PRIMARY KEY NOT NULL,
             run_id TEXT NOT NULL REFERENCES runs(run_id),
@@ -29,16 +29,26 @@ USAGE_SCHEMA = {
             output_tokens INTEGER CHECK (output_tokens >= 0),
             call_count INTEGER CHECK (call_count >= 0),
             cost_amount TEXT,
-            cost_currency TEXT,
+            cost_currency TEXT{extra_columns},
             UNIQUE (run_id, source, source_record_id),
             CHECK ((cost_amount IS NULL) = (cost_currency IS NULL))
         )
-    """,
+    """
+
+EVIDENCE_COLUMNS = (
+    "evidence TEXT NOT NULL DEFAULT 'unknown'",
+    "usage_reported INTEGER NOT NULL DEFAULT 1",
+)
+# 保持与 SQLite 在表级约束前追加列后保存的建表语句一致。
+PRE_EVIDENCE_SCHEMA = {"usage_records": _USAGE_TABLE.format(extra_columns="")}
+USAGE_SCHEMA = {
+    "usage_records": _USAGE_TABLE.format(extra_columns=", " + ", ".join(EVIDENCE_COLUMNS))
 }
 
 
 def _record(row: sqlite3.Row) -> UsageRecord:
     source = UsageSource(row["source"])
+    granularity = UsageGranularity(row["granularity"])
     cost = (
         UsageCost(Decimal(row["cost_amount"]), row["cost_currency"])
         if row["cost_amount"] is not None
@@ -52,13 +62,17 @@ def _record(row: sqlite3.Row) -> UsageRecord:
         row["model"],
         ModelUsage(
             source,
-            UsageGranularity(row["granularity"]),
+            granularity,
             row["input_tokens"],
             row["output_tokens"],
             row["call_count"],
             cost,
-        ),
+        )
+        if row["usage_reported"]
+        else None,
         UUID(row["usage_id"]),
+        ResponseEvidence(row["evidence"]),
+        granularity=granularity,
     )
 
 
@@ -81,7 +95,7 @@ class SQLiteUsage:
             raise ValueError("用量 ID 重复")
         usage = record.usage
         self._transaction.connection.execute(
-            """INSERT INTO usage_records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            """INSERT INTO usage_records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 str(record.usage_id),
                 record.run_id,
@@ -89,11 +103,13 @@ class SQLiteUsage:
                 str(record.source_record_id),
                 record.provider,
                 record.model,
-                usage.granularity,
-                usage.input_tokens,
-                usage.output_tokens,
-                usage.call_count,
-                str(usage.cost.amount) if usage.cost else None,
-                usage.cost.currency if usage.cost else None,
+                record.granularity,
+                usage.input_tokens if usage else None,
+                usage.output_tokens if usage else None,
+                usage.call_count if usage else None,
+                str(usage.cost.amount) if usage and usage.cost else None,
+                usage.cost.currency if usage and usage.cost else None,
+                record.evidence,
+                usage is not None,
             ),
         )

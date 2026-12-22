@@ -95,21 +95,37 @@ class UsageStorageTests(unittest.IsolatedAsyncioTestCase):
                 finally:
                     app.close()
 
-    def test_sqlite_complete_previous_schema_gains_usage_table(self) -> None:
+    async def test_sqlite_complete_previous_schemas_support_response_evidence(self) -> None:
         import sqlite3
 
         from agent_foundry.storage.sqlite import SQLiteStorage
-        from agent_foundry.storage.sqlite.schema import _PRE_USAGE_SCHEMA
+        from agent_foundry.storage.sqlite.schema import _PRE_EVIDENCE_SCHEMA, _PRE_USAGE_SCHEMA
 
-        path = Path(self.enterContext(TemporaryDirectory())) / "previous.sqlite"
-        with closing(sqlite3.connect(path)) as connection:
-            for sql in _PRE_USAGE_SCHEMA.values():
-                connection.execute(sql)
-            connection.commit()
-        with closing(SQLiteStorage(path)) as storage, storage.transaction() as tx:
-            self.assertEqual(tx.runs.list_usage("absent"), ())
-        with closing(SQLiteStorage(path)) as storage, storage.transaction() as tx:
-            self.assertEqual(tx.runs.list_usage("absent"), ())
+        for schema in (_PRE_USAGE_SCHEMA, _PRE_EVIDENCE_SCHEMA):
+            path = Path(self.enterContext(TemporaryDirectory())) / "previous.sqlite"
+            with closing(sqlite3.connect(path)) as connection:
+                for sql in schema.values():
+                    connection.execute(sql)
+                connection.commit()
+            app = start(
+                StorageBackend.SQLITE, sqlite_path=path, identity_source=MockIdentitySource()
+            )
+            with closing(app):
+                run_id = await completed_run(app)
+                record = UsageRecord(
+                    run_id,
+                    UsageSource.PROVIDER,
+                    TURN_RECORD_ID,
+                    None,
+                    None,
+                    None,
+                    granularity=UsageGranularity.TURN,
+                )
+                with app.storage.transaction() as tx:
+                    self.assertEqual(tx.runs.list_usage(run_id), ())
+                    tx.runs.append_usage(record)
+            with closing(SQLiteStorage(path)) as storage, storage.transaction() as tx:
+                self.assertEqual(tx.runs.list_usage(run_id), (record,))
 
     async def test_memory_concurrent_usage_id_conflict_is_rejected_at_commit(self) -> None:
         app = start(StorageBackend.MEMORY, identity_source=MockIdentitySource())

@@ -8,6 +8,12 @@ from unittest.mock import patch
 from agent_foundry.framework.audit import AuditEvent
 from agent_foundry.framework.authorization import AgentAction, CallContext
 from agent_foundry.framework.execution.submission import RunHandle, RunInterrupted
+from agent_foundry.framework.interfaces.runtime import (
+    ModelCallResult,
+    ModelUsage,
+    UsageGranularity,
+    UsageSource,
+)
 from agent_foundry.framework.interfaces.storage import Transaction
 from agent_foundry.framework.interfaces.submission import SessionConflict
 from agent_foundry.runtimes.simulated import SimulationPause, SimulationPlan
@@ -25,6 +31,9 @@ class TurnLifecycle(SubmissionFixture):
         await self.check_commit_fault("RUNNING", ["PENDING"], 0)
 
     async def test_terminal_commit_rollback_never_delivers_success(self) -> None:
+        usage = ModelUsage(UsageSource.PROVIDER, UsageGranularity.TURN, 1, 2)
+        call = ModelCallResult(UsageGranularity.TURN, usage=usage)
+        self.runtime.enqueue(SimulationPlan(model_calls=(call,)))
         await self.check_commit_fault("COMPLETED", ["PENDING", "RUNNING", "DELTA", "DELTA"], 1)
 
     async def test_completed_turn_cannot_accept_a_late_user_message(self) -> None:
@@ -60,6 +69,7 @@ class TurnLifecycle(SubmissionFixture):
                             tx.runs.list_runs()[-1].status,
                             len(tx.sessions.list_messages()),
                             tx.sessions.get_recovery_mapping(session.session_id) is not None,
+                            len(tx.runs.list_usage(after[-1].run_id)),
                         )
                     )
                     raise OSError("提交故障")
@@ -68,7 +78,7 @@ class TurnLifecycle(SubmissionFixture):
             handle = await self.submit("材料", context("debug"))
             with self.assertRaises(RunInterrupted):
                 await asyncio.wait_for(self.app.wait(handle.id, self.user), timeout=1)
-        self.assertEqual(staged, [(kind, len(original.messages) + 1 + calls, bool(calls))])
+        self.assertEqual(staged, [(kind, len(original.messages) + 1 + calls, bool(calls), calls)])
         self.assertEqual(self.runtime.call_count - original.calls, calls)
         result = self.app.get_run(handle.id, self.user)
         self.assertEqual(result.status, "PENDING" if kind == "RUNNING" else "RUNNING")
@@ -80,6 +90,7 @@ class TurnLifecycle(SubmissionFixture):
                     delivered.append(event.kind)
         self.assertEqual(delivered, expected)
         with transaction() as tx:
+            self.assertEqual(tx.runs.list_usage(handle.id), ())
             self.assertEqual(tx.runs.list_runs()[:-1], original.runs)
             self.assertEqual(tx.runs.list_events()[: len(original.events)], original.events)
             self.assertEqual(

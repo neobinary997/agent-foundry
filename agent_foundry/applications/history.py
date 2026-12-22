@@ -7,6 +7,7 @@ from agent_foundry.framework.interfaces.submission import (
     SessionCursor,
     SessionPage,
 )
+from agent_foundry.framework.interfaces.usage import UsageRecord
 from agent_foundry.framework.sessions import HistoryService, RunRecord
 
 
@@ -26,6 +27,9 @@ class HistoryQueryService:
             context, cursor=SessionCursor(*cursor) if cursor else None, limit=20
         )
 
+    def recent(self, context: CallContext) -> tuple[RunRecord, ...]:
+        return self.history.recent_runs(context, limit=5)
+
     def detail(
         self, context: CallContext, session_id: str, after: int, *, include_messages: bool
     ) -> Conversation:
@@ -38,6 +42,9 @@ class HistoryQueryService:
         return Conversation(
             runs, messages[:20], messages[19].sequence if len(messages) > 20 else None
         )
+
+    def usage(self, context: CallContext, run_id: str) -> tuple[UsageRecord, ...]:
+        return self.history.list_usage(run_id, context)
 
     def events(
         self, context: CallContext, run_id: str, after: int

@@ -10,7 +10,7 @@ from .grants import GRANT_SCHEMA
 from .resources import RESOURCE_SCHEMA
 from .runs import RUN_SCHEMA
 from .sessions import SESSION_SCHEMA
-from .usage import USAGE_SCHEMA
+from .usage import EVIDENCE_COLUMNS, PRE_EVIDENCE_SCHEMA, USAGE_SCHEMA
 
 _PRE_CHANNEL_SCHEMA = {
     name: sql.strip()
@@ -20,6 +20,9 @@ _PRE_CHANNEL_SCHEMA = {
 }
 _PRE_USAGE_SCHEMA = _PRE_CHANNEL_SCHEMA | {
     name: sql.strip() for name, sql in CHANNEL_SCHEMA.items()
+}
+_PRE_EVIDENCE_SCHEMA = _PRE_USAGE_SCHEMA | {
+    name: sql.strip() for name, sql in PRE_EVIDENCE_SCHEMA.items()
 }
 _SCHEMA = _PRE_USAGE_SCHEMA | {name: sql.strip() for name, sql in USAGE_SCHEMA.items()}
 
@@ -54,6 +57,9 @@ def initialize(connection: sqlite3.Connection) -> None:
         elif schema == _PRE_USAGE_SCHEMA.items():
             for sql in USAGE_SCHEMA.values():
                 connection.execute(sql)
+        elif schema == _PRE_EVIDENCE_SCHEMA.items():
+            for column in EVIDENCE_COLUMNS:
+                connection.execute(f"ALTER TABLE usage_records ADD COLUMN {column}")
         elif schema != _SCHEMA.items():
             raise SQLiteInitializationError("SQLite 数据库结构不匹配")
 

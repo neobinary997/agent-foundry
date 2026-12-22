@@ -228,7 +228,7 @@ class Application[Host]:
         return DebugService(self.get_draft_agent, self.get_session_agent, self.wait)
 
     def _record_delivery(
-        self, actor: CallContext, instance_id: str, run: DebugResult, sent: bool
+        self, actor: CallContext, instance_id: str, run: DebugResult | None, sent: bool
     ) -> None:
         record_audit(
             self.storage.transaction,
@@ -238,8 +238,8 @@ class Application[Host]:
                 instance_id,
                 result=AuditResult.SUCCESS if sent else AuditResult.FAILURE,
                 reason_code=None if sent else AuditReason.REPLY_UNAVAILABLE,
-                session_id=run.session_id,
-                run_id=run.run_id,
+                session_id=run.session_id if run else None,
+                run_id=run.run_id if run else None,
             ),
         )
 

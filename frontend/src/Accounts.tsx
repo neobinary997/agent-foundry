@@ -14,6 +14,7 @@ import {
 import { Link } from '@tanstack/react-router';
 import type { Account, Session } from './session';
 import { channelSummary } from './channelSelection';
+import { labels, time } from './historyDisplay';
 import { visiblePages } from './navigation';
 
 export const roles = {
@@ -91,37 +92,72 @@ export function AccountDetails({ session, refresh }: { session: Session; refresh
 }
 
 const client = createClient<paths>();
-type Instance = components['schemas']['InstanceInfo'];
+type SummaryProps = { refreshSession: (action: 'current') => void };
+type SummaryResponse<T> = { response: Response; data?: T; error?: components['schemas']['Error'] };
+const getChannels = (signal: AbortSignal) => client.GET('/api/channel-instances', { signal });
+const getRecent = (signal: AbortSignal) => client.GET('/api/history/recent', { signal });
 
-function ChannelSummary({ refreshSession }: { refreshSession: (action: 'current') => void }) {
-  const [instances, setInstances] = useState<Instance[]>();
+function useSummary<T>(load: (signal: AbortSignal) => Promise<SummaryResponse<T>>,
+  refreshSession: SummaryProps['refreshSession']) {
+  const [data, setData] = useState<T>();
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
-
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    void client.GET('/api/channel-instances', { signal }).then(result => {
+    void load(signal).then(result => {
       if (signal.aborted) return;
       if (result.response.status === 401) return refreshSession('current');
-      if (result.error) {
-        if (result.response.status === 403) setInstances(undefined);
-        setError(result.error.error + ' · 请求 ID ' + result.error.request_id);
-      } else setInstances(result.data.instances);
+      if (result.error) setError(result.error.error + ' · 请求 ID ' + result.error.request_id);
+      else if (result.data) setData(result.data);
+      else setError('未收到摘要，请重试。');
     }).catch(() => {
-      if (!signal.aborted) setError('无法读取渠道概况，请检查网络连接。');
-    }).finally(() => { if (!signal.aborted) setLoading(false); });
+      if (!signal.aborted) setError('读取失败，请检查网络连接。');
+    });
     return () => controller.abort();
-  }, [attempt, refreshSession]);
+  }, [attempt, load, refreshSession]);
 
-  function refresh() { setLoading(true); setError(''); setAttempt(n => n + 1); }
+  function refresh() { setData(undefined); setError(''); setAttempt(n => n + 1); }
+  return { data, error, loading: !data && !error, refresh };
+}
+
+function RecentRuns({ refreshSession }: SummaryProps) {
+  const { data, error, loading, refresh } = useSummary(getRecent, refreshSession);
+  return <section aria-busy={loading}>
+    <div className="page-heading"><h2>我的近期执行</h2>
+      <RefreshButton busy={loading} refresh={refresh} />
+    </div>
+    {error && <RequestError message={error} retry={refresh} />}
+    {loading && <p role="status">正在读取近期执行…</p>}
+    {data && (data.runs.length === 0
+      ? <div className="summary-empty">暂无可查看的执行记录</div>
+      : <ol className="summary-panel">
+          {data.runs.map(run => <li className="summary-run" key={run.run_id}>
+            <div><strong>{run.model} · 草稿 v{run.version}</strong> <code title={run.run_id}>#{run.run_id.slice(0, 8)}</code>
+              <p>Agent <code>{run.agent_id}</code></p>
+            </div>
+            <time dateTime={run.queued_at}>{time(run.queued_at)}</time>
+            <span>{labels[run.status]}</span>
+            <div className="flex gap-2">
+              <Link className="action" to="/sessions" search={{ session_id: run.session_id }}>查看会话</Link>
+              <Link className="action" to="/runs" search={{ session_id: run.session_id, run_id: run.run_id }}>
+                执行详情
+              </Link>
+            </div>
+          </li>)}
+        </ol>)}
+  </section>;
+}
+
+function ChannelSummary({ refreshSession }: SummaryProps) {
+  const { data, error, loading, refresh } = useSummary(getChannels, refreshSession);
+  const instances = data?.instances;
   const summary = instances && channelSummary(instances);
   return <section className="channel-summary" aria-busy={loading}>
     <div className="page-heading"><h2>渠道连接概况</h2>
       <RefreshButton busy={loading} refresh={refresh} />
     </div>
-    {error && <RequestError message={(instances ? '刷新失败，仍显示上次结果。' : '') + error} retry={refresh} />}
+    {error && <RequestError message={error} retry={refresh} />}
     {!instances && loading && <p role="status">正在读取渠道概况…</p>}
     {instances && summary && (instances.length === 0
       ? <div className="summary-empty">
@@ -133,6 +169,7 @@ function ChannelSummary({ refreshSession }: { refreshSession: (action: 'current'
       : <div className="summary-panel">
           <dl className="summary-stats">
             <div><dt>全部实例</dt><dd>{instances.length}</dd></div>
+            <div><dt>已启用</dt><dd>{summary.enabled}</dd></div>
             <div><dt>已连接</dt><dd>{summary.connected}</dd></div>
             <div><dt>连接中</dt><dd>{summary.connecting}</dd></div>
             <div><dt>已停用</dt><dd>{summary.disabled}</dd></div>
@@ -186,6 +223,7 @@ export function Workbench({ account, refreshSession }: {
         </Link>
       </div>
     </section>
+    {pages.some(page => page.path === '/runs') && <RecentRuns key={account} refreshSession={refreshSession} />}
     {account === 'admin' && <ChannelSummary refreshSession={refreshSession} />}
   </div>;
 }

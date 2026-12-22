@@ -11,9 +11,11 @@ from agent_foundry.framework.audit import (
     append_audit,
 )
 from agent_foundry.framework.interfaces.agents import DEFAULT_APPLICATION_REVISION
-from agent_foundry.framework.interfaces.runtime import Event, Request, ResponseEvidence, Runtime
+from agent_foundry.framework.interfaces.runtime import Event, Request, Runtime
 from agent_foundry.framework.interfaces.submission import RecoveryMapping
+from agent_foundry.framework.interfaces.usage import UsageRecord
 from agent_foundry.framework.sessions import StreamRedactor, redact
+from agent_foundry.framework.usage import model_record
 
 from .access import RunAccess, RunDenied
 
@@ -23,7 +25,12 @@ class _Outcome:
     failure: AuditReason | None = None
     reply: str | None = None
     mapping: RecoveryMapping | None = None
-    model: str | None = None
+    records: tuple[UsageRecord, ...] = ()
+
+    @property
+    def model(self) -> str | None:
+        models = {record.model for record in self.records}
+        return next(iter(models)) if len(models) == 1 else None
 
 
 class _FragmentWriteFailed(RuntimeError):
@@ -68,6 +75,8 @@ class Turn:
                 if self.stopped() or self.closing():
                     return
             with storage.transaction() as tx:
+                for record in outcome.records:
+                    tx.runs.append_usage(record)
                 tx.runs.finish_run(
                     request.run_id,
                     datetime.now(UTC),
@@ -157,10 +166,12 @@ class Turn:
                 raise _FragmentWriteFailed from error
             self.notify()
 
+        records: tuple[UsageRecord, ...] = ()
         try:
             result = await runtime.execute(request, emit)
             if discard_result():
                 return _Outcome(AuditReason.CANCELLED)
+            records = tuple(model_record(request.run_id, call) for call in result.model_calls)
             native = result.native_session_id
             mapping = None
             if (
@@ -172,22 +183,19 @@ class Turn:
         except _FragmentWriteFailed:
             return _Outcome(AuditReason.STORAGE_FAILURE)
         except Exception:
-            return _Outcome(AuditReason.ENGINE_FAILURE)
+            return _Outcome(AuditReason.ENGINE_FAILURE, records=records)
 
         if discard_result():
             return _Outcome(AuditReason.CANCELLED)
-        models = {
-            call.model if call.evidence == ResponseEvidence.PROVIDER_RESPONSE else None
-            for call in result.model_calls
-        }
-        model = next(iter(models)) if len(models) == 1 else None
         try:
             reply = self.verify(request.application_revision, result.reply)
             if type(reply) is not str or not reply.strip():
                 raise ValueError("核验未返回最终回复")
             reply.encode()
             return _Outcome(
-                reply=redact(reply) if self.retain_messages else None, mapping=mapping, model=model
+                reply=redact(reply) if self.retain_messages else None,
+                mapping=mapping,
+                records=records,
             )
         except Exception:
-            return _Outcome(AuditReason.VERIFICATION_FAILURE, model=model)
+            return _Outcome(AuditReason.VERIFICATION_FAILURE, records=records)

@@ -7,7 +7,13 @@ from tempfile import TemporaryDirectory
 from agent_foundry.bootstrap import StorageBackend, start
 from agent_foundry.channels import MockIdentitySource
 from agent_foundry.framework.interfaces.resources import ProviderConfig
-from agent_foundry.framework.interfaces.runtime import ResponseEvidence, UsageGranularity
+from agent_foundry.framework.interfaces.runtime import (
+    ModelUsage,
+    ResponseEvidence,
+    UsageGranularity,
+    UsageSource,
+)
+from agent_foundry.framework.interfaces.usage import TURN_RECORD_ID
 from agent_foundry.runtimes.sdk import SDKRuntime
 from tests.contracts.runtime_contract import report_request
 from tests.contracts.test_sdk import Loopback
@@ -55,6 +61,7 @@ class SDKTests(unittest.IsolatedAsyncioTestCase):
                     login(app, "admin"), engine, engine, replace(config, model="other-model")
                 )
                 caller = login(app, FEISHU_TESTER)
+                server.usage_mode = "missing"
                 second = await app.get_session_agent(first.session_id, caller).resume(
                     first.session_id, "追问ABC", caller
                 )
@@ -66,6 +73,20 @@ class SDKTests(unittest.IsolatedAsyncioTestCase):
                         (["处理中"] if engine == "codex" else []) + ["合成", "报告"],
                     )
                     self.assertEqual(events[-1].kind, "COMPLETED")
+                    records = app.history_query.usage(login(app, WEB_TESTER), run.id)
+                    if engine == "claude":
+                        (response,) = records
+                        self.assertEqual((response.run_id, response.model), (run.id, config.model))
+                        self.assertEqual(response.evidence, ResponseEvidence.PROVIDER_RESPONSE)
+                        self.assertEqual(response.source_record_id, TURN_RECORD_ID)
+                        self.assertEqual(
+                            response.usage,
+                            ModelUsage(UsageSource.PROVIDER, UsageGranularity.TURN, 1, 2)
+                            if run == first
+                            else None,
+                        )
+                    else:
+                        self.assertEqual(records, ())
                 path = "/service/responses" if engine == "codex" else "/service/v1/messages"
                 self.assertEqual(
                     [(p.split("?")[0], m) for p, m, _ in server.requests],

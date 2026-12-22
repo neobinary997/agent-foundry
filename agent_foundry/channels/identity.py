@@ -43,7 +43,9 @@ class IdentitySource[Host](Protocol):
         ...
 
 
-type DenialReason = Literal["unauthenticated", "invalid_input", "permission_denied"]
+type DenialReason = Literal[
+    "unauthenticated", "invalid_input", "permission_denied", "history_unavailable"
+]
 
 
 class ChannelHost(Protocol):

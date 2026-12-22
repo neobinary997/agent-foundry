@@ -5,16 +5,13 @@ import type { components, paths } from './api';
 import { selectHistory, selectRun } from './navigation';
 import { Button } from '@base-ui/react/button';
 import { ListLoading, RefreshButton } from './ListControls';
+import { labels, time } from './historyDisplay';
 import './history.css';
 import { RequestError } from './RequestError';
 
 const client = createClient<paths>();
 type Schema = components['schemas'];
 type Refresh = { refreshSession: (action: 'current') => void };
-
-function time(value: string) {
-  return new Date(value).toLocaleString('zh-CN', { hour12: false });
-}
 
 function useHistory(mode: 'sessions' | 'runs', refreshSession: Refresh['refreshSession']) {
   const search = useSearch({ strict: false });
@@ -101,11 +98,6 @@ function useHistory(mode: 'sessions' | 'runs', refreshSession: Refresh['refreshS
     hasMore, more: () => setPages(Math.ceil(sessions.length / 20) + 1),
     retry: () => setRevision(n => n + 1) };
 }
-
-const labels: Record<Schema['HistoryRun']['status'] | 'DELTA', string> = {
-  PENDING: '等待执行', RUNNING: '执行中', DELTA: '输出片段', COMPLETED: '已完成',
-  FAILED: '失败', TIMEOUT: '超时', CANCELLED: '已取消',
-};
 
 function RunDetail({ run, events }: { run: Schema['HistoryRun']; events: Schema['HistoryEvent'][] }) {
   return <>

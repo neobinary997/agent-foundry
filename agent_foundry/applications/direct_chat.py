@@ -37,6 +37,12 @@ class _Route:
         return cls(context.principal_kind, context.principal_id, context.scope, chat)
 
 
+class ChatHistoryUnavailable(DebugRejected):
+    def __init__(self, request_id: str, session_id: str) -> None:
+        super().__init__(request_id, "history_unavailable")
+        self.session_id = session_id
+
+
 class ChatDebug:
     """进程内保存单聊与会话及其 Agent 的关联，续聊保留原修订。"""
 
@@ -96,4 +102,9 @@ class ChatDebug:
         ):
             self._deny(context, chat.channel)
             raise DebugRejected(context.request_id, "session_unavailable")
-        return await self._debug.resume(context, target, message, require_reply=True)
+        try:
+            return await self._debug.resume(context, target, message, require_reply=True)
+        except DebugRejected as error:
+            if error.reason == "history_unavailable":
+                raise ChatHistoryUnavailable(context.request_id, target) from error
+            raise

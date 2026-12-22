@@ -12,7 +12,7 @@ from agent_foundry.framework.audit import (
     record_audit,
 )
 from agent_foundry.framework.interfaces.grants import GrantStore
-from agent_foundry.framework.interfaces.storage import Storage
+from agent_foundry.framework.interfaces.storage import Storage, Transaction
 
 from .context import CallContext, PrincipalKind
 from .grants import (
@@ -36,6 +36,14 @@ def has_agent_action(
     return grant is not None and action in grant.actions
 
 
+def has_history_access(tx: Transaction, context: CallContext) -> bool:
+    action = AgentAction.READ_OWN_HISTORY
+    return action.covers_all_agents(context) or any(
+        has_agent_action(tx.grants, context, agent.agent_id, action)
+        for agent in tx.agents.list_agents()
+    )
+
+
 _DEBUG_ACTIONS = frozenset({AgentAction.DEBUG, AgentAction.READ_OWN_HISTORY})
 
 
@@ -53,14 +61,8 @@ class GrantService:
 
     def can_read_own_history(self, context: CallContext) -> bool:
         """只决定导航可见性，具体会话仍按当前授权和归属读取。"""
-        action = AgentAction.READ_OWN_HISTORY
-        if action.covers_all_agents(context):
-            return True
         with self._storage.transaction() as tx:
-            return any(
-                has_agent_action(tx.grants, context, agent.agent_id, action)
-                for agent in tx.agents.list_agents()
-            )
+            return has_history_access(tx, context)
 
     def review_actions(
         self, context: CallContext, agent_id: str, employee: CallContext

@@ -33,9 +33,9 @@ test('invalid explicit targets never fall back to the first instance', () => {
 
 test('channel summary counts each visible instance once and links only failed or reconnecting rows', () => {
   const rows = ['connected', 'disabled', 'connecting', 'failed', 'reconnecting', 'connected']
-    .map((status, index) => ({ instance_id: String(index), status }));
+    .map((status, index) => ({ instance_id: String(index), status, enabled: status !== 'disabled' }));
   assert.deepEqual(channelSummary(rows), {
-    connected: 2, disabled: 1, connecting: 1, issues: [rows[3], rows[4]],
+    enabled: 5, connected: 2, disabled: 1, connecting: 1, issues: [rows[3], rows[4]],
   });
-  assert.deepEqual(channelSummary([]), { connected: 0, disabled: 0, connecting: 0, issues: [] });
+  assert.deepEqual(channelSummary([]), { enabled: 0, connected: 0, disabled: 0, connecting: 0, issues: [] });
 });

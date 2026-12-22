@@ -372,13 +372,30 @@ class HistoryMessage(Payload):
     created_at: datetime
 
 
+HistoryStatus = Literal["PENDING", "RUNNING", "COMPLETED", "FAILED", "TIMEOUT", "CANCELLED"]
+
+
 class HistoryRun(Payload):
     run_id: str
     request_id: str
     engine: str
     model: str
-    status: Literal["PENDING", "RUNNING", "COMPLETED", "FAILED", "TIMEOUT", "CANCELLED"]
+    status: HistoryStatus
     queued_at: datetime
+
+
+class RecentRun(Payload):
+    run_id: str
+    session_id: str
+    agent_id: str
+    version: int
+    model: str
+    status: HistoryStatus
+    queued_at: datetime
+
+
+class RecentRuns(Traced):
+    runs: tuple[RecentRun, ...] = Field(max_length=5)
 
 
 class SessionDetail(Traced):

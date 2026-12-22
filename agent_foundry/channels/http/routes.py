@@ -78,6 +78,8 @@ from .schemas import (
     ModelProbe,
     ModelResult,
     ProbeResult,
+    RecentRun,
+    RecentRuns,
     SaveDraft,
     SaveModel,
     SelectedMapping,
@@ -952,6 +954,30 @@ _history_errors: dict[int | str, dict[str, object]] = {
     401: _unauthorized,
     500: _management_errors[500],
 }
+
+
+@router.get(
+    "/history/recent",
+    operation_id="listRecentRuns",
+    summary="按提交倒序列出本人获准的最近 5 次执行，不含消息正文",
+    responses={401: _unauthorized, 403: _forbidden, 500: _management_errors[500]},
+)
+def recent_runs(web: Web, context: CurrentUser) -> RecentRuns:
+    return RecentRuns(
+        request_id=context.request_id,
+        runs=tuple(
+            RecentRun(
+                run_id=item.run.run_id,
+                session_id=item.run.session_id,
+                agent_id=item.agent_id,
+                version=item.version,
+                model=item.run.model,
+                status=item.run.status,
+                queued_at=item.run.queued_at,
+            )
+            for item in web.host.history_query.recent(context)
+        ),
+    )
 
 
 @router.post(

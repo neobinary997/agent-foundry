@@ -17,9 +17,10 @@ export function selectedInstance(
 }
 
 export function channelSummary(instances: components['schemas']['InstanceInfo'][]) {
-  const counts = { connected: 0, disabled: 0, connecting: 0 };
+  const counts = { enabled: 0, connected: 0, disabled: 0, connecting: 0 };
   const issues: components['schemas']['InstanceInfo'][] = [];
   for (const item of instances) {
+    if (item.enabled) counts.enabled++;
     if (item.status === 'failed' || item.status === 'reconnecting') issues.push(item);
     else counts[item.status]++;
   }

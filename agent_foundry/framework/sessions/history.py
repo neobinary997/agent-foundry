@@ -13,7 +13,7 @@ from agent_foundry.framework.audit import (
 )
 from agent_foundry.framework.authorization import AgentAction, CallContext, PrincipalKind
 from agent_foundry.framework.authorization.grants import valid_identifier
-from agent_foundry.framework.authorization.service import has_agent_action
+from agent_foundry.framework.authorization.service import has_agent_action, has_history_access
 from agent_foundry.framework.interfaces.storage import Storage, Transaction
 from agent_foundry.framework.interfaces.submission import (
     Message,
@@ -24,6 +24,7 @@ from agent_foundry.framework.interfaces.submission import (
     SessionPage,
     SubmissionDenied,
 )
+from agent_foundry.framework.interfaces.usage import UsageRecord
 
 
 def _validate_page(after_sequence: int, limit: int) -> None:
@@ -42,6 +43,13 @@ def _readable_session(tx: Transaction, context: CallContext, session_id: str) ->
     ):
         return session
     return None
+
+
+def _readable_run(tx: Transaction, context: CallContext, run_id: str) -> Run | None:
+    run = tx.runs.get_run(run_id)
+    if run is None or _readable_session(tx, context, run.session_id) is None:
+        return None
+    return run
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +117,29 @@ class HistoryService:
             context, AuditAction.SESSION_LIST, target, lambda tx: owner if allowed else None, read
         )
 
+    def recent_runs(self, context: CallContext, *, limit: int) -> tuple[RunRecord, ...]:
+        """仅返回本人执行，管理他人会话的权限不扩大工作台摘要。"""
+        _validate_page(0, limit)
+
+        def read(tx: Transaction, owner: CallContext) -> tuple[RunRecord, ...]:
+            records: list[RunRecord] = []
+            for run in reversed(tx.runs.list_runs()):
+                session = _readable_session(tx, owner, run.session_id)
+                if session is None or session.principal_id != owner.principal_id:
+                    continue
+                records.append(RunRecord(session.agent_id, session.version, run))
+                if len(records) == limit:
+                    break
+            return tuple(records)
+
+        return self._read(
+            context,
+            AuditAction.SESSION_LIST,
+            "recent_runs",
+            lambda tx: context if has_history_access(tx, context) else None,
+            read,
+        )
+
     def list_messages(
         self, session_id: str, context: CallContext, *, after_sequence: int = 0, limit: int = 50
     ) -> tuple[Message, ...]:
@@ -154,23 +185,26 @@ class HistoryService:
 
         return self._read(context, AuditAction.RUN_LOOKUP, request_id, lookup, lambda tx, run: run)
 
+    def list_usage(self, run_id: str, context: CallContext) -> tuple[UsageRecord, ...]:
+        return self._read(
+            context,
+            AuditAction.RUN_HISTORY,
+            run_id,
+            lambda tx: _readable_run(tx, context, run_id),
+            lambda tx, run: tx.runs.list_usage(run.run_id),
+        )
+
     def list_events(
         self, run_id: str, context: CallContext, *, after_sequence: int = 0, limit: int = 50
     ) -> tuple[RunEvent, ...]:
         """只读已提交的事件，不等待后续片段。"""
         _validate_page(after_sequence, limit)
 
-        def authorized_run(tx: Transaction) -> Run | None:
-            run = tx.runs.get_run(run_id)
-            if run is None or _readable_session(tx, context, run.session_id) is None:
-                return None
-            return run
-
         return self._read(
             context,
             AuditAction.RUN_HISTORY,
             run_id,
-            authorized_run,
+            lambda tx: _readable_run(tx, context, run_id),
             lambda tx, run: tx.runs.event_page(run.run_id, after_sequence, limit),
         )
 
