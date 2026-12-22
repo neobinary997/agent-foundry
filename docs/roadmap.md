@@ -2,7 +2,7 @@
 
 [架构设计](architecture.md) · [协作约定](../AGENTS.md) · [任务列表](https://github.com/neobinary997/agent-foundry/issues) · [判定规则](#decision) · [验收记录模板](#record)
 
-**P2 交付首个可实际使用的版本。** 管理员在 Web 后台配置测试 Agent 和真实模型，获授权的测试用户在飞书单聊中连续对话，获准人员能从后台复查执行和审计。P4 验证正式发布机制，P5-A 补齐生产级加固，P5-B 对同一交付版本做综合复验。
+**P2 交付首个可实际使用的版本。** 超级管理员在 Web 后台配置飞书实例、员工映射、测试 Agent 和真实模型，获授权的测试用户在飞书单聊中连续对话，获准人员能从后台复查执行和审计。P4 验证正式发布机制，P5-A 补齐生产级加固，P5-B 对同一交付版本做综合复验。
 
 架构是产品设计与验收的唯一事实来源。本页安排交付顺序，阶段手册把架构条款转成可重复的操作和判据，Issue 界定单项交付。手册中的测试数据、操作顺序和示例参数只用于验证。若发现架构内部矛盾或需要改变设计，按协作约定先提请确认。
 
@@ -11,7 +11,7 @@
 | 阶段手册 | 起点 | 完成时必须能证明 |
 |---|---|---|
 | <a id="p1"></a>[P1 核心领域与运行基础](acceptance/p1.md) | 空库、合成数据、模拟引擎和双 SDK | 双 SDK 各自完成真实模型两轮对话，内存与 SQLite 均能隔离调试、追问、查历史并安全处理关键失败 |
-| <a id="p2"></a>[P2 管理后台与飞书真实对话](acceptance/p2.md) | P1 公共接口、授权与持久化 | 真实飞书对话能追溯至配置、执行与独立审计 |
+| <a id="p2"></a>[P2 管理后台与飞书真实对话](acceptance/p2.md) | P1 公共接口、授权与持久化 | 多机器人独立运行，真实飞书对话能追溯至实例、员工、修订、执行与独立审计 |
 | <a id="p3"></a>[P3 引擎、工具与离线评测](acceptance/p3.md) | P2 可追溯执行链路 | 双 SDK 权限一致，独立评测能判定试运行资格 |
 | <a id="p4"></a>[P4 受控试运行与发布治理](acceptance/p4.md) | P3 冻结候选、方案与离线报告 | 只有证据充分才能发布，风险出现时可停止、暂停、回滚或转人工 |
 | <a id="p5"></a>[P5 生产级加固与综合验收](acceptance/p5.md) | P1 至 P4 完整流程及验证记录 | [加固清单](acceptance/p5.md#p5-a)全部交付，四后端和故障场景通过，[架构验收原表逐行有证据](acceptance/p5.md#coverage) |
@@ -19,7 +19,7 @@
 ### 按验收项定位
 
 - **P1**　[1 启动与创建](acceptance/p1.md#p1-1) · [2 两轮调试](acceptance/p1.md#p1-2) · [3 修订、权限与基本禁留](acceptance/p1.md#p1-3) · [4 终态与恢复](acceptance/p1.md#p1-4)
-- **P2**　[1 模型配置](acceptance/p2.md#p2-1) · [2 草稿与绑定](acceptance/p2.md#p2-2) · [3 飞书实测](acceptance/p2.md#p2-3) · [4 身份与撤权](acceptance/p2.md#p2-4) · [5 执行记录](acceptance/p2.md#p2-5) · [6 审计](acceptance/p2.md#p2-6)
+- **P2**　[1 模型配置](acceptance/p2.md#p2-1) · [2 草稿与绑定](acceptance/p2.md#p2-2) · [3 飞书实测](acceptance/p2.md#p2-3) · [4 身份与撤权](acceptance/p2.md#p2-4) · [5 执行记录](acceptance/p2.md#p2-5) · [6 审计](acceptance/p2.md#p2-6) · [7 渠道管理](acceptance/p2.md#p2-7)
 - **P3**　[1 双 SDK](acceptance/p3.md#p3-1) · [2 对话转用例](acceptance/p3.md#p3-2) · [3 冻结与独立性](acceptance/p3.md#p3-3) · [4 离线准入](acceptance/p3.md#p3-4)
 - **P4**　[1 分配](acceptance/p4.md#p4-1) · [2 停止](acceptance/p4.md#p4-2) · [3 收益](acceptance/p4.md#p4-3) · [4 发布](acceptance/p4.md#p4-4) · [5 监测与回滚](acceptance/p4.md#p4-5)
 - **P5**　[A 加固任务清单](acceptance/p5.md#p5-a) · [B 综合验收](acceptance/p5.md#p5-b) · [1 四后端](acceptance/p5.md#p5-1) · [2 并发与恢复](acceptance/p5.md#p5-2) · [3 安全与留存](acceptance/p5.md#p5-3) · [4 综合复验](acceptance/p5.md#p5-4)
@@ -28,7 +28,24 @@
 
 各阶段沿用[固定开发账号](architecture.md#mock-identity)。同一员工跨端共用身份，后续阶段的材料区域、评测和发布范围仅表示业务边界。
 
-**P2 高优先级。** Web 登录（#207）和飞书验签（#208）完成后，先落实[统一身份映射契约](architecture.md#external-identity)（[#238](https://github.com/neobinary997/agent-foundry/issues/238)），再并行迁移 [Web](https://github.com/neobinary997/agent-foundry/issues/239)、[飞书](https://github.com/neobinary997/agent-foundry/issues/240)和[渠道拒绝审计](https://github.com/neobinary997/agent-foundry/issues/241)。最后按 [P2-4a](acceptance/p2.md#p2-4) [验证新增渠道及身份隔离，移除旧前缀](https://github.com/neobinary997/agent-foundry/issues/242)。[飞书收发装配](https://github.com/neobinary997/agent-foundry/issues/227)优先接入官方 SDK 的 WebSocket 长连接，Webhook 可选。两种方式与后台身份复查（#231）复用同一身份源。
+**P2 渠道管理交付顺序。** 沿用 #207、#208 和 #238～#242 的登录、来源认证与[统一身份映射](architecture.md#external-identity)，复用 #209、#213、#217～#219 的调试、目标绑定、发送、会话定位和去重。仅实现飞书企业自建应用，企业微信和钉钉留作后续适配。
+
+| 工作 | 直接前置 | 交付内容 |
+|---|---|---|
+| C1 [#243](https://github.com/neobinary997/agent-foundry/issues/243) | [#242](https://github.com/neobinary997/agent-foundry/issues/242) | 定义适配器契约、实例标识与现有绑定的衔接方式 |
+| C2 [#244](https://github.com/neobinary997/agent-foundry/issues/244) | [#243](https://github.com/neobinary997/agent-foundry/issues/243)、[#213](https://github.com/neobinary997/agent-foundry/issues/213) | 管理实例、加密凭据与存储升级 |
+| C3 [#245](https://github.com/neobinary997/agent-foundry/issues/245) | [#243](https://github.com/neobinary997/agent-foundry/issues/243)、[#242](https://github.com/neobinary997/agent-foundry/issues/242) | 持久化外部身份映射，让变更从下次请求生效 |
+| C4 [#246](https://github.com/neobinary997/agent-foundry/issues/246) | [#244](https://github.com/neobinary997/agent-foundry/issues/244) | 管理连接启停、局部重连与重启恢复 |
+| C5 [#247](https://github.com/neobinary997/agent-foundry/issues/247) | [#243](https://github.com/neobinary997/agent-foundry/issues/243)、[#208](https://github.com/neobinary997/agent-foundry/issues/208) | 用飞书官方 SDK 接入 WebSocket 长连接 |
+| C6 [#248](https://github.com/neobinary997/agent-foundry/issues/248) | [#246](https://github.com/neobinary997/agent-foundry/issues/246)、[#247](https://github.com/neobinary997/agent-foundry/issues/247)、[#207](https://github.com/neobinary997/agent-foundry/issues/207) | 在 Web 新增和管理渠道实例 |
+| C7 [#249](https://github.com/neobinary997/agent-foundry/issues/249) | [#244](https://github.com/neobinary997/agent-foundry/issues/244)、[#245](https://github.com/neobinary997/agent-foundry/issues/245)、[#207](https://github.com/neobinary997/agent-foundry/issues/207) | 在 Web 维护实例下的员工映射 |
+| F5 [#227](https://github.com/neobinary997/agent-foundry/issues/227) | [#207](https://github.com/neobinary997/agent-foundry/issues/207)、[#217](https://github.com/neobinary997/agent-foundry/issues/217)、[#218](https://github.com/neobinary997/agent-foundry/issues/218)、[#219](https://github.com/neobinary997/agent-foundry/issues/219)、[#245](https://github.com/neobinary997/agent-foundry/issues/245)、[#246](https://github.com/neobinary997/agent-foundry/issues/246)、[#247](https://github.com/neobinary997/agent-foundry/issues/247) | 接通已启用实例的收发与安全交付 |
+| W8 [#231](https://github.com/neobinary997/agent-foundry/issues/231) | [#225](https://github.com/neobinary997/agent-foundry/issues/225)、[#226](https://github.com/neobinary997/agent-foundry/issues/226)、[#213](https://github.com/neobinary997/agent-foundry/issues/213)、[#208](https://github.com/neobinary997/agent-foundry/issues/208)、[#248](https://github.com/neobinary997/agent-foundry/issues/248)、[#249](https://github.com/neobinary997/agent-foundry/issues/249) | 绑定指定草稿，复查映射和授权 |
+| C8 [#250](https://github.com/neobinary997/agent-foundry/issues/250) | [#227](https://github.com/neobinary997/agent-foundry/issues/227)、[#231](https://github.com/neobinary997/agent-foundry/issues/231) | 核对两个机器人独立收发与局部故障隔离 |
+
+[#243](https://github.com/neobinary997/agent-foundry/issues/243) 完成后，[#244](https://github.com/neobinary997/agent-foundry/issues/244)、[#245](https://github.com/neobinary997/agent-foundry/issues/245) 和 [#247](https://github.com/neobinary997/agent-foundry/issues/247) 可在各自前置交付后并行。[#232](https://github.com/neobinary997/agent-foundry/issues/232) 验证变更映射与撤权，[#234](https://github.com/neobinary997/agent-foundry/issues/234) 验证新旧修订隔离。[#250](https://github.com/neobinary997/agent-foundry/issues/250) 的结果同时交给 [#235](https://github.com/neobinary997/agent-foundry/issues/235) 做审计对账、[#236](https://github.com/neobinary997/agent-foundry/issues/236) 做空库联通，最后由 [#237](https://github.com/neobinary997/agent-foundry/issues/237) 独立验收。
+
+P2 仅允许调试指定草稿。至少一个真实飞书实例完成两轮对话，第二个实例及故障可用隔离替身。P4 验证正式实例跟随发布与回滚。P5 复验并发、重启、密钥故障和连接隔离。验收顺序见 [P2 手册](acceptance/p2.md)，具体依赖见各 Issue。
 
 1. **拆分任务。** Issue 引用架构条款和手册编号，列出交付行为、关键反例及直接依赖。按 GitHub 的 `Blocked by` 核实前置成果。P1～P4 不将 P5 项设为前置。原 P1 的 #193、#198 随 P5-A 启动，#197 直接依赖 #192 验证基本禁留。
 2. **固定范围。** P1～P4 只验手册正文列出的核心场景和本阶段回归。使用合成材料、公共入口和可控故障。拒绝场景确认原因、必要审计及无禁止的副作用。仅对明确要求的角色、后端或引擎分别验证，不自行扩展组合。P5-A 按[任务清单](acceptance/p5.md#p5-a)补齐能力与测试，P5-B 按原场景编号逐项展开全部适用变体。
