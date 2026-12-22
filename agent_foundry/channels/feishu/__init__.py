@@ -1,3 +1,11 @@
-from .receiver import FeishuEvent, FeishuReceiver, FeishuRejected
+from .receiver import FeishuEvent, FeishuEventDeduplicator, FeishuReceiver, FeishuRejected
+from .sender import FeishuSender, FeishuSendError
 
-__all__ = ["FeishuEvent", "FeishuReceiver", "FeishuRejected"]
+__all__ = [
+    "FeishuEvent",
+    "FeishuEventDeduplicator",
+    "FeishuReceiver",
+    "FeishuRejected",
+    "FeishuSendError",
+    "FeishuSender",
+]

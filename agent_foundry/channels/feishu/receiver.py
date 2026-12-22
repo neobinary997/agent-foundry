@@ -37,6 +37,28 @@ class FeishuEvent:
     text: str
 
 
+class FeishuEventDeduplicator:
+    """仅在来源认证和身份映射后调用。进程内同一应用的每个事件只派发一次。
+
+    下游可能已提交执行或发出回复，首投抛错也不再次派发。
+    """
+
+    def __init__(self) -> None:
+        self._dispatched: set[tuple[str, str]] = set()
+
+    def dispatch[Result](
+        self,
+        context: CallContext,
+        event: FeishuEvent,
+        handle: Callable[[CallContext, FeishuEvent], Result],
+    ) -> Result | None:
+        key = (event.app_id, event.event_id)
+        if key in self._dispatched:
+            return None
+        self._dispatched.add(key)
+        return handle(context, event)
+
+
 def _object(value: object) -> dict[str, object]:
     if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
         raise FeishuRejected()
@@ -52,12 +74,20 @@ def _string(value: object) -> str:
 class FeishuReceiver:
     """验证飞书 HTTP 事件后才解析身份并交付单聊文本。"""
 
-    def __init__(self, host: ChannelHost, *, app_id: str, encrypt_key: str) -> None:
+    def __init__(
+        self,
+        host: ChannelHost,
+        *,
+        app_id: str,
+        encrypt_key: str,
+        deduplicator: FeishuEventDeduplicator | None = None,
+    ) -> None:
         if not CallContext.valid_identity_field(app_id) or not encrypt_key:
             raise ValueError("feishu_app_id_and_encrypt_key_required")
         self._app_id = app_id
         self._encrypt_key = encrypt_key
         self._host = host
+        self._deduplicator = deduplicator if deduplicator is not None else FeishuEventDeduplicator()
 
     def receive[Result](
         self,
@@ -73,6 +103,19 @@ class FeishuReceiver:
             self._host.record_channel_denial(_CHANNEL, error.request_id, "unauthenticated")
             raise FeishuRejected(error.request_id) from None
         return handle(context, verified)
+
+    def receive_once[Result](
+        self,
+        headers: Mapping[str, str],
+        body: bytes,
+        handle: Callable[[CallContext, FeishuEvent], Result],
+    ) -> Result | None:
+        """验签和身份映射后交付首次事件，重投返回 None。"""
+
+        def dispatch(context: CallContext, event: FeishuEvent) -> Result | None:
+            return self._deduplicator.dispatch(context, event, handle)
+
+        return self.receive(headers, body, dispatch)
 
     def _verify(self, headers: Mapping[str, str], body: bytes) -> FeishuEvent:
         normalized = {key.lower(): value for key, value in headers.items()}

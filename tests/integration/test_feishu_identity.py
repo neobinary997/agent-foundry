@@ -12,7 +12,12 @@ from agent_foundry.channels import (
     TrustedIdentity,
     resolve_call_context,
 )
-from agent_foundry.channels.feishu import FeishuEvent, FeishuReceiver, FeishuRejected
+from agent_foundry.channels.feishu import (
+    FeishuEvent,
+    FeishuEventDeduplicator,
+    FeishuReceiver,
+    FeishuRejected,
+)
 from agent_foundry.channels.identity import ChannelHost
 from agent_foundry.channels.mock_identity import Account
 from agent_foundry.framework.audit import AuditDecision, AuditReason
@@ -60,13 +65,13 @@ class FeishuIdentityTests(unittest.TestCase):
         )
         self.calls: list[tuple[CallContext, FeishuEvent]] = []
 
-    def event(self, sender: str, app_id: str = "test-app") -> bytes:
+    def event(self, sender: str, app_id: str = "test-app", *, event_id: str = "event-1") -> bytes:
         return json.dumps(
             {
                 "schema": "2.0",
                 "header": {
                     "app_id": app_id,
-                    "event_id": "event-1",
+                    "event_id": event_id,
                     "event_type": "im.message.receive_v1",
                 },
                 "event": {
@@ -278,3 +283,53 @@ class FeishuIdentityTests(unittest.TestCase):
             with self.assertRaises(FeishuRejected):
                 self.receiver.receive(self.headers(body), body, self.handle)
         self.assertEqual(self.calls, [])
+
+    def test_redelivery_dispatches_only_first_verified_event(self) -> None:
+        body = self.event("ou_tester")
+        with self.assertRaises(FeishuRejected):
+            self.receiver.receive_once({}, body, self.handle)
+        self.receiver.receive_once(self.headers(body), body, self.handle)
+        self.receiver.receive_once(self.headers(body), body, self.handle)
+        self.assertEqual(len(self.calls), 1)
+        other = self.event("ou_tester", event_id="event-2")
+        self.receiver.receive_once(self.headers(other), other, self.handle)
+        self.assertEqual(len(self.calls), 2)
+
+    def test_failed_first_dispatch_propagates_and_redelivery_does_not_dispatch(self) -> None:
+        body = self.event("ou_tester")
+
+        def fail(context: CallContext, event: FeishuEvent) -> None:
+            self.handle(context, event)
+            raise RuntimeError("synthetic failure")
+
+        with self.assertRaisesRegex(RuntimeError, "synthetic failure"):
+            self.receiver.receive_once(self.headers(body), body, fail)
+        self.receiver.receive_once(self.headers(body), body, self.handle)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_shared_deduplication_is_scoped_by_application_and_keeps_first_result(self) -> None:
+        source = MockIdentitySource(
+            bindings=[
+                (ExternalIdentity("feishu", app_id, "ou_tester"), Account.TESTER)
+                for app_id in ("test-app", "another-app")
+            ]
+        )
+        app = start(StorageBackend.MEMORY, identity_source=source)
+        self.addCleanup(app.close)
+        shared = FeishuEventDeduplicator()
+
+        def process(context: CallContext, event: FeishuEvent) -> str:
+            self.handle(context, event)
+            return event.message_id
+
+        for app_id, expected in (
+            ("test-app", "msg-1"),
+            ("test-app", None),
+            ("another-app", "msg-1"),
+        ):
+            receiver = FeishuReceiver(
+                app, app_id=app_id, encrypt_key="synthetic-key", deduplicator=shared
+            )
+            body = self.event("ou_tester", app_id)
+            self.assertEqual(receiver.receive_once(self.headers(body), body, process), expected)
+        self.assertEqual([event.app_id for _, event in self.calls], ["test-app", "another-app"])

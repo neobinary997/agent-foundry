@@ -7,6 +7,7 @@ from typing import Never, overload
 
 from .applications import Handler, HandlerRegistry
 from .applications.debug import DebugService
+from .applications.direct_chat import ChatDebug
 from .applications.models import ModelManagement
 from .channels import IdentitySource, dispatch
 from .channels.identity import DenialReason, validate_channel
@@ -54,6 +55,18 @@ class Application[Host]:
     handlers: HandlerRegistry = field(default_factory=HandlerRegistry)
     _pending: PendingRuns = field(default_factory=PendingRuns, repr=False)
     _require_persistent_audit: bool = False
+
+    chats: ChatDebug = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        chats = ChatDebug(
+            self.debug,
+            self.bots.resolve,
+            lambda actor, channel: self.record_channel_denial(
+                channel, actor.request_id, "permission_denied", actor
+            ),
+        )
+        object.__setattr__(self, "chats", chats)
 
     def _factory(self) -> AgentFactory:
         return AgentFactory(
