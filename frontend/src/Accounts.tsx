@@ -118,10 +118,10 @@ export function Workbench({ account }: { account: Account }) {
         </div>
       </section>
       <section className="mt-7">
-        <h2 className="font-semibold">{channels ? '首次登记员工映射' : '核对访问权限'}</h2>
+        <h2 className="font-semibold">{channels ? '如何新增映射' : '核对访问权限'}</h2>
         <p className="mt-2 text-sm text-muted-foreground">
           {channels
-            ? '先确认已保存对应的飞书实例，再进入员工映射，选择实例并登记员工的飞书 open_id。'
+            ? '在「员工映射」中选择已保存的飞书实例，点击「新增映射」，填写飞书 open_id 并选择内部员工。'
             : '在「我的账号」中核对当前身份和岗位权限。如需其他权限，请联系管理员。'}
         </p>
       </section>

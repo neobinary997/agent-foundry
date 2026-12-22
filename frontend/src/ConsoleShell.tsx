@@ -46,7 +46,7 @@ function Navigation({ account, compact = false, close }: {
         <div key={path}>
           {!compact && group && pages[index - 1]?.group !== group &&
             <div className="cs-group">{group}</div>}
-          <Link to={path} activeOptions={{ exact: true }} onClick={close}
+          <Link to={path} activeOptions={{ exact: true, includeSearch: false }} onClick={close}
             title={compact ? title : undefined} aria-label={title}>
             <HugeiconsIcon icon={path === '/' ? DashboardSquare01Icon : Exchange01Icon} size={19} />
             {!compact && <span>{title}</span>}

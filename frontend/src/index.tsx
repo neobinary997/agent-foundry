@@ -6,6 +6,7 @@ import {
 import './styles.css';
 import { AccountDetails, AccountPicker, roles, Workbench } from './Accounts';
 import { Channels } from './Channels';
+import { channelSearch } from './channelSelection';
 import { ConsoleShell, LoginHeader } from './ConsoleShell';
 import { resolvePage } from './navigation';
 import { PasswordLogin } from './PasswordLogin';
@@ -132,7 +133,7 @@ const routeTree = root.addChildren([
   createRoute({ getParentRoute: () => root, path: '/', component: Home }),
   createRoute({ getParentRoute: () => root, path: '/account', component: Profile }),
   createRoute({ getParentRoute: () => root, path: '/accounts', component: SwitchAccount }),
-  createRoute({ getParentRoute: () => root, path: '/channels', component: ChannelPage }),
+  createRoute({ getParentRoute: () => root, path: '/channels', validateSearch: channelSearch, component: ChannelPage }),
 ]);
 const router = createRouter({ routeTree });
 
