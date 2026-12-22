@@ -23,6 +23,7 @@ class AuditAction(StrEnum):
     RUN_EVENTS = "run.events"
     RUN_GET = "run.get"
     RUN_WAIT = "run.wait"
+    RUN_CANCEL = "run.cancel"
     RUN_EXECUTE = "run.execute"
     RUN_SUBMIT = "run.submit"
     AUDIT_READ = "audit.read"
@@ -44,6 +45,8 @@ class AuditResult(StrEnum):
 class AuditReason(StrEnum):
     PERMISSION_DENIED = "permission_denied"
     QUEUE_CLOSED = "queue_closed"
+    CANCELLED = "cancelled"
+    RUN_TIMEOUT = "run_timeout"
     QUEUE_TIMEOUT = "queue_timeout"
     CAPACITY_EXCEEDED = "capacity_exceeded"
     INVALID_INPUT = "invalid_input"

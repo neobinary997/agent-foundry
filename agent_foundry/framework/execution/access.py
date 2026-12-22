@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from agent_foundry.framework.audit import (
     AuditAction,
@@ -45,7 +46,8 @@ class RunAccess:
         if self._required is None:
             self._required = (
                 AgentAction.READ_OWN_HISTORY
-                if run.ended_at is not None and self.action != AuditAction.RUN_EXECUTE
+                if run.ended_at is not None
+                and self.action not in (AuditAction.RUN_EXECUTE, AuditAction.RUN_CANCEL)
                 else AgentAction.DEBUG
             )
         if not has_agent_action(tx.grants, self.context, session.agent_id, self._required):
@@ -102,13 +104,13 @@ class RunAccess:
         return run
 
     @contextmanager
-    def _reading(self, *, audit_success: bool = True) -> Iterator[tuple[Transaction, Run]]:
+    def _operation(self, *, audit_success: bool = True) -> Iterator[tuple[Transaction, Run]]:
         try:
             with self.storage.transaction() as tx:
                 run = self.recheck(tx)
                 yield tx, run
                 if audit_success:
-                    self._record_read(tx, run)
+                    self._record_success(tx, run)
         except (RunDenied, SubmissionDenied):
             self.failure(AuditReason.PERMISSION_DENIED)
             raise
@@ -116,7 +118,7 @@ class RunAccess:
             self.failure(AuditReason.STORAGE_FAILURE)
             raise
 
-    def _record_read(self, tx: Transaction, run: Run) -> None:
+    def _record_success(self, tx: Transaction, run: Run) -> None:
         append_audit(
             tx,
             AuditEvent(
@@ -129,12 +131,25 @@ class RunAccess:
             ),
         )
 
+    def cancel(self) -> bool:
+        with self._operation(audit_success=False) as (tx, run):
+            if run.ended_at is None:
+                tx.runs.finish_run(self.run_id, datetime.now(UTC), error_code=AuditReason.CANCELLED)
+                if run.started_at is None:
+                    tx.sessions.release_session(
+                        run.session_id, self.run_id, reply=None, mapping=None
+                    )
+                self._record_success(tx, run)
+                return True
+        self.failure(AuditReason.CONFLICT)
+        return False
+
     def read_event(self, sequence: int, *, opening: bool) -> tuple[RunEvent | None, bool]:
-        with self._reading(audit_success=opening) as (tx, run):
+        with self._operation(audit_success=opening) as (tx, run):
             return tx.runs.get_event(self.run_id, sequence), run.ended_at is not None
 
     def read(self) -> RunView:
-        with self._reading() as (tx, run):
+        with self._operation() as (tx, run):
             if self.action == AuditAction.RUN_WAIT and run.ended_at is None:
                 raise RunInterrupted("执行中断，请核对已提交状态")
             reply = next(

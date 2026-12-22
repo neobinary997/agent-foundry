@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -9,10 +10,8 @@ from agent_foundry.framework.audit import (
     AuditResult,
     append_audit,
 )
-from agent_foundry.framework.authorization import CallContext
 from agent_foundry.framework.interfaces.agents import DEFAULT_APPLICATION_REVISION
 from agent_foundry.framework.interfaces.runtime import Event, Request, Runtime
-from agent_foundry.framework.interfaces.storage import Storage
 from agent_foundry.framework.interfaces.submission import RecoveryMapping
 from agent_foundry.framework.sessions import StreamRedactor, redact
 
@@ -30,110 +29,153 @@ class _FragmentWriteFailed(RuntimeError):
     pass
 
 
-async def _invoke(
-    access: RunAccess,
-    runtime: Runtime,
-    request: Request,
-    verify: Callable[[str, str], str],
-    retain_messages: bool,
-    notify: Callable[[], None],
-) -> _Outcome:
-    try:
-        access.authorize()
-        with access.storage.transaction() as tx:
-            run = access.recheck(tx)
-    except RunDenied:
-        return _Outcome(AuditReason.PERMISSION_DENIED)
-    except Exception:
-        return _Outcome(AuditReason.STORAGE_FAILURE)
+@dataclass(frozen=True, slots=True, repr=False)
+class Turn:
+    access: RunAccess
+    runtime: Runtime
+    request: Request
+    verify: Callable[[str, str], str]
+    retain_messages: bool
+    notify: Callable[[], None]
+    stopped: Callable[[], bool]
+    timed_out: Callable[[], None]
 
-    # 自定义应用只核验最终回复，不能把未经核验的片段作为正文交付。
-    stream_text = retain_messages and request.application_revision == DEFAULT_APPLICATION_REVISION
-    redactor = StreamRedactor()
+    async def execute(self, *, queue_expired: bool, run_timeout: float) -> None:
+        access, request = self.access, self.request
+        storage = access.storage
+        try:
+            if queue_expired:
+                outcome = _Outcome(AuditReason.QUEUE_TIMEOUT)
+            else:
+                with storage.transaction() as tx:
+                    tx.runs.start_run(request.run_id, datetime.now(UTC))
+                    if request.native_session_id is not None:
+                        tx.sessions.consume_mapping(request.session_id, request.run_id)
+                self.notify()
+                try:
+                    outcome = await self._invoke(run_timeout)
+                finally:
+                    # 引擎可能忽略取消并继续产出。仅在它退出后释放已终止的会话。
+                    if self.stopped():
+                        with storage.transaction() as tx:
+                            tx.sessions.release_session(
+                                request.session_id, request.run_id, reply=None, mapping=None
+                            )
+                if self.stopped():
+                    return
+            with storage.transaction() as tx:
+                tx.runs.finish_run(
+                    request.run_id,
+                    datetime.now(UTC),
+                    error_code=outcome.failure,
+                )
+                tx.sessions.release_session(
+                    request.session_id,
+                    request.run_id,
+                    reply=outcome.reply,
+                    mapping=outcome.mapping,
+                )
+                if outcome.failure is None:
+                    append_audit(
+                        tx,
+                        AuditEvent(
+                            access.context,
+                            AuditAction.RUN_EXECUTE,
+                            request.run_id,
+                            result=AuditResult.SUCCESS,
+                            run_id=request.run_id,
+                            session_id=request.session_id,
+                        ),
+                    )
+            self.notify()
+        except Exception:
+            access.failure(AuditReason.STORAGE_FAILURE)
+            return
+        if outcome.failure is not None:
+            access.failure(outcome.failure)
 
-    async def emit(event: Event) -> None:
-        text = redactor.fragment(event.text) if stream_text else None
+    async def _invoke(self, run_timeout: float) -> _Outcome:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + run_timeout
+        access = self.access
+        try:
+            access.authorize()
+        except RunDenied:
+            return _Outcome(AuditReason.PERMISSION_DENIED)
+        except Exception:
+            return _Outcome(AuditReason.STORAGE_FAILURE)
+
+        async with asyncio.TaskGroup() as group:
+            invocation = group.create_task(self._invoke_runtime(deadline))
+            await asyncio.wait({invocation}, timeout=deadline - loop.time())
+            if invocation.done() and loop.time() < deadline:
+                return invocation.result()
+            with access.storage.transaction() as tx:
+                tx.runs.finish_run(
+                    self.request.run_id, datetime.now(UTC), error_code=AuditReason.RUN_TIMEOUT
+                )
+            self.timed_out()
+            invocation.cancel()
+            access.failure(AuditReason.RUN_TIMEOUT)
+            return _Outcome(AuditReason.RUN_TIMEOUT)
+
+    async def _invoke_runtime(self, deadline: float) -> _Outcome:
+        access, runtime, request = self.access, self.runtime, self.request
+
+        def stopped() -> bool:
+            return self.stopped() or asyncio.get_running_loop().time() >= deadline
+
+        if stopped():
+            return _Outcome(AuditReason.CANCELLED)
         try:
             with access.storage.transaction() as tx:
-                tx.runs.append_fragment(request.run_id, datetime.now(UTC), text)
-        except Exception as error:
-            raise _FragmentWriteFailed from error
-        notify()
+                run = access.recheck(tx)
+        except RunDenied:
+            return _Outcome(AuditReason.PERMISSION_DENIED)
+        except Exception:
+            return _Outcome(AuditReason.STORAGE_FAILURE)
 
-    try:
-        result = await runtime.execute(request, emit)
-        native = result.native_session_id
-        mapping = None
-        if (
-            request.retain_native_history
-            and native
-            and await runtime.has_native_history(request.session_id, native)
-        ):
-            mapping = RecoveryMapping(request.session_id, run.engine, native, request.run_id)
-    except _FragmentWriteFailed:
-        return _Outcome(AuditReason.STORAGE_FAILURE)
-    except Exception:
-        return _Outcome(AuditReason.ENGINE_FAILURE)
+        # 自定义应用只核验最终回复，不能把未经核验的片段作为正文交付。
+        stream_text = (
+            self.retain_messages and request.application_revision == DEFAULT_APPLICATION_REVISION
+        )
+        redactor = StreamRedactor()
 
-    try:
-        reply = verify(request.application_revision, result.reply)
-        if type(reply) is not str or not reply.strip():
-            raise ValueError("核验未返回最终回复")
-        reply.encode()
-        return _Outcome(reply=redact(reply) if retain_messages else None, mapping=mapping)
-    except Exception:
-        return _Outcome(AuditReason.VERIFICATION_FAILURE)
+        async def emit(event: Event) -> None:
+            if stopped():
+                return
+            text = redactor.fragment(event.text) if stream_text else None
+            try:
+                with access.storage.transaction() as tx:
+                    tx.runs.append_fragment(request.run_id, datetime.now(UTC), text)
+            except Exception as error:
+                raise _FragmentWriteFailed from error
+            self.notify()
 
+        try:
+            result = await runtime.execute(request, emit)
+            if stopped():
+                return _Outcome(AuditReason.CANCELLED)
+            native = result.native_session_id
+            mapping = None
+            if (
+                request.retain_native_history
+                and native
+                and await runtime.has_native_history(request.session_id, native)
+            ):
+                mapping = RecoveryMapping(request.session_id, run.engine, native, request.run_id)
+        except _FragmentWriteFailed:
+            return _Outcome(AuditReason.STORAGE_FAILURE)
+        except Exception:
+            return _Outcome(AuditReason.ENGINE_FAILURE)
 
-async def execute_turn(
-    storage: Storage,
-    runtime: Runtime,
-    request: Request,
-    verify: Callable[[str, str], str],
-    context: CallContext,
-    retain_messages: bool,
-    notify: Callable[[], None],
-    *,
-    queue_expired: bool,
-) -> None:
-    access = RunAccess(storage, context, request.run_id, AuditAction.RUN_EXECUTE)
-    try:
-        if queue_expired:
-            outcome = _Outcome(AuditReason.QUEUE_TIMEOUT)
-        else:
-            with storage.transaction() as tx:
-                tx.runs.start_run(request.run_id, datetime.now(UTC))
-                if request.native_session_id is not None:
-                    tx.sessions.consume_mapping(request.session_id, request.run_id)
-            notify()
-            outcome = await _invoke(access, runtime, request, verify, retain_messages, notify)
-        with storage.transaction() as tx:
-            tx.runs.finish_run(
-                request.run_id,
-                datetime.now(UTC),
-                error_code=outcome.failure,
-            )
-            tx.sessions.release_session(
-                request.session_id,
-                request.run_id,
-                reply=outcome.reply,
-                mapping=outcome.mapping,
-            )
-            if outcome.failure is None:
-                append_audit(
-                    tx,
-                    AuditEvent(
-                        context,
-                        AuditAction.RUN_EXECUTE,
-                        request.run_id,
-                        result=AuditResult.SUCCESS,
-                        run_id=request.run_id,
-                        session_id=request.session_id,
-                    ),
-                )
-        notify()
-    except Exception:
-        access.failure(AuditReason.STORAGE_FAILURE)
-        return
-    if outcome.failure is not None:
-        access.failure(outcome.failure)
+        if stopped():
+            return _Outcome(AuditReason.CANCELLED)
+        try:
+            reply = self.verify(request.application_revision, result.reply)
+            if type(reply) is not str or not reply.strip():
+                raise ValueError("核验未返回最终回复")
+            reply.encode()
+            return _Outcome(reply=redact(reply) if self.retain_messages else None, mapping=mapping)
+        except Exception:
+            return _Outcome(AuditReason.VERIFICATION_FAILURE)

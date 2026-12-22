@@ -86,6 +86,10 @@ class Application[Host]:
     def get_run(self, run_id: str, context: CallContext) -> RunView:
         return self._pending.get_run(self.storage, run_id, context)
 
+    async def cancel(self, run_id: str, context: CallContext) -> bool:
+        """仅在本次请求将执行转为 CANCELLED 时返回 True。"""
+        return await self._pending.cancel(self.storage, run_id, context)
+
     def events(
         self, run_id: str, context: CallContext, *, after_sequence: int = 0
     ) -> AsyncIterator[RunEvent]:
@@ -123,6 +127,7 @@ def start(
     pending_capacity: int = 64,
     max_concurrency: int = 1,
     queue_timeout: float = 60.0,
+    run_timeout: float = 300.0,
     provider_credentials: Mapping[str, str] | None = None,
 ) -> Application[object]: ...
 
@@ -138,6 +143,7 @@ def start[Host](
     pending_capacity: int = 64,
     max_concurrency: int = 1,
     queue_timeout: float = 60.0,
+    run_timeout: float = 300.0,
     provider_credentials: Mapping[str, str] | None = None,
     identity_source: IdentitySource[Host],
 ) -> Application[Host]: ...
@@ -153,11 +159,17 @@ def start[Host](
     pending_capacity: int = 64,
     max_concurrency: int = 1,
     queue_timeout: float = 60.0,
+    run_timeout: float = 300.0,
     provider_credentials: Mapping[str, str] | None = None,
     identity_source: IdentitySource[Host] | None = None,
 ) -> Application[Host]:
     pending = PendingRuns(
-        pending_capacity, retain_messages, max_concurrency, retain_native_history, queue_timeout
+        capacity=pending_capacity,
+        retain_messages=retain_messages,
+        max_concurrency=max_concurrency,
+        retain_native_history=retain_native_history,
+        queue_timeout=queue_timeout,
+        run_timeout=run_timeout,
     )
     backend: Storage
     if storage == StorageBackend.SQLITE:

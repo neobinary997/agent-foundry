@@ -34,7 +34,7 @@ from agent_foundry.framework.sessions import redact
 
 from .access import RunAccess
 from .access import RunInterrupted as RunInterrupted
-from .lifecycle import execute_turn
+from .lifecycle import Turn
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,7 +64,7 @@ class _Pending:
     runtime: Runtime
     request: Request
     directory: TemporaryDirectory[str]
-    done: Future[None] = field(default_factory=Future)
+    terminal: Future[None] = field(default_factory=Future)
     changed: Future[None] = field(default_factory=Future)
 
 
@@ -82,6 +82,7 @@ class PendingRuns:
         max_concurrency: int = 1,
         retain_native_history: bool = False,
         queue_timeout: float = 60.0,
+        run_timeout: float = 300.0,
     ) -> None:
         if type(capacity) is not int or capacity < 1:
             raise ValueError("排队容量须为正整数")
@@ -91,6 +92,9 @@ class PendingRuns:
             raise ValueError("并发名额须为正整数")
         if type(queue_timeout) not in (int, float) or not 0 < queue_timeout < float("inf"):
             raise ValueError("排队超时须为有限正数，单位为秒")
+        if type(run_timeout) not in (int, float) or not 0 < run_timeout < float("inf"):
+            raise ValueError("运行超时须为有限正数，单位为秒")
+        self._run_timeout = run_timeout
         self._available = max_concurrency
         self._queue_timeout = queue_timeout
         self._queued: deque[Future[None]] = deque()
@@ -116,7 +120,8 @@ class PendingRuns:
         with ExitStack() as cleanup:
             for item in items.values():
                 item.changed.set_result(None)
-                item.done.set_result(None)
+                if not item.terminal.done():
+                    item.terminal.set_result(None)
                 cleanup.callback(item.directory.cleanup)
 
     @contextmanager
@@ -203,11 +208,10 @@ class PendingRuns:
                     tx, binding, context, handle, retained, resolved.provider.model, mapping
                 )
             with self._lock:
-                self._items[handle.id] = _Pending(environment, runtime, request, directory)
+                item = _Pending(environment, runtime, request, directory)
+                self._items[handle.id] = item
                 cleanup.pop_all()
-                task = asyncio.create_task(
-                    self._run(storage, runtime, request, verify, context, deadline)
-                )
+                task = asyncio.create_task(self._run(storage, item, verify, context, deadline))
                 self._tasks[handle.id] = task
                 task.add_done_callback(lambda finished: self._release(handle.id, finished))
         return handle
@@ -223,13 +227,13 @@ class PendingRuns:
                 item.directory.cleanup()
             finally:
                 item.changed.set_result(None)
-                item.done.set_result(None)
+                if not item.terminal.done():
+                    item.terminal.set_result(None)
 
     async def _run(
         self,
         storage: Storage,
-        runtime: Runtime,
-        request: Request,
+        item: _Pending,
         verify: Callable[[str, str], str],
         context: CallContext,
         deadline: float,
@@ -243,21 +247,27 @@ class PendingRuns:
                 await asyncio.wait({asyncio.wrap_future(permit)}, timeout=deadline - loop.time())
             if self._closed:
                 return
-            await execute_turn(
-                storage,
-                runtime,
-                request,
-                verify,
-                context,
-                self._retain_messages,
-                lambda: self._notify(request.run_id),
+            turn = Turn(
+                access=RunAccess(storage, context, item.request.run_id, AuditAction.RUN_EXECUTE),
+                runtime=item.runtime,
+                request=item.request,
+                verify=verify,
+                retain_messages=self._retain_messages,
+                notify=lambda: self._notify(item.request.run_id),
+                stopped=item.terminal.done,
+                timed_out=lambda: self._notify(item.request.run_id, stopped=True),
+            )
+            await turn.execute(
+                run_timeout=self._run_timeout,
                 queue_expired=not permit.done() or loop.time() >= deadline,
             )
 
-    def _notify(self, run_id: str) -> None:
+    def _notify(self, run_id: str, *, stopped: bool = False) -> None:
         with self._lock:
             item = self._items.get(run_id)
             if item is not None:
+                if stopped:
+                    item.terminal.set_result(None)
                 changed, item.changed = item.changed, Future()
                 changed.set_result(None)
 
@@ -278,7 +288,7 @@ class PendingRuns:
             opening = False
             if event is not None:
                 yield event
-                if event.kind in ("COMPLETED", "FAILED", "TIMEOUT"):
+                if event.kind in ("COMPLETED", "FAILED", "CANCELLED", "TIMEOUT"):
                     return
                 after_sequence = event.sequence
             elif ended:
@@ -287,6 +297,25 @@ class PendingRuns:
                 raise RunInterrupted("执行中断，请核对已提交的事件")
             else:
                 await asyncio.shield(asyncio.wrap_future(changed))
+
+    async def cancel(self, storage: Storage, run_id: str, context: CallContext) -> bool:
+        access = RunAccess(storage, context, run_id, AuditAction.RUN_CANCEL)
+        access.authorize()
+        with self._lock:
+            task = self._tasks.get(run_id)
+        # 与启动、终态提交在同一事件循环串行处理，避免跨线程直接操作 Task。
+        if task is not None and task.get_loop() is not asyncio.get_running_loop():
+            result = asyncio.run_coroutine_threadsafe(self._cancel(access, task), task.get_loop())
+            return await asyncio.wrap_future(result)
+        return await self._cancel(access, task)
+
+    async def _cancel(self, access: RunAccess, task: asyncio.Task[None] | None) -> bool:
+        if not access.cancel():
+            return False
+        if task is not None:
+            task.cancel()
+        self._notify(access.run_id, stopped=True)
+        return True
 
     def get_run(self, storage: Storage, run_id: str, context: CallContext) -> RunView:
         access = RunAccess(storage, context, run_id, AuditAction.RUN_GET)
@@ -299,7 +328,7 @@ class PendingRuns:
         with self._lock:
             item = self._items.get(run_id)
         if item is not None:
-            await asyncio.shield(asyncio.wrap_future(item.done))
+            await asyncio.shield(asyncio.wrap_future(item.terminal))
         return access.read()
 
     def _write(

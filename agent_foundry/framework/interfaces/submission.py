@@ -38,7 +38,7 @@ class Session:
         return GrantKey(self.principal_kind, self.principal_id, self.scope, self.agent_id)
 
 
-type RunStatus = Literal["PENDING", "RUNNING", "COMPLETED", "FAILED", "TIMEOUT"]
+type RunStatus = Literal["PENDING", "RUNNING", "COMPLETED", "FAILED", "CANCELLED", "TIMEOUT"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,9 +54,15 @@ class Run:
     error_code: AuditReason | None = None
     status: RunStatus = field(init=False, default="PENDING")
 
+    @property
+    def requires_cleanup(self) -> bool:
+        return self.started_at is not None and self.status in ("CANCELLED", "TIMEOUT")
+
     def __post_init__(self) -> None:
         if self.ended_at is not None:
-            if self.error_code == AuditReason.QUEUE_TIMEOUT:
+            if self.error_code == AuditReason.CANCELLED:
+                object.__setattr__(self, "status", "CANCELLED")
+            elif self.error_code in (AuditReason.QUEUE_TIMEOUT, AuditReason.RUN_TIMEOUT):
                 object.__setattr__(self, "status", "TIMEOUT")
             else:
                 object.__setattr__(self, "status", "FAILED" if self.error_code else "COMPLETED")

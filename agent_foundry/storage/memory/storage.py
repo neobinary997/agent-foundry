@@ -62,6 +62,10 @@ class _Records:
     events: dict[str, tuple[RunEvent, ...]] = field(default_factory=dict)
     mappings: tuple[RecoveryMapping, ...] = ()
 
+    def active_count(self) -> int:
+        active = {s.active_run_id for s in self.sessions}
+        return sum(run.run_id in active for run in self.runs)
+
     def append(self, event: RunEvent) -> "_Records":
         previous = self.events.get(event.run_id, ())
         if event.sequence != len(previous) + 1:
@@ -232,7 +236,7 @@ class _Transaction:
     def check_capacity(self, capacity: int) -> None:
         if type(capacity) is not int or capacity < 1:
             raise ValueError("排队容量须为正整数")
-        if sum(r.ended_at is None for r in self.list_runs()) >= capacity:
+        if self._records.active_count() + len(self._delta.runs) >= capacity:
             raise CapacityExceeded("排队容量已满")
 
     def insert_run(self, run: Run, capacity: int, actor: CallContext) -> None:
@@ -280,11 +284,11 @@ class _Transaction:
             raise ValueError("首事件序号无效")
         self._delta = self._delta.append(event)
 
-    def _expect_run(self, run_id: str, expected: str) -> Run:
+    def _expect_run(self, run_id: str, *expected: str) -> Run:
         self._check_open()
         for run in self._records.runs:
             if run.run_id == run_id:
-                if run.status != expected:
+                if run.status not in expected:
                     raise RuntimeError("执行状态已变化")
                 return run
         raise LookupError("执行不存在")
@@ -312,8 +316,11 @@ class _Transaction:
     ) -> None:
         if error_code is not None and not isinstance(error_code, AuditReason):
             raise ValueError("无效的执行错误类别")
-        expected = "PENDING" if error_code == AuditReason.QUEUE_TIMEOUT else "RUNNING"
-        run = self._expect_run(run_id, expected)
+        if error_code == AuditReason.CANCELLED:
+            run = self._expect_run(run_id, "PENDING", "RUNNING")
+        else:
+            expected = "PENDING" if error_code == AuditReason.QUEUE_TIMEOUT else "RUNNING"
+            run = self._expect_run(run_id, expected)
         self._stage(_Transition(run, replace(run, ended_at=at, error_code=error_code), at))
 
     def release_session(
@@ -335,7 +342,11 @@ class _Transaction:
             ),
             None,
         )
-        if run is None or run.ended_at is None or run.session_id != session_id:
+        if run is None:
+            run = self._expect_run(run_id, "CANCELLED", "TIMEOUT")
+            if not run.requires_cleanup:
+                raise ValueError("执行未进入清理阶段")
+        if run.ended_at is None or run.session_id != session_id:
             raise ValueError("释放会话须与本轮终态一起提交")
         session = next(s for s in self._records.sessions if s.session_id == session_id)
         if session.active_run_id != run_id:
@@ -371,11 +382,14 @@ class _Transaction:
                     current = current.consume(mapping)
                 elif any(m.session_id == change.after.session_id for m in current.mappings):
                     raise ValueError("启动追问时须使用原生映射")
-            if change.after.ended_at is not None:
-                release = self._releases.get(change.after.run_id)
-                if release is None:
-                    raise ValueError("执行终态须与会话释放一起提交")
-                current = current.release(release)
+            if (
+                change.after.ended_at is not None
+                and not change.after.requires_cleanup
+                and change.after.run_id not in self._releases
+            ):
+                raise ValueError("执行终态须与会话释放一起提交")
+        for release in self._releases.values():
+            current = current.release(release)
         if not self._delta.sessions and not self._claims:
             return current
         for run_id, mapping in self._claims.items():
@@ -386,7 +400,7 @@ class _Transaction:
             raise ValueError("会话须关联执行")
         if len(self._delta.events) != len(self._delta.runs):
             raise ValueError("执行须关联首事件")
-        active = sum(r.ended_at is None for r in current.runs)
+        active = current.active_count()
         if active + len(self._delta.runs) > self._capacity:
             raise CapacityExceeded("排队容量已满")
         for run in self._delta.runs:
@@ -589,7 +603,12 @@ class MemoryStorage(AuditedStorage):
                         raise ValueError("授权 ID 重复")
                 if tx._event_read or any(
                     event.action
-                    in (AuditAction.RUN_GET, AuditAction.RUN_WAIT, AuditAction.SESSION_GET)
+                    in (
+                        AuditAction.RUN_CANCEL,
+                        AuditAction.RUN_GET,
+                        AuditAction.RUN_WAIT,
+                        AuditAction.SESSION_GET,
+                    )
                     and event.result == AuditResult.SUCCESS
                     for event in tx._events.values()
                 ):
