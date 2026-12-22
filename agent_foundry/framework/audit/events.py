@@ -61,6 +61,7 @@ class AuditReason(StrEnum):
     MISSING_INSTRUCTIONS = "missing_instructions"
     AGENT_DISABLED = "agent_disabled"
     HISTORY_UNAVAILABLE = "history_unavailable"
+    REPLY_UNAVAILABLE = "reply_unavailable"
     ENGINE_FAILURE = "engine_failure"
     VERIFICATION_FAILURE = "verification_failure"
     ENGINE_UNAVAILABLE = "engine_unavailable"

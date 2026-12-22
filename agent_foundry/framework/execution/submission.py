@@ -194,6 +194,10 @@ class PendingRuns:
         if self._closed:
             raise QueueClosed("提交队列已关闭")
 
+    @property
+    def can_deliver_reply(self) -> bool:
+        return self._retain_messages
+
     def check_capacity(self, tx: Transaction) -> None:
         with self._lock:
             self._check_open()

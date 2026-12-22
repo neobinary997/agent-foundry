@@ -45,14 +45,16 @@ class _AccessRevoked(PermissionError):
 
 @dataclass(frozen=True, slots=True)
 class DraftAgent(DraftBinding):
-    _submit: Callable[["DraftAgent", str, CallContext], RunHandle] | None = field(
+    _submit: Callable[["DraftAgent", str, CallContext, bool], RunHandle] | None = field(
         default=None, compare=False, repr=False
     )
 
-    async def execute(self, message: str, context: CallContext) -> RunHandle:
+    async def execute(
+        self, message: str, context: CallContext, *, require_reply: bool = False
+    ) -> RunHandle:
         if self._submit is None:
             raise RuntimeError("请重新装配调试入口")
-        return self._submit(self, message, context)
+        return self._submit(self, message, context, require_reply)
 
     def __reduce__(self) -> tuple[type["DraftAgent"], tuple[object, ...]]:
         # 进程间只传递绑定元数据，接收方须按自己的当前权限重新装配。
@@ -62,12 +64,14 @@ class DraftAgent(DraftBinding):
 @dataclass(frozen=True, slots=True)
 class SessionAgent(DraftBinding):
     session_id: str
-    _submit: Callable[["SessionAgent", str, str, CallContext], RunHandle] = field(
+    _submit: Callable[["SessionAgent", str, str, CallContext, bool], RunHandle] = field(
         compare=False, repr=False
     )
 
-    async def resume(self, session_id: str, message: str, context: CallContext) -> RunHandle:
-        return self._submit(self, session_id, message, context)
+    async def resume(
+        self, session_id: str, message: str, context: CallContext, *, require_reply: bool = False
+    ) -> RunHandle:
+        return self._submit(self, session_id, message, context, require_reply)
 
 
 class AgentFactory:
@@ -217,8 +221,8 @@ class AgentFactory:
             )
             return replace(
                 entry,
-                _submit=lambda agent, message, caller: self._execute(
-                    entry, key, agent == entry, message, caller
+                _submit=lambda agent, message, caller, require_reply: self._execute(
+                    entry, key, agent == entry, message, caller, require_reply=require_reply
                 ),
             )
 
@@ -249,10 +253,20 @@ class AgentFactory:
                 )
 
             def submit(
-                agent: SessionAgent, sid: str, message: str, caller: CallContext
+                agent: SessionAgent,
+                sid: str,
+                message: str,
+                caller: CallContext,
+                require_reply: bool,
             ) -> RunHandle:
                 return self._execute(
-                    binding, key, agent == entry and sid == session_id, message, caller, session_id
+                    binding,
+                    key,
+                    agent == entry and sid == session_id,
+                    message,
+                    caller,
+                    session_id,
+                    require_reply=require_reply,
                 )
 
             entry = SessionAgent(
@@ -299,6 +313,8 @@ class AgentFactory:
         message: str,
         context: CallContext,
         session_id: str | None = None,
+        *,
+        require_reply: bool,
     ) -> RunHandle:
         if not valid_identifier(context.request_id):
             record_audit(
@@ -335,6 +351,10 @@ class AgentFactory:
                 return current
 
             self._check_input(message)
+            if require_reply and not self._pending.can_deliver_reply:
+                raise DraftConfigurationError(
+                    AuditReason.REPLY_UNAVAILABLE, "当前留存策略不允许交付回复正文"
+                )
             with self._storage.transaction() as tx:
                 registered = resolve(tx).runtime
                 mapping = None if session_id is None else self._mapping(tx, session_id, binding)

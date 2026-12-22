@@ -9,6 +9,7 @@ from agent_foundry.applications import Handler
 from agent_foundry.bootstrap import StorageBackend, start
 from agent_foundry.channels import MockIdentitySource
 from agent_foundry.framework.authorization import AgentAction, PrincipalKind
+from agent_foundry.framework.interfaces.runtime import NativeHistoryUnavailable, Request
 from agent_foundry.framework.interfaces.storage import Transaction
 from agent_foundry.runtimes.simulated import SimulatedRuntime, SimulationPause, SimulationPlan
 from tests.contracts.audit_contract import context
@@ -232,12 +233,17 @@ class FirstTurnTests(unittest.IsolatedAsyncioTestCase):
                     )
                     self.addCleanup(app.close)
                     user = login(app, "tester")
-                    entry = app.get_draft_agent(configure_agent(app, "simulated", CONFIG), user)
-                    engine = app.runtimes.resolve("simulated")
-                    assert isinstance(engine, SimulatedRuntime)
+                    requests: list[Request] = []
+                    engine = SimulatedRuntime(observe_request=requests.append)
+                    app.runtimes.register("report", engine)
+                    draft = configure_agent(app, "report", CONFIG)
+                    entry = app.get_draft_agent(draft, login(app, "tester"))
                     engine.enqueue(SimulationPlan(reply="合成结论\ntoken=DEMO_VALUE"))
                     first = await entry.execute("合成材料", user)
-                    result = await app.wait(first.id, user)
+                    result = await app.wait(first.id, login(app, "tester"))
+                    self.assertEqual(result.status, "COMPLETED")
+                    (request,) = requests
+                    self.assertEqual(request.retain_native_history, history)
                     self.assertEqual(result.reply, "合成结论\n[已脱敏]" if messages else None)
                     with app.storage.transaction() as tx:
                         mapping = tx.sessions.get_recovery_mapping(first.session_id)
@@ -248,23 +254,32 @@ class FirstTurnTests(unittest.IsolatedAsyncioTestCase):
                             tx.runs.list_events(),
                             tx.sessions.list_messages(),
                             result,
-                            app.get_run(first.id, user),
+                            app.get_run(first.id, login(app, "tester")),
                             first,
                         )
-                    stream = [e async for e in app.events(first.id, user)]
+                    stream = [e async for e in app.events(first.id, login(app, "tester"))]
                     self.assertEqual(
                         [event.text for event in stream if event.kind == "DELTA"],
                         ["合成", "回复"] if messages else [None, None],
                     )
-                    self.assertNotIn("DEMO_VALUE", repr(public))
+                    audit = app.storage.query_audit(
+                        login(app, "auditor"), request_id=user.request_id
+                    )
+                    self.assertEqual(
+                        {e.action for e in audit if e.run_id == first.id and e.result == "success"},
+                        {"run.submit", "run.execute"},
+                    )
+                    self.assertNotIn("DEMO_VALUE", repr((public, audit)))
                     if not messages:
-                        self.assertNotIn("合成结论", repr(public))
-                        self.assertNotIn("合成材料", repr(public))
+                        self.assertNotIn("合成结论", repr((public, audit)))
+                        self.assertNotIn("合成材料", repr((public, audit)))
                     if not history:
                         self.assertIsNone(mapping)
+                        with self.assertRaises(NativeHistoryUnavailable):
+                            app.get_session_agent(first.session_id, login(app, "tester"))
                         continue
                     assert mapping is not None
-                    self.assertEqual(mapping.engine, "simulated")
+                    self.assertEqual(mapping.engine, "report")
                     native = mapping.native_session_id
                     self.assertTrue(await engine.has_native_history(first.session_id, native))
                     self.assertFalse(
