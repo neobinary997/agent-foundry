@@ -53,7 +53,8 @@
 .cs-main .account:hover { background: var(--accent); }
 .cs-menu a:hover, .cs-menu [data-highlighted] { background: var(--muted); }
 .cs-menu, .cs-drawer { background: var(--card); color: var(--foreground); border: 1px solid var(--border); box-shadow: 0 8px 32px #0002; }
-.cs-menu { border-radius: 12px; padding: 5px; min-width: 160px; z-index: 20; }
+.cs-menu-positioner { z-index: 20; }
+.cs-menu { border-radius: 12px; padding: 5px; min-width: 160px; }
 .cs-menu [role=menuitem] { padding: 9px 12px; border-radius: 7px; display: block; cursor: pointer; }
 .cs-menu-name { padding: 8px 12px; color: var(--muted-foreground); border-bottom: 1px solid var(--border); font-size: 12px; }
 .cs-mobile { display: none; }

@@ -108,7 +108,7 @@ function PersonalMenu({ account, devLogin, logout }: MenuProps) {
         <HugeiconsIcon icon={ArrowDown01Icon} size={14} />
       </Menu.Trigger>
       <Menu.Portal>
-        <Menu.Positioner sideOffset={8} align="end">
+        <Menu.Positioner className="cs-menu-positioner" sideOffset={8} align="end">
           <Menu.Popup className="cs-menu">
             <div className="cs-menu-name">{roles[account].name} · {account}</div>
             <Menu.Item render={<Link to="/account" />}>我的账号</Menu.Item>
