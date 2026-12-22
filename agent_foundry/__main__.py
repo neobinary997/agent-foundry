@@ -23,14 +23,20 @@ def main() -> None:
             return
         import uvicorn
 
+        from .channels import ExternalIdentity, MockIdentitySource
         from .channels.http import create_app
-        from .channels.mock_identity import MockIdentitySource
+        from .channels.mock_identity import DEVELOPMENT_ACCOUNTS
 
+        application_id = "console"
+        bindings = [
+            (ExternalIdentity("web", application_id, account.value), account)
+            for account in DEVELOPMENT_ACCOUNTS
+        ]
         app = start(
             backend,
             sqlite_path=args.sqlite_path,
             require_persistent_audit=audit,
-            identity_source=MockIdentitySource(),
+            identity_source=MockIdentitySource(bindings=bindings),
         )
     except StorageUnavailable as exc:
         parser.exit(1, f"{parser.prog}: {exc}\n")
@@ -40,7 +46,7 @@ def main() -> None:
             print("前端尚未构建，仅启动 API。可在 frontend/ 执行 bun run dev。", flush=True)
         with suppress(KeyboardInterrupt):
             uvicorn.run(
-                create_app(app, static_dir),
+                create_app(app, static_dir, application_id=application_id),
                 host="127.0.0.1",
                 port=args.port,
                 access_log=False,

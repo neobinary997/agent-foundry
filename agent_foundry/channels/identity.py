@@ -52,7 +52,7 @@ class ChannelHost(Protocol):
 
     def record_channel_denial(
         self,
-        channel: Literal["web", "feishu"],
+        channel: str,
         request_id: str,
         reason: DenialReason,
         context: CallContext | None = None,

@@ -10,9 +10,15 @@ from uuid import uuid4
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-from agent_foundry.channels.identity import ChannelHost, IdentityRejected, resolve_call_context
-from agent_foundry.channels.mock_identity import DEVELOPMENT_ACCOUNTS
+from agent_foundry.channels.identity import (
+    ChannelHost,
+    ExternalIdentity,
+    IdentityRejected,
+    resolve_call_context,
+)
 from agent_foundry.framework.authorization import CallContext
+
+_CHANNEL = "feishu"
 
 
 class FeishuRejected(PermissionError):
@@ -46,14 +52,11 @@ def _string(value: object) -> str:
 class FeishuReceiver:
     """验证飞书 HTTP 事件后才解析身份并交付单聊文本。"""
 
-    def __init__(
-        self, host: ChannelHost, *, app_id: str, encrypt_key: str, accounts: Mapping[str, str]
-    ) -> None:
-        if not app_id or not encrypt_key:
+    def __init__(self, host: ChannelHost, *, app_id: str, encrypt_key: str) -> None:
+        if not CallContext.valid_identity_field(app_id) or not encrypt_key:
             raise ValueError("feishu_app_id_and_encrypt_key_required")
         self._app_id = app_id
         self._encrypt_key = encrypt_key
-        self._accounts = dict(accounts)
         self._host = host
 
     def receive[Result](
@@ -64,12 +67,10 @@ class FeishuReceiver:
     ) -> Result:
         try:
             verified = self._verify(headers, body)
-            account = self._accounts.get(verified.sender_open_id)
-            if account is None or account not in DEVELOPMENT_ACCOUNTS:
-                raise FeishuRejected()
-            context = resolve_call_context(self._host.identity_source, "feishu:" + account)
+            identity = ExternalIdentity(_CHANNEL, verified.app_id, verified.sender_open_id)
+            context = resolve_call_context(self._host.identity_source, identity)
         except (FeishuRejected, IdentityRejected) as error:
-            self._host.record_channel_denial("feishu", error.request_id, "unauthenticated")
+            self._host.record_channel_denial(_CHANNEL, error.request_id, "unauthenticated")
             raise FeishuRejected(error.request_id) from None
         return handle(context, verified)
 

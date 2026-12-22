@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from agent_foundry.channels.identity import DenialReason, IdentityRejected
 
-from .routes import WebApplication, WebState, build_api
+from .routes import WEB_CHANNEL, WebApplication, WebState, build_api
 from .schemas import Error
 
 _LOGGER = logging.getLogger(__name__)
@@ -31,14 +31,16 @@ def _error(status: int, request_id: str) -> JSONResponse:
     )
 
 
-def create_app(host: WebApplication, static_dir: Path | None = None) -> FastAPI:
+def create_app(
+    host: WebApplication, static_dir: Path | None = None, *, application_id: str
+) -> FastAPI:
     api = build_api()
-    api.state.web = WebState(host)
+    api.state.web = WebState(host, application_id)
 
     def deny(request: Request, status: int, reason: DenialReason) -> JSONResponse:
         request_id = request.state.request_id
         host.record_channel_denial(
-            "web", request_id, reason, getattr(request.state, "context", None)
+            WEB_CHANNEL, request_id, reason, getattr(request.state, "context", None)
         )
         return _error(status, request_id)
 

@@ -12,8 +12,9 @@ import uvicorn
 from jsonschema import Draft202012Validator
 
 from agent_foundry.bootstrap import StorageBackend, start
+from agent_foundry.channels import ExternalIdentity, IdentitySource
 from agent_foundry.channels.http import create_app
-from agent_foundry.channels.mock_identity import MockIdentitySource
+from agent_foundry.channels.mock_identity import DEVELOPMENT_ACCOUNTS, MockIdentitySource
 
 CONTRACT = json.loads(
     (Path(__file__).resolve().parents[1] / "agent_foundry/channels/http/openapi.json").read_text()
@@ -23,14 +24,24 @@ CONTRACT = json.loads(
 class WebHttpCase(unittest.TestCase):
     """启动临时 SQLite 和回环 HTTP，按 OpenAPI 校验请求与响应。"""
 
+    application_id = "test-console"
+
+    def identity_source(self) -> IdentitySource[object]:
+        return MockIdentitySource(
+            bindings=[
+                (ExternalIdentity("web", self.application_id, account.value), account)
+                for account in DEVELOPMENT_ACCOUNTS
+            ]
+        )
+
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
         self.app = start(
             StorageBackend.SQLITE,
             sqlite_path=Path(self.directory.name) / "test.sqlite",
-            identity_source=MockIdentitySource(),
+            identity_source=self.identity_source(),
         )
-        api = create_app(self.app, Path(self.directory.name))
+        api = create_app(self.app, Path(self.directory.name), application_id=self.application_id)
         self.server = uvicorn.Server(
             uvicorn.Config(api, access_log=False, log_config=None, proxy_headers=False)
         )
@@ -40,9 +51,8 @@ class WebHttpCase(unittest.TestCase):
         self.base = f"http://127.0.0.1:{listener.getsockname()[1]}"
         self.thread = threading.Thread(target=self.server.run, args=([listener],))
         self.thread.start()
-        self.client = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
-        )
+        self.cookies = http.cookiejar.CookieJar()
+        self.client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.cookies))
 
     def tearDown(self) -> None:
         self.server.should_exit = True

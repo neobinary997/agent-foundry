@@ -11,6 +11,7 @@ from agent_foundry.channels.mock_identity import Account
 from agent_foundry.framework.audit import AuditAction, AuditDecision, AuditEvent, AuditReason
 from agent_foundry.framework.authorization import CallContext, PrincipalKind
 from agent_foundry.runtimes.simulated import SimulatedRuntime
+from tests.mock_accounts import login
 
 
 class ReportHost:
@@ -22,6 +23,39 @@ class ReportHost:
 
 
 class StartupTests(unittest.TestCase):
+    def test_channel_denials_preserve_trusted_actor_and_request(self) -> None:
+        sender = ExternalIdentity("custom_im", "test-app", "private-sender")
+        source = MockIdentitySource(bindings=[(sender, Account.USER)])
+        app = start(StorageBackend.MEMORY, identity_source=source)
+        self.addCleanup(app.close)
+        reader = login(app, "auditor")
+        for channel in ("web", "feishu", "custom_im"):
+            request_id = f"request-{channel}"
+            app.record_channel_denial(channel, request_id, "unauthenticated")
+            (event,) = app.storage.query_audit(reader, request_id=request_id)
+            self.assertEqual(event.action, AuditAction.CHANNEL_ACCESS)
+            self.assertEqual(event.decision, AuditDecision.DENY)
+            self.assertEqual(event.reason_code, AuditReason.UNAUTHENTICATED)
+            self.assertEqual(event.target_id, channel)
+            self.assertEqual(event.principal_kind, PrincipalKind.SERVICE)
+            self.assertEqual(event.principal_id, channel)
+            self.assertIsNone(event.run_id)
+        user = app.dispatch(sender, "private-body", lambda context, _: context)
+        app.record_channel_denial("custom_im", user.request_id, "permission_denied", user)
+        (event,) = app.storage.query_audit(reader, request_id=user.request_id)
+        self.assertEqual(event.principal_kind, PrincipalKind.USER)
+        self.assertEqual(event.principal_id, "user")
+        self.assertEqual(event.reason_code, AuditReason.PERMISSION_DENIED)
+        self.assertEqual(event.target_id, "custom_im")
+        self.assertNotIn("private-sender", str(event))
+        self.assertNotIn("private-body", str(event))
+        with app.storage.transaction() as tx:
+            self.assertEqual(tx.runs.list_runs(), ())
+        for channel in ("", " ", "bad/channel"):
+            with self.assertRaisesRegex(ValueError, "无效的渠道标识"):
+                app.record_channel_denial(channel, "invalid", "invalid_input")
+        self.assertEqual(app.storage.query_audit(reader, request_id="invalid"), ())
+
     def test_mock_accounts_are_stable_across_channels_and_ignore_message_claims(self) -> None:
         bindings = [
             (ExternalIdentity("web", "console", account.value), account) for account in Account

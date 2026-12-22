@@ -5,12 +5,18 @@ from typing import Annotated, Protocol
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.security import APIKeyCookie
 
-from agent_foundry.channels.identity import ChannelHost, resolve_call_context
+from agent_foundry.channels.identity import (
+    ChannelHost,
+    ExternalIdentity,
+    IdentityRejected,
+    resolve_call_context,
+)
 from agent_foundry.channels.mock_identity import DEVELOPMENT_ACCOUNTS, Account
-from agent_foundry.framework.authorization import CallContext
+from agent_foundry.framework.authorization import CallContext, PrincipalKind
 
 from .schemas import CreateAgent, CreatedAgent, Error, Login, Logout, Session
 
+WEB_CHANNEL = "web"
 _COOKIE = "foundry_session"
 _session_cookie = APIKeyCookie(name=_COOKIE, scheme_name="session", auto_error=False)
 
@@ -27,10 +33,17 @@ class WebApplication(ChannelHost, Protocol):
 @dataclass
 class WebState:
     host: WebApplication
+    application_id: str
     sessions: dict[str, Account] = field(default_factory=dict)
 
     def identify(self, account: Account, request: Request) -> CallContext:
-        context = resolve_call_context(self.host.identity_source, "web:" + account)
+        identity = ExternalIdentity(WEB_CHANNEL, self.application_id, account.value)
+        context = resolve_call_context(self.host.identity_source, identity)
+        if (
+            context.principal_kind != PrincipalKind.USER
+            or context.principal_id not in DEVELOPMENT_ACCOUNTS
+        ):
+            raise IdentityRejected(context.request_id, "invalid_principal")
         request.state.context = context
         request.state.request_id = context.request_id
         return context
@@ -75,7 +88,7 @@ _post_errors: dict[int | str, dict[str, object]] = {400: _bad_request, 403: _for
 async def get_session(request: Request, web: Web) -> Session:
     account = web.sessions.get(request.cookies.get(_COOKIE, ""))
     if account is not None:
-        web.identify(account, request)
+        account = Account(web.identify(account, request).principal_id)
     return Session(
         account=account, accounts=DEVELOPMENT_ACCOUNTS, request_id=request.state.request_id
     )
@@ -94,7 +107,9 @@ async def login(body: Login, request: Request, response: Response, web: Web) -> 
     web.sessions[token] = body.account
     response.set_cookie(_COOKIE, token, httponly=True, samesite="strict")
     return Session(
-        account=body.account, accounts=DEVELOPMENT_ACCOUNTS, request_id=context.request_id
+        account=Account(context.principal_id),
+        accounts=DEVELOPMENT_ACCOUNTS,
+        request_id=context.request_id,
     )
 
 

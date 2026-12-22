@@ -3,12 +3,12 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Literal, Never, overload
+from typing import Never, overload
 
 from .applications import Handler, HandlerRegistry
 from .applications.models import ModelManagement
 from .channels import IdentitySource, dispatch
-from .channels.identity import DenialReason
+from .channels.identity import DenialReason, validate_channel
 from .channels.mock_identity import DEVELOPMENT_SCOPE
 from .framework.agents import AgentFactory, AgentService, Draft, DraftAgent, SessionAgent
 from .framework.audit import AuditAction, AuditDecision, AuditEvent, AuditReason, record_audit
@@ -81,12 +81,13 @@ class Application[Host]:
 
     def record_channel_denial(
         self,
-        channel: Literal["web", "feishu"],
+        channel: str,
         request_id: str,
         reason: DenialReason,
         context: CallContext | None = None,
     ) -> None:
-        # 验证前只能记录作出拒绝决定的开发渠道，不能把输入中的账号当作操作者。
+        validate_channel(channel)
+        # 验证前只能记录作出拒绝决定的渠道，不能把输入中的账号当作操作者。
         actor = context or CallContext(
             PrincipalKind.SERVICE, channel, DEVELOPMENT_SCOPE, frozenset(), request_id
         )
