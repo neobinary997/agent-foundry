@@ -76,7 +76,8 @@ class HistoryService:
                 last = position
             return SessionPage(tuple(items), None)
 
-        return self._read(context, AuditAction.SESSION_LIST, "sessions", lambda tx: allowed, read)
+        target = f"sessions:{owner}" if valid_identifier(owner) else "sessions"
+        return self._read(context, AuditAction.SESSION_LIST, target, lambda tx: allowed, read)
 
     def list_messages(
         self, session_id: str, context: CallContext, *, after_sequence: int = 0, limit: int = 50
@@ -173,10 +174,12 @@ class HistoryService:
                 append_audit(tx, event(result=AuditResult.SUCCESS))
             return page
         except Exception as error:
-            reason = (
-                AuditReason.PERMISSION_DENIED
-                if isinstance(error, PermissionError)
-                else AuditReason.STORAGE_FAILURE
-            )
+            if isinstance(error, SubmissionDenied):
+                reason = AuditReason.PERMISSION_DENIED
+            else:
+                reason = AuditReason.STORAGE_FAILURE
+                logging.getLogger(__name__).error(
+                    "历史读取或结果审计提交失败 action=%s request_id=%s", action, context.request_id
+                )
             record_audit(self.storage.transaction, event(result=AuditResult.FAILURE, reason=reason))
             raise

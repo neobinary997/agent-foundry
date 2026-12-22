@@ -283,16 +283,16 @@ class _Transaction:
             return self._records.runs[index]
         return next((r for r in self._delta.runs if r.run_id == run_id), None)
 
-    def event_page(self, run_id: str, after_sequence: int, limit: int) -> tuple[RunEvent, ...]:
+    def _run_events(self, run_id: str) -> tuple[RunEvent, ...]:
         self._check_open()
         self._event_read = True
-        events = self._records.events.get(run_id) or self._delta.events.get(run_id, ())
-        return events[after_sequence : after_sequence + limit]
+        return self._records.events.get(run_id) or self._delta.events.get(run_id, ())
+
+    def event_page(self, run_id: str, after_sequence: int, limit: int) -> tuple[RunEvent, ...]:
+        return self._run_events(run_id)[after_sequence : after_sequence + limit]
 
     def get_event(self, run_id: str, sequence: int) -> RunEvent | None:
-        self._check_open()
-        self._event_read = True
-        events = self._records.events.get(run_id) or self._delta.events.get(run_id, ())
+        events = self._run_events(run_id)
         return events[sequence - 1] if 0 < sequence <= len(events) else None
 
     def insert_session(self, session: Session) -> None:
