@@ -14,6 +14,7 @@ from uuid import uuid4
 from agent_foundry.framework.audit import (
     AuditAction,
     AuditEvent,
+    AuditReason,
     AuditResult,
     append_audit,
 )
@@ -65,7 +66,21 @@ class _Pending:
     request: Request
     cleanup: Callable[[], None]
     terminal: Future[None]
+    access: RunAccess
     changed: Future[None] = field(default_factory=Future)
+    dispatched: bool = False
+
+    def cancel_on_shutdown(self) -> None:
+        # 关闭由宿主发起，不依赖员工此时是否仍有调试权。
+        with self.access.storage.transaction() as tx:
+            run = tx.runs.get_run(self.request.run_id)
+            if run is None:
+                raise LookupError("执行不存在")
+            if run.ended_at is not None:
+                return
+            tx.runs.finish_run(run.run_id, datetime.now(UTC), error_code=AuditReason.CANCELLED)
+            tx.sessions.release_session(run.session_id, run.run_id, reply=None, mapping=None)
+        self.access.failure(AuditReason.CANCELLED)
 
 
 class QueueClosed(RuntimeError):
@@ -107,22 +122,51 @@ class PendingRuns:
         self._lock = Condition()
         self._submitting: dict[str, Future[None]] = {}
         self._closed = False
+        self._on_drained: Callable[[], None] | None = None
+        self._shutdown: Future[None] = Future()
+        self._shutdown_errors: list[Exception] = []
+        self._readers = 0
 
-    def close(self) -> None:
+    def close(self, on_drained: Callable[[], None] | None = None) -> Future[None]:
         with self._lock:
+            if self._on_drained is not None or self._shutdown.running() or self._shutdown.done():
+                return self._shutdown
+            self._on_drained = on_drained
             self._closed = True
             self._lock.wait_for(lambda: not self._submitting)
-            items, self._items = self._items, {}
-            tasks, self._tasks = self._tasks, {}
-        for task in tasks.values():
-            if not task.done():
-                task.get_loop().call_soon_threadsafe(task.cancel)
-        with ExitStack() as cleanup:
-            for item in items.values():
-                item.changed.set_result(None)
-                if not item.terminal.done():
-                    item.terminal.set_result(None)
-                cleanup.callback(item.cleanup)
+            for run_id, task in self._tasks.items():
+                item = self._items[run_id]
+                if not item.dispatched:
+                    # 还未交给事件循环的工作目录可同步释放。
+                    self._cleanup_on_shutdown(item.cleanup)
+                if not task.done() and not item.terminal.done():
+                    task.get_loop().call_soon_threadsafe(task.cancel)
+        self._finish_close()
+        return self._shutdown
+
+    def _cleanup_on_shutdown(self, cleanup: Callable[[], None]) -> None:
+        try:
+            cleanup()
+        except Exception as error:
+            logging.getLogger(__name__).error("关闭时清理失败 error=%s", type(error).__name__)
+            with self._lock:
+                self._shutdown_errors.append(error)
+
+    def _finish_close(self) -> None:
+        with self._lock:
+            if self._tasks or self._submitting or self._readers or self._on_drained is None:
+                return
+            if not self._shutdown.set_running_or_notify_cancel():
+                return
+            finish, self._on_drained = self._on_drained, None
+        # 提交检查可能先持有存储锁再获取队列锁，关闭存储时不能反向持锁。
+        self._cleanup_on_shutdown(finish)
+        if len(self._shutdown_errors) == 1:
+            self._shutdown.set_exception(self._shutdown_errors[0])
+        elif self._shutdown_errors:
+            self._shutdown.set_exception(ExceptionGroup("关闭时清理失败", self._shutdown_errors))
+        else:
+            self._shutdown.set_result(None)
 
     @contextmanager
     def slot(self) -> Iterator[Future[None]]:
@@ -211,9 +255,12 @@ class PendingRuns:
             with self._lock:
                 if terminal.done():
                     return handle
-                item = _Pending(environment, runtime, request, cleanup.pop_all().close, terminal)
+                access = RunAccess(storage, context, handle.id, AuditAction.RUN_EXECUTE)
+                item = _Pending(
+                    environment, runtime, request, cleanup.pop_all().close, terminal, access
+                )
                 self._items[handle.id] = item
-                task = asyncio.create_task(self._run(storage, item, verify, context, deadline))
+                task = asyncio.create_task(self._run(item, verify, deadline))
                 self._tasks[handle.id] = task
                 task.add_done_callback(lambda finished: self._release(handle.id, finished))
         return handle
@@ -222,27 +269,35 @@ class PendingRuns:
         if not task.cancelled() and task.exception() is not None:
             logging.getLogger(__name__).error("执行中断 run_id=%s", run_id)
         with self._lock:
-            self._tasks.pop(run_id, None)
-            item = self._items.pop(run_id, None)
-        if item is not None:
-            try:
+            item = self._items[run_id]
+        try:
+            if self._closed:
+                self._cleanup_on_shutdown(item.cleanup)
+                if not item.terminal.done():
+                    self._cleanup_on_shutdown(item.cancel_on_shutdown)
+            else:
                 item.cleanup()
-            finally:
+        finally:
+            with self._lock:
+                del self._tasks[run_id]
+                del self._items[run_id]
                 item.changed.set_result(None)
                 if not item.terminal.done():
                     item.terminal.set_result(None)
+            self._finish_close()
 
     async def _run(
         self,
-        storage: Storage,
         item: _Pending,
         verify: Callable[[str, str], str],
-        context: CallContext,
         deadline: float,
     ) -> None:
-        if self._closed:
-            return
-        with self.slot() as permit:
+        with ExitStack() as stack:
+            with self._lock:
+                if self._closed:
+                    return
+                item.dispatched = True
+                permit = stack.enter_context(self.slot())
             loop = asyncio.get_running_loop()
             if not permit.done():
                 # 等待超时不能取消共享名额，否则归还时会误增并发上限。
@@ -250,14 +305,17 @@ class PendingRuns:
             if self._closed:
                 return
             turn = Turn(
-                access=RunAccess(storage, context, item.request.run_id, AuditAction.RUN_EXECUTE),
+                access=item.access,
                 runtime=item.runtime,
                 request=item.request,
                 verify=verify,
                 retain_messages=self._retain_messages,
                 notify=lambda: self._notify(item.request.run_id),
                 stopped=item.terminal.done,
-                cleanup=item.cleanup,
+                closing=lambda: self._closed,
+                cleanup=lambda: (
+                    self._cleanup_on_shutdown(item.cleanup) if self._closed else item.cleanup()
+                ),
                 timed_out=lambda: self._notify(item.request.run_id, stopped=True),
             )
             await turn.execute(
@@ -274,32 +332,50 @@ class PendingRuns:
                 changed, item.changed = item.changed, Future()
                 changed.set_result(None)
 
+    @contextmanager
+    def _reading(self) -> Iterator[None]:
+        # 通知只唤醒等待者，实际读取终态和写入访问审计仍需要存储。
+        with self._lock:
+            if self._shutdown.running() or self._shutdown.done():
+                raise RunInterrupted("应用已关闭")
+            self._readers += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._readers -= 1
+            self._finish_close()
+
     async def events(
         self, storage: Storage, run_id: str, context: CallContext, after_sequence: int
     ) -> AsyncIterator[RunEvent]:
         if type(after_sequence) is not int or after_sequence < 0:
             raise ValueError("事件游标须为非负整数")
         access = RunAccess(storage, context, run_id, AuditAction.RUN_EVENTS)
-        access.authorize()
         opening = True
         while True:
-            # 先获取通知再查已提交事件，防止在补读和等待之间漏掉一次提交。
-            with self._lock:
-                item = self._items.get(run_id)
-                changed = item.changed if item is not None else None
-            event, ended = access.read_event(after_sequence + 1, opening=opening)
-            opening = False
-            if event is not None:
-                yield event
-                if event.kind in ("COMPLETED", "FAILED", "CANCELLED", "TIMEOUT"):
-                    return
-                after_sequence = event.sequence
-            elif ended:
+            # 不跨 yield 持有读取资格，调用方停止拉取不能阻碍应用关闭。
+            with self._reading():
+                if opening:
+                    access.authorize()
+                while True:
+                    # 先获取通知再查已提交事件，防止在补读和等待之间漏掉一次提交。
+                    with self._lock:
+                        item = self._items.get(run_id)
+                        changed = item.changed if item is not None else None
+                    event, ended = access.read_event(after_sequence + 1, opening=opening)
+                    opening = False
+                    if event is not None:
+                        break
+                    if ended:
+                        return
+                    if changed is None:
+                        raise RunInterrupted("执行中断，请核对已提交的事件")
+                    await asyncio.shield(asyncio.wrap_future(changed))
+            yield event
+            if event.kind in ("COMPLETED", "FAILED", "CANCELLED", "TIMEOUT"):
                 return
-            elif changed is None:
-                raise RunInterrupted("执行中断，请核对已提交的事件")
-            else:
-                await asyncio.shield(asyncio.wrap_future(changed))
+            after_sequence = event.sequence
 
     async def cancel(self, storage: Storage, run_id: str, context: CallContext) -> bool:
         access = RunAccess(storage, context, run_id, AuditAction.RUN_CANCEL)
@@ -332,14 +408,15 @@ class PendingRuns:
         return access.read()
 
     async def wait(self, storage: Storage, run_id: str, context: CallContext) -> RunView:
-        access = RunAccess(storage, context, run_id, AuditAction.RUN_WAIT)
-        access.authorize()
-        with self._lock:
-            item = self._items.get(run_id)
-            terminal = item.terminal if item is not None else self._submitting.get(run_id)
-        if terminal is not None:
-            await asyncio.shield(asyncio.wrap_future(terminal))
-        return access.read()
+        with self._reading():
+            access = RunAccess(storage, context, run_id, AuditAction.RUN_WAIT)
+            access.authorize()
+            with self._lock:
+                item = self._items.get(run_id)
+                terminal = item.terminal if item is not None else self._submitting.get(run_id)
+            if terminal is not None:
+                await asyncio.shield(asyncio.wrap_future(terminal))
+            return access.read()
 
     def _write(
         self,

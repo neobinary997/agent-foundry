@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -70,8 +71,18 @@ class Application[Host]:
         return ResourceCatalog(self.storage)
 
     def close(self) -> None:
+        """停止接收执行，最后一轮清理完毕后关闭资源。"""
+        shutdown = self._pending.close(self._close_resources)
+        if shutdown.done():
+            shutdown.result()
+
+    async def aclose(self) -> None:
+        """等待所有执行及其工作目录清理完毕，再返回。"""
+        shutdown = self._pending.close(self._close_resources)
+        await asyncio.shield(asyncio.wrap_future(shutdown))
+
+    def _close_resources(self) -> None:
         try:
-            self._pending.close()
             self.runtimes.close()
         finally:
             self.storage.close()

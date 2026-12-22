@@ -39,6 +39,7 @@ class Turn:
     notify: Callable[[], None]
     cleanup: Callable[[], None]
     stopped: Callable[[], bool]
+    closing: Callable[[], bool]
     timed_out: Callable[[], None]
 
     async def execute(self, *, queue_expired: bool, run_timeout: float) -> None:
@@ -63,7 +64,7 @@ class Turn:
                             tx.sessions.release_session(
                                 request.session_id, request.run_id, reply=None, mapping=None
                             )
-                if self.stopped():
+                if self.stopped() or self.closing():
                     return
             with storage.transaction() as tx:
                 tx.runs.finish_run(
@@ -125,7 +126,7 @@ class Turn:
         access, runtime, request = self.access, self.runtime, self.request
 
         def discard_result() -> bool:
-            return self.stopped() or asyncio.get_running_loop().time() >= deadline
+            return self.stopped() or self.closing() or asyncio.get_running_loop().time() >= deadline
 
         if discard_result():
             return _Outcome(AuditReason.CANCELLED)

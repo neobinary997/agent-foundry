@@ -14,7 +14,7 @@ typecheck:
 	$(RUN) mypy --strict
 
 test:
-	$(RUN) python -m unittest discover -v -s tests -t .
+	$(RUN) python -m tests.unittest_runner discover -v -s tests -t .
 
 unit contracts integration:
-	$(RUN) python -m unittest discover -v -s tests/$@ -t .
+	$(RUN) python -m tests.unittest_runner discover -v -s tests/$@ -t .
