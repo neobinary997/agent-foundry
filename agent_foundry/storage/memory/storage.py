@@ -43,6 +43,8 @@ from agent_foundry.framework.interfaces.submission import (
     SubmissionDenied,
 )
 
+from .channels import ChannelRecords, MemoryChannels
+
 type _Grants = dict[GrantKey, AgentGrant]
 type _History = dict[str, tuple[ProviderRevision, ...]]
 
@@ -175,7 +177,9 @@ class _Transaction:
         grants: _Grants,
         records: _Records,
         bindings: dict[tuple[str, str], BotBinding],
+        channels: ChannelRecords,
     ) -> None:
+        self.channels = MemoryChannels(self, channels)
         self._bindings = bindings
         self._binding_updates: dict[tuple[str, str], BotBinding] = {}
         self._records = records
@@ -644,6 +648,7 @@ class MemoryStorage(AuditedStorage):
         self._grants: _Grants = {}
         self._definitions: dict[str, _Definition] = {}
         self._bindings: dict[tuple[str, str], BotBinding] = {}
+        self._channels = ChannelRecords()
         self._lock = Lock()
         self._closed = False
 
@@ -658,6 +663,7 @@ class MemoryStorage(AuditedStorage):
             self._grants = {}
             self._definitions = {}
             self._bindings = {}
+            self._channels = ChannelRecords()
             self._records = _Records()
             self._events.clear()
 
@@ -670,7 +676,12 @@ class MemoryStorage(AuditedStorage):
         with self._lock:
             self._check_open()
             tx = _Transaction(
-                self._providers, self._definitions, self._grants, self._records, self._bindings
+                self._providers,
+                self._definitions,
+                self._grants,
+                self._records,
+                self._bindings,
+                self._channels,
             )
         try:
             yield tx
@@ -727,7 +738,9 @@ class MemoryStorage(AuditedStorage):
                             or not current.active_at(datetime.now(UTC))
                         ):
                             raise SubmissionDenied("调试授权已失效")
+                channels = tx.channels.merge(self._channels)
                 self._records = tx.merge_submissions(self._records, grants)
+                self._channels = channels
                 self._events.update(tx._events)
                 self._grants = grants
                 self._definitions = definitions

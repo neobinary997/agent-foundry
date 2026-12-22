@@ -1,8 +1,21 @@
 import argparse
+import base64
+import os
 from contextlib import suppress
 from pathlib import Path
 
 from .bootstrap import StorageBackend, StorageUnavailable, start
+
+
+def channel_key(encoded: str | None) -> bytes | None:
+    """部署密钥缺失或无效时仍开放管理入口，凭据相关操作安全失败。"""
+    if not encoded:
+        return None
+    try:
+        key = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        return None
+    return key if len(key) == 32 else None
 
 
 def main() -> None:
@@ -37,6 +50,8 @@ def main() -> None:
             sqlite_path=args.sqlite_path,
             require_persistent_audit=audit,
             identity_source=MockIdentitySource(bindings=bindings),
+            # 取出后不再由后续启动的 SDK 子进程继承。
+            channel_key=channel_key(os.environ.pop("AGENT_FOUNDRY_CHANNEL_KEY", None)),
         )
     except StorageUnavailable as exc:
         parser.exit(1, f"{parser.prog}: {exc}\n")

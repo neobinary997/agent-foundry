@@ -4,6 +4,7 @@ from typing import Protocol
 from agent_foundry.framework.audit import AuditEvent
 from agent_foundry.framework.authorization import CallContext
 from agent_foundry.framework.interfaces.agents import AgentStore
+from agent_foundry.framework.interfaces.channels import ChannelStore
 from agent_foundry.framework.interfaces.grants import GrantStore
 from agent_foundry.framework.interfaces.resources import ResourceStore
 from agent_foundry.framework.interfaces.submission import RunStore, SessionStore
@@ -22,6 +23,9 @@ class Transaction(Protocol):
 
     @property
     def agents(self) -> AgentStore: ...
+
+    @property
+    def channels(self) -> ChannelStore: ...
 
     @property
     def grants(self) -> GrantStore: ...

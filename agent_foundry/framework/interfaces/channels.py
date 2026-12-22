@@ -70,6 +70,16 @@ class ChannelInstance:
 class ChannelStore(Protocol):
     """与 AgentStore 和审计共用事务。写入启用配置前须在事务内 resolve_target。"""
 
+    def save_credential(self, ref: UUID, ciphertext: bytes) -> None:
+        """每次存入使用新引用，拒绝覆盖既有密文。"""
+        ...
+
+    def get_credential(self, ref: UUID) -> bytes | None: ...
+
+    def delete_credential(self, ref: UUID) -> None:
+        """仅允许删除已无实例引用的密文。"""
+        ...
+
     def get_instance(self, scope: str, instance_id: str) -> ChannelInstance | None: ...
 
     def list_instances(self, scope: str) -> tuple[ChannelInstance, ...]: ...

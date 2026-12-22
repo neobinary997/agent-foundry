@@ -9,7 +9,10 @@ from .applications import Handler, HandlerRegistry
 from .applications.debug import DebugService
 from .applications.direct_chat import ChatDebug
 from .applications.models import ModelManagement
-from .channels import IdentitySource, dispatch
+from .channels import ExternalIdentity, IdentitySource, MockIdentitySource, dispatch
+from .channels.adapters import ChannelRegistry
+from .channels.feishu import FeishuTransport
+from .channels.feishu.adapter import FEISHU
 from .channels.identity import DenialReason, validate_channel
 from .channels.mock_identity import DEVELOPMENT_SCOPE
 from .framework.agents import AgentFactory, AgentService, Draft, DraftAgent, SessionAgent
@@ -17,6 +20,9 @@ from .framework.agents.bots import BotBindings
 from .framework.audit import AuditAction, AuditDecision, AuditEvent, AuditReason, record_audit
 from .framework.authorization import CallContext, PrincipalKind
 from .framework.authorization.service import GrantService
+from .framework.channel_credentials import ChannelCredentials
+from .framework.channel_instances import ChannelInstances
+from .framework.channel_mappings import ChannelMappings
 from .framework.execution import RuntimeRegistry
 from .framework.execution.recovery import recover_interrupted_runs
 from .framework.execution.submission import PendingRuns
@@ -56,9 +62,17 @@ class Application[Host]:
     _pending: PendingRuns = field(default_factory=PendingRuns, repr=False)
     _require_persistent_audit: bool = False
 
+    _credentials: ChannelCredentials = field(
+        default_factory=lambda: ChannelCredentials(None), repr=False
+    )
+    adapters: ChannelRegistry = field(default_factory=ChannelRegistry, init=False, repr=False)
     chats: ChatDebug = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        self.adapters.register(FEISHU, FeishuTransport(record_denial=self._record_adapter_denial))
+        if isinstance(self.identity_source, MockIdentitySource):
+            source = self.identity_source.with_mappings(self._lookup_employee)
+            object.__setattr__(self, "identity_source", source)
         chats = ChatDebug(
             self.debug,
             self.bots.resolve,
@@ -67,6 +81,33 @@ class Application[Host]:
             ),
         )
         object.__setattr__(self, "chats", chats)
+
+    def _lookup_employee(self, identity: ExternalIdentity) -> tuple[str, str | None] | None:
+        with self.storage.transaction() as tx:
+            instance = tx.channels.find_application(identity.channel, identity.application_id)
+            if instance is None:
+                return None
+            account = tx.channels.get_mapping(
+                instance.scope, instance.instance_id, identity.external_id
+            )
+            return instance.scope, account
+
+    def _validate_channel(self, channel: str, method: str, fields: Mapping[str, str]) -> None:
+        try:
+            adapter = self.adapters.resolve(channel)
+        except KeyError:
+            raise ValueError("渠道类型未登记") from None
+        adapter.spec.validate(method, fields)
+
+    @property
+    def channels(self) -> ChannelInstances:
+        return ChannelInstances(self.storage, self._credentials, self._validate_channel)
+
+    @property
+    def mappings(self) -> ChannelMappings:
+        if not isinstance(self.identity_source, MockIdentitySource):
+            raise RuntimeError("未配置员工目录")
+        return ChannelMappings(self.storage, self.identity_source.employee_exists)
 
     def _factory(self) -> AgentFactory:
         return AgentFactory(
@@ -102,12 +143,28 @@ class Application[Host]:
     def debug(self) -> DebugService:
         return DebugService(self.get_draft_agent, self.get_session_agent, self.wait)
 
+    def _record_adapter_denial(
+        self, channel: str, request_id: str, reason: DenialReason, application_id: str
+    ) -> None:
+        # 应用标识来自适配器的可信配置，不能从被拒事件中提取。
+        with self.storage.transaction() as tx:
+            instance = tx.channels.find_application(channel, application_id)
+        if instance is None:
+            self.record_channel_denial(channel, request_id, reason)
+            return
+        actor = CallContext(PrincipalKind.SERVICE, channel, instance.scope, frozenset(), request_id)
+        self.record_channel_denial(
+            channel, request_id, reason, actor, instance_id=instance.instance_id
+        )
+
     def record_channel_denial(
         self,
         channel: str,
         request_id: str,
         reason: DenialReason,
         context: CallContext | None = None,
+        *,
+        instance_id: str | None = None,
     ) -> None:
         validate_channel(channel)
         # 验证前只能记录作出拒绝决定的渠道，不能把输入中的账号当作操作者。
@@ -119,7 +176,7 @@ class Application[Host]:
             AuditEvent(
                 actor,
                 AuditAction.CHANNEL_ACCESS,
-                channel,
+                instance_id or channel,
                 decision=AuditDecision.DENY,
                 reason_code=AuditReason(reason),
             ),
@@ -201,6 +258,7 @@ def start(
     queue_timeout: float = 60.0,
     run_timeout: float = 300.0,
     provider_credentials: Mapping[str, str] | None = None,
+    channel_key: bytes | None = None,
 ) -> Application[object]: ...
 
 
@@ -217,6 +275,7 @@ def start[Host](
     queue_timeout: float = 60.0,
     run_timeout: float = 300.0,
     provider_credentials: Mapping[str, str] | None = None,
+    channel_key: bytes | None = None,
     identity_source: IdentitySource[Host],
 ) -> Application[Host]: ...
 
@@ -233,6 +292,7 @@ def start[Host](
     queue_timeout: float = 60.0,
     run_timeout: float = 300.0,
     provider_credentials: Mapping[str, str] | None = None,
+    channel_key: bytes | None = None,
     identity_source: IdentitySource[Host] | None = None,
 ) -> Application[Host]:
     pending = PendingRuns(
@@ -275,4 +335,12 @@ def start[Host](
     source = _UnconfiguredHost() if identity_source is None else identity_source
     handlers = HandlerRegistry()
     handlers.register(DEFAULT_APPLICATION_REVISION, Handler(prepare=str, verify=str))
-    return Application(backend, runtimes, source, handlers, pending, require_persistent_audit)
+    return Application(
+        backend,
+        runtimes,
+        source,
+        handlers,
+        pending,
+        require_persistent_audit,
+        ChannelCredentials(channel_key),
+    )

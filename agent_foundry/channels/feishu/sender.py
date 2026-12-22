@@ -23,10 +23,16 @@ class FeishuSender:
         self._token = tenant_access_token
 
     def send_final(self, event: FeishuEvent, text: str) -> str:
-        if event.app_id != self._app_id or not CallContext.valid_identity_field(event.chat_id):
+        if event.app_id != self._app_id:
+            raise FeishuSendError()
+        return self.send_text(event.chat_id, text)
+
+    def send_text(self, chat_id: str, text: str) -> str:
+        """仅由已核对原始单聊目标的连接调用。"""
+        if not CallContext.valid_identity_field(chat_id):
             raise FeishuSendError()
         try:
-            return self._send(event.chat_id, text)
+            return self._send(chat_id, text)
         except Exception:
             # 退出异常处理后再抛出，避免异常链保留请求头、正文或凭据提供方的错误。
             error = FeishuSendError()

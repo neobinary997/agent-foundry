@@ -13,6 +13,14 @@ from agent_foundry.framework.authorization import (
 
 
 class AuditAction(StrEnum):
+    CHANNEL_CREATE = "channel.create"
+    CHANNEL_READ = "channel.read"
+    CHANNEL_UPDATE = "channel.update"
+    CHANNEL_CREDENTIAL_REPLACE = "channel.credential_replace"
+    MAPPING_READ = "channel.mapping_read"
+    MAPPING_BIND = "channel.mapping_bind"
+    MAPPING_CHANGE = "channel.mapping_change"
+    MAPPING_UNBIND = "channel.mapping_unbind"
     CHANNEL_ACCESS = "channel.access"
     AGENT_GRANT = "agent.grant"
     AGENT_REVOKE = "agent.revoke"

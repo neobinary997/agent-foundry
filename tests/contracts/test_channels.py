@@ -1,11 +1,15 @@
 import unittest
 from dataclasses import asdict, replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from agent_foundry.bootstrap import StorageBackend, start
 from agent_foundry.channels import MockIdentitySource
-from agent_foundry.framework.interfaces.agents import AgentStore, BotBinding
-from agent_foundry.framework.interfaces.channels import ChannelInstance, ChannelStore
+from agent_foundry.framework.interfaces.agents import BotBinding
+from agent_foundry.framework.interfaces.channels import ChannelInstance
+from agent_foundry.storage.memory import MemoryStorage
+from agent_foundry.storage.sqlite import SQLiteStorage
 from tests.contracts import channel_store_contract
 from tests.mock_accounts import login
 
@@ -63,77 +67,12 @@ class ChannelInstanceTests(unittest.TestCase):
             ChannelInstance(**record)
 
 
-class SampleChannelStoreTests(channel_store_contract.ChannelStoreContract):
-    def create_store(self) -> ChannelStore:
-        app = start(StorageBackend.MEMORY, identity_source=MockIdentitySource())
-        self.addCleanup(app.close)
-        return SampleStore(self.enterContext(app.storage.transaction()).agents)
+class MemoryChannelStoreTests(channel_store_contract.ChannelStoreContract):
+    def create_storage(self) -> MemoryStorage:
+        return MemoryStorage()
 
 
-class SampleStore:
-    """C2、C3 落地前供契约测试使用的事务内样本。"""
-
-    def __init__(self, agents: AgentStore) -> None:
-        self.agents = agents
-        self.instances: dict[str, ChannelInstance] = {}
-        self.mappings: dict[str, dict[str, str]] = {}
-
-    def get_instance(self, scope: str, instance_id: str) -> ChannelInstance | None:
-        item = self.instances.get(instance_id)
-        return item if item is not None and item.scope == scope else None
-
-    def list_instances(self, scope: str) -> tuple[ChannelInstance, ...]:
-        return tuple(item for item in self.instances.values() if item.scope == scope)
-
-    def find_application(self, channel: str, application_id: str) -> ChannelInstance | None:
-        return next(
-            (
-                item
-                for item in self.instances.values()
-                if (item.channel, item.application_id) == (channel, application_id)
-            ),
-            None,
-        )
-
-    def insert_instance(self, instance: ChannelInstance) -> None:
-        if instance.enabled or instance.revision != 1:
-            raise ValueError("初始实例必须停用且修订为 1")
-        if instance.instance_id in self.instances or self.find_application(
-            instance.channel, instance.application_id
-        ):
-            raise ValueError("重复实例")
-        self.instances[instance.instance_id] = instance
-        self.mappings[instance.instance_id] = {}
-
-    def update_instance(self, instance: ChannelInstance) -> None:
-        instance.validate_update(self.instances[instance.instance_id])
-        instance.resolve_target(self.agents)
-        self.instances[instance.instance_id] = instance
-
-    def _accounts(self, scope: str, instance_id: str) -> dict[str, str]:
-        if self.get_instance(scope, instance_id) is None:
-            raise LookupError
-        return self.mappings[instance_id]
-
-    def list_mappings(self, scope: str, instance_id: str) -> tuple[tuple[str, str], ...]:
-        return tuple(self._accounts(scope, instance_id).items())
-
-    def get_mapping(self, scope: str, instance_id: str, external_id: str) -> str | None:
-        return self._accounts(scope, instance_id).get(external_id)
-
-    def change_mapping(
-        self,
-        scope: str,
-        instance_id: str,
-        external_id: str,
-        *,
-        expected: str | None,
-        account: str | None,
-    ) -> None:
-        accounts = self._accounts(scope, instance_id)
-        if accounts.get(external_id) != expected:
-            raise ValueError("映射冲突")
-        if account is None:
-            del accounts[external_id]
-        else:
-            accounts[external_id] = account
+class SQLiteChannelStoreTests(channel_store_contract.ChannelStoreContract):
+    def create_storage(self) -> SQLiteStorage:
+        path = Path(self.enterContext(TemporaryDirectory())) / "channels.sqlite"
+        return SQLiteStorage(path)

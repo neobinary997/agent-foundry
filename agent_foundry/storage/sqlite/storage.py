@@ -12,6 +12,7 @@ from agent_foundry.framework.interfaces.submission import ExecutorUnconfirmed
 
 from .agents import SQLiteAgents
 from .audit import SQLiteAudit, restore_event
+from .channels import SQLiteChannels
 from .grants import SQLiteGrants
 from .resources import SQLiteResources
 from .runs import SQLiteRuns
@@ -57,6 +58,7 @@ class _Transaction:
         self.executors = executors
         self.audit = SQLiteAudit(self)
         self.agents = SQLiteAgents(self)
+        self.channels = SQLiteChannels(self)
         self.grants = SQLiteGrants(self)
         self.resources = SQLiteResources(self)
         self.sessions = SQLiteSessions(self)

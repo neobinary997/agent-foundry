@@ -1,4 +1,5 @@
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from copy import copy
 from enum import StrEnum
 
 from agent_foundry.framework.authorization import PrincipalKind
@@ -42,7 +43,7 @@ DEVELOPMENT_SCOPE = "development"
 
 
 class MockIdentitySource:
-    """启动时从可信配置加载绑定快照。用成对的记录保留重复键，以便检查冲突。
+    """已登记的应用逐次读取实例映射。其他入口仅接受宿主显式绑定的完整外部身份。
 
     例如，将两个已认证的外部身份绑定到同一开发账号：
 
@@ -62,6 +63,7 @@ class MockIdentitySource:
         *,
         bindings: Iterable[tuple[ExternalIdentity, Account]] = (),
     ) -> None:
+        self._lookup: Callable[[ExternalIdentity], tuple[str, str | None] | None] | None = None
         self._bindings: dict[ExternalIdentity, Account] = {}
         for external, account in bindings:
             if not isinstance(external, ExternalIdentity) or not isinstance(account, Account):
@@ -79,8 +81,27 @@ class MockIdentitySource:
                 PrincipalKind.USER, account.value, DEVELOPMENT_SCOPE, permissions
             )
 
+    def employee_exists(self, scope: str, account: str) -> bool:
+        identity = self._identities.get(account)
+        return identity is not None and identity.scope == scope
+
+    def with_mappings(
+        self, lookup: Callable[[ExternalIdentity], tuple[str, str | None] | None]
+    ) -> "MockIdentitySource":
+        source = copy(self)
+        source._lookup = lookup
+        return source
+
     def identify(self, host_context: object, /) -> TrustedIdentity | None:
         if isinstance(host_context, ExternalIdentity):
+            if self._lookup is not None:
+                mapping = self._lookup(host_context)
+                if mapping is not None:
+                    scope, employee = mapping
+                    if employee is None or not self.employee_exists(scope, employee):
+                        return None
+                    return self._identities.get(employee)
+            # Web 登录和隔离测试由宿主显式绑定。已登记实例即使解绑也不会走到这里。
             account = self._bindings.get(host_context)
             return self._identities[account] if account is not None else None
         if not isinstance(host_context, str):

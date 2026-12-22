@@ -5,17 +5,19 @@ from agent_foundry.framework.authorization import CallContext, PrincipalKind
 
 from .agents import AGENT_SCHEMA
 from .audit import AUDIT_SCHEMA, append_event
+from .channels import CHANNEL_SCHEMA
 from .grants import GRANT_SCHEMA
 from .resources import RESOURCE_SCHEMA
 from .runs import RUN_SCHEMA
 from .sessions import SESSION_SCHEMA
 
-_SCHEMA = {
+_PRE_CHANNEL_SCHEMA = {
     name: sql.strip()
     for name, sql in (
         AUDIT_SCHEMA | RESOURCE_SCHEMA | AGENT_SCHEMA | GRANT_SCHEMA | SESSION_SCHEMA | RUN_SCHEMA
     ).items()
 }
+_SCHEMA = _PRE_CHANNEL_SCHEMA | {name: sql.strip() for name, sql in CHANNEL_SCHEMA.items()}
 
 
 class SQLiteInitializationError(RuntimeError):
@@ -40,6 +42,10 @@ def initialize(connection: sqlite3.Connection) -> None:
         )
         if not schema:
             for sql in _SCHEMA.values():
+                connection.execute(sql)
+        elif schema == _PRE_CHANNEL_SCHEMA.items():
+            # 只升级完整的上版结构。保留草稿和原绑定，不从历史 bot_id 推断应用。
+            for sql in CHANNEL_SCHEMA.values():
                 connection.execute(sql)
         elif schema != _SCHEMA.items():
             raise SQLiteInitializationError("SQLite 数据库结构不匹配")

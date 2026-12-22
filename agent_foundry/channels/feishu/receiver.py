@@ -140,31 +140,35 @@ class FeishuReceiver:
                 unpadder = padding.PKCS7(128).unpadder()
                 plaintext = unpadder.update(padded) + unpadder.finalize()
                 payload = _object(json.loads(plaintext))
-            header = _object(payload.get("header"))
-            event = _object(payload.get("event"))
-            sender = _object(event.get("sender"))
-            sender_id = _object(sender.get("sender_id"))
-            message = _object(event.get("message"))
-            if (
-                payload.get("schema") != "2.0"
-                or header.get("app_id") != self._app_id
-                or header.get("event_type") != "im.message.receive_v1"
-                or sender.get("sender_type") != "user"
-                or message.get("chat_type") != "p2p"
-                or message.get("message_type") != "text"
-            ):
-                raise FeishuRejected()
-            content = _object(json.loads(_string(message.get("content"))))
-            text = content.get("text")
-            if not isinstance(text, str):
-                raise FeishuRejected()
-            return FeishuEvent(
-                self._app_id,
-                _string(header.get("event_id")),
-                _string(sender_id.get("open_id")),
-                _string(message.get("chat_id")),
-                _string(message.get("message_id")),
-                text,
-            )
+            return _parse_event(self._app_id, payload)
         except (ValueError, TypeError, UnicodeError, binascii.Error):
             raise FeishuRejected() from None
+
+
+def _parse_event(app_id: str, payload: dict[str, object]) -> FeishuEvent:
+    header = _object(payload.get("header"))
+    event = _object(payload.get("event"))
+    sender = _object(event.get("sender"))
+    sender_id = _object(sender.get("sender_id"))
+    message = _object(event.get("message"))
+    if (
+        payload.get("schema") != "2.0"
+        or header.get("app_id") != app_id
+        or header.get("event_type") != "im.message.receive_v1"
+        or sender.get("sender_type") != "user"
+        or message.get("chat_type") != "p2p"
+        or message.get("message_type") != "text"
+    ):
+        raise FeishuRejected()
+    content = _object(json.loads(_string(message.get("content"))))
+    text = content.get("text")
+    if not isinstance(text, str):
+        raise FeishuRejected()
+    return FeishuEvent(
+        app_id,
+        _string(header.get("event_id")),
+        _string(sender_id.get("open_id")),
+        _string(message.get("chat_id")),
+        _string(message.get("message_id")),
+        text,
+    )
