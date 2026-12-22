@@ -5,6 +5,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from .bootstrap import StorageBackend, StorageUnavailable, start
+from .framework.resources.providers import InvalidConfig, validate_binding
 
 
 def channel_key(encoded: str | None) -> bytes | None:
@@ -33,10 +34,27 @@ def main() -> None:
     parser.add_argument(
         "--retain-native-history", action="store_true", help="允许留存引擎原生历史以支持连续追问"
     )
+    parser.add_argument(
+        "--model-binding",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("URL", "env:NAME"),
+        help="为模型服务地址授权一个环境变量引用，可为不同地址重复指定。禁止填写密钥值",
+    )
     login = parser.add_mutually_exclusive_group()
     login.add_argument("--dev-login", action="store_true", help="仅在隔离开发环境允许免密选择账号")
     login.add_argument("--password-file", type=Path, help="Web 账号密码哈希 JSON 文件")
     args = parser.parse_args()
+    providers: dict[str, str] = {}
+    for endpoint, reference in args.model_binding:
+        try:
+            validate_binding(endpoint, reference)
+        except InvalidConfig as error:
+            parser.error(str(error))
+        if endpoint in providers:
+            parser.error("同一模型服务地址只能绑定一次")
+        providers[endpoint] = reference
     try:
         backend = StorageBackend(args.storage)
         audit = args.require_persistent_audit
@@ -59,6 +77,7 @@ def main() -> None:
             sqlite_path=args.sqlite_path,
             require_persistent_audit=audit,
             identity_source=MockIdentitySource(bindings=bindings),
+            provider_credentials=providers,
             retain_messages=args.retain_messages,
             retain_native_history=args.retain_native_history,
             # 取出后不再由后续启动的 SDK 子进程继承。

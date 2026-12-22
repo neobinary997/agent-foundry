@@ -139,6 +139,13 @@ export function Workbench({ account }: { account: Account }) {
               <HugeiconsIcon className="arrow" icon={ArrowRight01Icon} size={18} />
             </Link>
           )}
+          {pages.some(page => page.path === '/audit') && (
+            <Link to="/audit" className="account">
+              <span className="role-icon auditor"><HugeiconsIcon icon={Audit01Icon} size={21} /></span>
+              <span><strong>审计日志</strong><span className="description">查询授权决定和操作结果</span></span>
+              <HugeiconsIcon className="arrow" icon={ArrowRight01Icon} size={18} />
+            </Link>
+          )}
           <Link to="/account" className="account">
             <RoleIcon account={account} />
             <span>

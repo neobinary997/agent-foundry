@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Respons
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import APIKeyCookie
 
+from agent_foundry.applications.audit import AuditQueryService
 from agent_foundry.applications.debug import DebugService
 from agent_foundry.applications.drafts import DraftManagement
 from agent_foundry.applications.models import ModelManagement, ProviderRevision
@@ -27,6 +28,9 @@ from .passwords import verify_password
 from .schemas import (
     AgentCatalog,
     AgentSummary,
+    AuditEntry,
+    AuditPage,
+    AuditQuery,
     BindEmployee,
     BindTarget,
     BoundTarget,
@@ -62,6 +66,7 @@ from .schemas import (
     ModelInfo,
     ModelKey,
     ModelOption,
+    ModelProbe,
     ModelResult,
     ProbeResult,
     SaveDraft,
@@ -177,6 +182,9 @@ class MappingManager(Protocol):
 
 
 class WebApplication(ChannelHost, Protocol):
+    @property
+    def audit(self) -> AuditQueryService: ...
+
     @property
     def debug(self) -> DebugService: ...
 
@@ -881,6 +889,42 @@ async def debug_draft(
             "CANCELLED": "执行已取消。",
             "TIMEOUT": "执行超时。",
         }.get(result.status),
+    )
+
+
+@router.post(
+    "/models/test",
+    operation_id="testModelRevision",
+    summary="管理员主动测试已保存的指定模型版本，返回脱敏结果",
+    responses={**_post_errors, 401: _unauthorized, 500: _management_errors[500]},
+)
+async def test_model_revision(body: ModelKey, web: Web, context: CurrentUser) -> ModelProbe:
+    result = await web.host.models.test(context, body.resource_id, body.revision)
+    return ModelProbe.model_validate(result, from_attributes=True)
+
+
+@router.post(
+    "/audit/query",
+    operation_id="queryAudit",
+    summary="按请求 ID 查询当前范围的审计日志，按记录顺序倒序返回，每页 20 条",
+    responses={
+        **_post_errors,
+        401: _unauthorized,
+        404: {"model": Error, "description": "分页位置无效，请重新查询"},
+        500: _management_errors[500],
+    },
+)
+def query_audit(body: AuditQuery, web: Web, context: CurrentUser) -> AuditPage:
+    try:
+        page = web.host.audit.query(context, request_id=body.request_id, before=body.before)
+    except LookupError:
+        raise HTTPException(404) from None
+    return AuditPage(
+        request_id=context.request_id,
+        records=tuple(
+            AuditEntry.model_validate(event, from_attributes=True) for event in page.records
+        ),
+        next_before=page.next_before,
     )
 
 

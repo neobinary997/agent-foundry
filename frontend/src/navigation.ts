@@ -1,11 +1,12 @@
 import type { Account } from './session';
 
 export type Page = {
-  path: '/' | '/agents' | '/models' | '/channel-instances' | '/channels' | '/account' | '/accounts';
+  path: '/' | '/agents' | '/models' | '/channel-instances' | '/channels' | '/audit' | '/account' | '/accounts';
   title: string;
   group?: string;
   personal?: boolean;
   adminOnly?: boolean;
+  auditOnly?: boolean;
 };
 
 const pages: Page[] = [
@@ -14,11 +15,13 @@ const pages: Page[] = [
   { path: '/models', title: '模型管理', adminOnly: true },
   { path: '/channel-instances', title: '渠道实例', group: '渠道管理', adminOnly: true },
   { path: '/channels', title: '员工映射', group: '渠道管理', adminOnly: true },
+  { path: '/audit', title: '审计日志', auditOnly: true },
   { path: '/account', title: '我的账号', personal: true },
   { path: '/accounts', title: '切换账号', personal: true },
 ];
 
 function canVisit(page: Page, account: Account, debuggable = false) {
+  if (page.auditOnly) return account === 'admin' || account === 'auditor';
   if (page.path === '/agents') return account === 'admin' || account === 'developer' || debuggable;
   return !page.adminOnly || account === 'admin';
 }

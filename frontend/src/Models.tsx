@@ -140,13 +140,93 @@ function ModelWorkspace({ refreshSession }: { refreshSession: (action: 'current'
           <div><dt>凭据引用</dt><dd>{validReference(detail.credential_ref) ? detail.credential_ref : '引用不可显示'}</dd></div>
           <div><dt>状态</dt><dd>{detail.enabled ? '启用' : '停用'}</dd></div>
         </dl>
-        {detail.revision === versions[0]?.revision
-          ? <Button className="action primary" onClick={() => openForm(detail)}>编辑服务</Button>
-          : <p className="models-empty">历史版本为只读。</p>}
+        <div className="models-actions">
+          {detail.revision === versions[0]?.revision
+            ? <Button className="action primary" onClick={() => openForm(detail)}>编辑服务</Button>
+            : <span className="text-sm text-muted-foreground">历史版本为只读。</span>}
+          {detail.protocol === 'simulated'
+            ? <span className="text-sm text-muted-foreground">本地模拟无需测试连接。</span>
+            : <ConnectionTest service={detail} refreshSession={refreshSession} />}
+        </div>
       </div>}
     </>}
     {form && <ModelForm item={form} busy={busy} error={formError} cancel={() => setForm(undefined)} save={save} />}
   </section>;
+}
+
+const probeReasons: Record<NonNullable<Schema['ModelProbe']['reason']>, string> = {
+  model_unavailable: '服务不可用，请核对部署环境中授权的服务地址和凭据引用。',
+  engine_failure: '未收到有效回复，请核对模型编码、协议和服务状态。',
+  run_timeout: '等待模型回复超时，请稍后重试。',
+  not_found: '找不到该服务版本，请刷新列表。',
+  invalid_config: '配置无效，请核对服务地址、模型编码和协议。',
+};
+
+function ConnectionTest({ service, refreshSession }: {
+  service: Info; refreshSession: (action: 'current') => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ success: boolean; message: string; requestId?: string }>();
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+
+  async function test() {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setBusy(true);
+    setFeedback(undefined);
+    try {
+      const { resource_id, revision } = service;
+      const result = await client.POST('/api/models/test', { body: { resource_id, revision }, signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (result.response.status === 401) { refreshSession('current'); return; }
+      if (result.error) {
+        setFeedback({ success: false, message: result.error.error, requestId: result.error.request_id });
+        return;
+      }
+      const data = result.data;
+      if (data.resource_id !== resource_id || data.revision !== revision) {
+        setFeedback({ success: false, message: '返回的服务版本不符，请刷新详情。', requestId: data.request_id });
+        return;
+      }
+      setFeedback({
+        success: data.success, requestId: data.request_id,
+        message: data.success ? '已收到模型回复。' : data.reason ? probeReasons[data.reason] : '未能完成连接测试。',
+      });
+    } catch {
+      if (!controller.signal.aborted) setFeedback({ success: false, message: '无法确认测试结果，请检查网络连接。' });
+    } finally {
+      pending.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  return <>
+    <Button className="action" disabled={!service.enabled} onClick={() => { setFeedback(undefined); setOpen(true); }}>测试连接</Button>
+    {open && <AdminDialog title="测试模型连接" description="将向所选版本发送一条测试消息，可能产生调用费用。" busy={busy} cancel={() => setOpen(false)}>
+      <dl className="model-probe-fields">
+        <dt>模型服务</dt><dd>{service.name} · 版本 {service.revision}</dd>
+        <dt>协议</dt><dd>{protocolName(service.protocol)}</dd>
+        <dt>模型编码</dt><dd>{service.model}</dd>
+      </dl>
+      {busy && <p role="status">正在等待模型回复…</p>}
+      {feedback && <div className="model-feedback">
+        <strong className={feedback.success ? 'status' : undefined} role={feedback.success ? 'status' : 'alert'}>
+          {feedback.success ? '连接成功' : '连接测试失败'}
+        </strong>
+        <p>{feedback.message}</p>
+        {feedback.requestId && <small>请求 ID {feedback.requestId}</small>}
+      </div>}
+      <div className="admin-footer">
+        <Button className="action" disabled={busy} onClick={() => setOpen(false)}>{feedback ? '关闭' : '取消'}</Button>
+        <Button className="action primary" disabled={busy} onClick={() => void test()}>
+          {busy ? '测试中…' : feedback ? '重新测试' : '开始测试'}
+        </Button>
+      </div>
+    </AdminDialog>}
+  </>;
 }
 
 function ModelForm({ item, busy, error, cancel, save }: {

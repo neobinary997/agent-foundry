@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from agent_foundry.framework.interfaces.runtime import (
     Event,
+    ModelCallResult,
     NativeHistoryUnavailable,
     Request,
     Result,
@@ -37,6 +38,7 @@ class SimulationPlan:
     failure: str | None = None
     pause: SimulationPause | None = None
     pause_after_events: int = 0
+    model_calls: tuple[ModelCallResult, ...] = ()
 
     def __post_init__(self) -> None:
         if not 0 <= self.pause_after_events <= len(self.chunks):
@@ -149,4 +151,6 @@ class SimulatedRuntime:
         if request.retain_native_history and native_session_id is None:
             native_session_id = uuid4().hex
             self.set_native_history(request.session_id, native_session_id, available=True)
-        return Result(reply=plan.reply, native_session_id=native_session_id)
+        return Result(
+            reply=plan.reply, native_session_id=native_session_id, model_calls=plan.model_calls
+        )

@@ -464,6 +464,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/models/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 管理员主动测试已保存的指定模型版本，返回脱敏结果 */
+        post: operations["testModelRevision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/audit/query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按请求 ID 查询当前范围的审计日志，按记录顺序倒序返回，每页 20 条 */
+        post: operations["queryAudit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -488,6 +522,57 @@ export interface components {
             name: string;
             /** Versions */
             versions: number[];
+        };
+        /** AuditEntry */
+        AuditEntry: {
+            /** Audit Id */
+            audit_id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Request Id */
+            request_id: string;
+            /**
+             * Principal Kind
+             * @enum {string}
+             */
+            principal_kind: "user" | "service";
+            /** Principal Id */
+            principal_id: string;
+            /** Scope */
+            scope: string;
+            /** Target Id */
+            target_id: string;
+            /** Action */
+            action: string;
+            /** Decision */
+            decision: ("allow" | "deny") | null;
+            /** Result */
+            result: ("success" | "failure" | "unknown") | null;
+            /** Reason Code */
+            reason_code: string | null;
+            /** Session Id */
+            session_id: string | null;
+            /** Run Id */
+            run_id: string | null;
+        };
+        /** AuditPage */
+        AuditPage: {
+            /** Request Id */
+            request_id: string;
+            /** Records */
+            records: components["schemas"]["AuditEntry"][];
+            /** Next Before */
+            next_before: string | null;
+        };
+        /** AuditQuery */
+        AuditQuery: {
+            /** Request Id */
+            request_id?: string | null;
+            /** Before */
+            before?: string | null;
         };
         /** BindEmployee */
         BindEmployee: {
@@ -852,6 +937,19 @@ export interface components {
             model: string;
             /** Enabled */
             enabled: boolean;
+        };
+        /** ModelProbe */
+        ModelProbe: {
+            /** Request Id */
+            request_id: string;
+            /** Resource Id */
+            resource_id: string;
+            /** Revision */
+            revision: number;
+            /** Success */
+            success: boolean;
+            /** Reason */
+            reason: ("model_unavailable" | "engine_failure" | "run_timeout" | "not_found" | "invalid_config") | null;
         };
         /** ModelResult */
         ModelResult: {
@@ -3101,6 +3199,153 @@ export interface operations {
             };
             /** @description 试调未完成，返回脱敏原因 */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 服务暂时不可用 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 可按请求 ID 追溯的安全错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    testModelRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelKey"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelProbe"];
+                };
+            };
+            /** @description 请求格式、字段或账号无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未登录或身份无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足或来源不受信任 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 服务暂时不可用 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 可按请求 ID 追溯的安全错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    queryAudit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuditQuery"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            /** @description 请求格式、字段或账号无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未登录或身份无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足或来源不受信任 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 分页位置无效，请重新查询 */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -8,8 +8,8 @@ for (const account of accounts) {
   test(`${account} sees only delivered sidebar entries`, () => {
     const pages = visiblePages(account);
     const paths = account === 'admin'
-      ? ['/', '/agents', '/models', '/channel-instances', '/channels']
-      : account === 'developer' ? ['/', '/agents'] : ['/'];
+      ? ['/', '/agents', '/models', '/channel-instances', '/channels', '/audit']
+      : account === 'developer' ? ['/', '/agents'] : account === 'auditor' ? ['/', '/audit'] : ['/'];
     assert.deepEqual(pages.map(page => page.path), paths);
     assert.equal(pages[0].title, '工作台');
     if (account === 'admin') {
@@ -67,5 +67,11 @@ test('granted accounts can access the debug workspace', () => {
     assert.equal(resolvePage('/agents', account, false, true)?.title, 'Agent 试调');
     assert.ok(visiblePages(account, true).some(page => page.path === '/agents'));
     assert.equal(resolvePage('/agents', account, false, false), undefined);
+  }
+});
+
+test('audit is restricted to administrators and auditors', () => {
+  for (const account of accounts) {
+    assert.equal(resolvePage('/audit', account, true)?.title, ['admin', 'auditor'].includes(account) ? '审计日志' : undefined);
   }
 });

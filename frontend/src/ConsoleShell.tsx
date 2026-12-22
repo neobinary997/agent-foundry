@@ -5,7 +5,7 @@ import { Menu } from '@base-ui/react/menu';
 import { Dialog } from '@base-ui/react/dialog';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
-  ArrowDown01Icon, CodeIcon, Database01Icon, DashboardSquare01Icon, Exchange01Icon, Menu01Icon,
+  ArrowDown01Icon, Audit01Icon, CodeIcon, Database01Icon, DashboardSquare01Icon, Exchange01Icon, Menu01Icon,
   Moon01Icon, ShieldUserIcon, Robot01Icon, SidebarLeft01Icon, Sun01Icon,
 } from '@hugeicons/core-free-icons';
 import { roles, RoleIcon } from './Accounts';
@@ -39,7 +39,7 @@ export function LoginHeader() {
 const pageIcons = {
   '/': DashboardSquare01Icon, '/agents': CodeIcon, '/models': Database01Icon,
   '/channel-instances': Robot01Icon, '/channels': Exchange01Icon,
-  '/account': ShieldUserIcon, '/accounts': Exchange01Icon,
+  '/audit': Audit01Icon, '/account': ShieldUserIcon, '/accounts': Exchange01Icon,
 };
 
 function Navigation({ account, debuggable, compact = false, close }: {

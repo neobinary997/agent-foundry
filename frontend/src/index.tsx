@@ -7,6 +7,7 @@ import './styles.css';
 import { DebugAccessContext, useDebugAccessLoader } from './DebugAccess';
 import { AccountDetails, AccountPicker, roles, Workbench } from './Accounts';
 import { Agents } from './Agents';
+import { Audit } from './Audit';
 import { Models } from './Models';
 import { Channels } from './Channels';
 import { ChannelInstances } from './ChannelInstances';
@@ -149,6 +150,11 @@ function AgentPage() {
   return <Agents account={account} refreshSession={update} />;
 }
 
+function AuditPage() {
+  const { account, update } = useSession();
+  return <Audit key={account} refreshSession={update} />;
+}
+
 function ModelPage() {
   return <Models refreshSession={useSession().update} />;
 }
@@ -169,6 +175,7 @@ const routeTree = root.addChildren([
   createRoute({ getParentRoute: () => root, path: '/account', component: Profile }),
   createRoute({ getParentRoute: () => root, path: '/accounts', component: SwitchAccount }),
   createRoute({ getParentRoute: () => root, path: '/agents', validateSearch: agentSearch, component: AgentPage }),
+  createRoute({ getParentRoute: () => root, path: '/audit', component: AuditPage }),
   createRoute({ getParentRoute: () => root, path: '/models', validateSearch: modelSearch, component: ModelPage }),
   createRoute({ getParentRoute: () => root, path: '/channel-instances', validateSearch: channelSearch, component: InstancePage }),
   createRoute({ getParentRoute: () => root, path: '/channels', validateSearch: channelSearch, component: ChannelPage }),

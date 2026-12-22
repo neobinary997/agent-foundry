@@ -739,6 +739,8 @@ class MemoryStorage(AuditedStorage):
                         AuditAction.RUN_WAIT,
                         AuditAction.SESSION_GET,
                         AuditAction.SESSION_MESSAGES,
+                        AuditAction.SESSION_RUNS,
+                        AuditAction.RUN_LOOKUP,
                         AuditAction.SESSION_LIST,
                     )
                     and event.result == AuditResult.SUCCESS

@@ -17,6 +17,7 @@ from agent_foundry.framework.authorization.service import has_agent_action
 from agent_foundry.framework.interfaces.storage import Storage, Transaction
 from agent_foundry.framework.interfaces.submission import (
     Message,
+    Run,
     RunEvent,
     Session,
     SessionCursor,
@@ -32,13 +33,40 @@ def _validate_page(after_sequence: int, limit: int) -> None:
         raise ValueError("分页大小须为正整数")
 
 
-def _can_read(tx: Transaction, context: CallContext, session_id: str) -> bool:
+def _readable_session(tx: Transaction, context: CallContext, session_id: str) -> Session | None:
     session = tx.sessions.get_session(session_id)
-    return (
+    if (
         session is not None
         and session.allows_actor(context)
         and has_agent_action(tx.grants, context, session.agent_id, AgentAction.READ_OWN_HISTORY)
-    )
+    ):
+        return session
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class RunRecord:
+    agent_id: str
+    version: int
+    run: Run
+
+    @property
+    def failure_stage(self) -> str | None:
+        match self.run.error_code:
+            case AuditReason.QUEUE_TIMEOUT:
+                return "queue"
+            case AuditReason.PERMISSION_DENIED:
+                return "authorization"
+            case AuditReason.STORAGE_FAILURE:
+                return "storage"
+            case AuditReason.ENGINE_FAILURE:
+                return "engine"
+            case AuditReason.VERIFICATION_FAILURE:
+                return "verification"
+            case AuditReason.RUN_TIMEOUT | AuditReason.EXECUTOR_LOST:
+                return "execution"
+            case _:
+                return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,13 +90,13 @@ class HistoryService:
             and "session.manage_all" in context.permissions
         )
 
-        def read(tx: Transaction) -> SessionPage:
+        def read(tx: Transaction, owner: str) -> SessionPage:
             items: list[Session] = []
             last = None
             for session, position in tx.sessions.recent_sessions(
                 context.principal_kind, owner, context.scope, cursor
             ):
-                if not _can_read(tx, context, session.session_id):
+                if _readable_session(tx, context, session.session_id) is None:
                     continue
                 if len(items) == limit:
                     return SessionPage(tuple(items), last)
@@ -77,7 +105,9 @@ class HistoryService:
             return SessionPage(tuple(items), None)
 
         target = f"sessions:{owner}" if valid_identifier(owner) else "sessions"
-        return self._read(context, AuditAction.SESSION_LIST, target, lambda tx: allowed, read)
+        return self._read(
+            context, AuditAction.SESSION_LIST, target, lambda tx: owner if allowed else None, read
+        )
 
     def list_messages(
         self, session_id: str, context: CallContext, *, after_sequence: int = 0, limit: int = 50
@@ -88,9 +118,41 @@ class HistoryService:
             context,
             AuditAction.SESSION_MESSAGES,
             session_id,
-            lambda tx: _can_read(tx, context, session_id),
-            lambda tx: tx.sessions.message_page(session_id, after_sequence, limit),
+            lambda tx: _readable_session(tx, context, session_id),
+            lambda tx, session: tx.sessions.message_page(session.session_id, after_sequence, limit),
         )
+
+    def list_runs(self, session_id: str, context: CallContext) -> tuple[RunRecord, ...]:
+        """按提交顺序列出执行，沿用会话固定的 Agent 修订。"""
+        return self._read(
+            context,
+            AuditAction.SESSION_RUNS,
+            session_id,
+            lambda tx: _readable_session(tx, context, session_id),
+            lambda tx, session: tuple(
+                RunRecord(session.agent_id, session.version, run)
+                for run in tx.runs.list_runs()
+                if run.session_id == session.session_id
+            ),
+        )
+
+    def get_run_by_request(self, request_id: str, context: CallContext) -> RunRecord:
+        """请求须唯一定位到获准执行，查无记录和无权访问均拒绝。"""
+
+        def lookup(tx: Transaction) -> RunRecord | None:
+            found = None
+            for run in tx.runs.list_runs():
+                if run.request_id != request_id:
+                    continue
+                session = _readable_session(tx, context, run.session_id)
+                if session is None:
+                    continue
+                if found is not None:
+                    return None
+                found = RunRecord(session.agent_id, session.version, run)
+            return found
+
+        return self._read(context, AuditAction.RUN_LOOKUP, request_id, lookup, lambda tx, run: run)
 
     def list_events(
         self, run_id: str, context: CallContext, *, after_sequence: int = 0, limit: int = 50
@@ -98,25 +160,27 @@ class HistoryService:
         """只读已提交的事件，不等待后续片段。"""
         _validate_page(after_sequence, limit)
 
-        def allowed(tx: Transaction) -> bool:
+        def authorized_run(tx: Transaction) -> Run | None:
             run = tx.runs.get_run(run_id)
-            return run is not None and _can_read(tx, context, run.session_id)
+            if run is None or _readable_session(tx, context, run.session_id) is None:
+                return None
+            return run
 
         return self._read(
             context,
             AuditAction.RUN_HISTORY,
             run_id,
-            allowed,
-            lambda tx: tx.runs.event_page(run_id, after_sequence, limit),
+            authorized_run,
+            lambda tx, run: tx.runs.event_page(run.run_id, after_sequence, limit),
         )
 
-    def _read[T](
+    def _read[Target, T](
         self,
         context: CallContext,
         action: AuditAction,
         target: str,
-        allowed: Callable[[Transaction], bool],
-        read: Callable[[Transaction], T],
+        authorize: Callable[[Transaction], Target | None],
+        read: Callable[[Transaction, Target], T],
     ) -> T:
         identifier = target if valid_identifier(target) else None
 
@@ -133,7 +197,9 @@ class HistoryService:
                 decision=decision,
                 result=result,
                 reason_code=reason,
-                session_id=identifier if action == AuditAction.SESSION_MESSAGES else None,
+                session_id=identifier
+                if action in (AuditAction.SESSION_MESSAGES, AuditAction.SESSION_RUNS)
+                else None,
                 run_id=identifier if action == AuditAction.RUN_HISTORY else None,
             )
 
@@ -149,7 +215,7 @@ class HistoryService:
 
         try:
             with self.storage.transaction() as tx:
-                permitted = identifier is not None and allowed(tx)
+                permitted = identifier is not None and authorize(tx) is not None
             record_audit(
                 self.storage.transaction,
                 event(
@@ -168,9 +234,10 @@ class HistoryService:
 
         try:
             with self.storage.transaction() as tx:
-                if not allowed(tx):
+                authorized = authorize(tx)
+                if authorized is None:
                     raise SubmissionDenied("历史读取权限已失效")
-                page = read(tx)
+                page = read(tx, authorized)
                 append_audit(tx, event(result=AuditResult.SUCCESS))
             return page
         except Exception as error:

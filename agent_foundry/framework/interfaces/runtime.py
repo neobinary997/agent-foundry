@@ -1,7 +1,10 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from decimal import Decimal
+from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
+from uuid import UUID
 
 from .resources import ProviderConfig
 
@@ -39,10 +42,77 @@ class Event:
     text: str
 
 
+class UsageGranularity(StrEnum):
+    CALL = "call"
+    TURN = "turn"
+
+
+class UsageSource(StrEnum):
+    PROVIDER = "provider_response"
+    RUNTIME = "runtime"
+
+
+@dataclass(frozen=True, slots=True)
+class UsageCost:
+    amount: Decimal
+    currency: str
+
+    def __post_init__(self) -> None:
+        if not self.amount.is_finite() or self.amount < 0:
+            raise ValueError("费用须为非负有限数")
+
+
+@dataclass(frozen=True, slots=True)
+class ModelUsage:
+    """仅承载可得统计；None 表示未知。整轮汇总与逐次调用不可重复计入。"""
+
+    source: UsageSource
+    granularity: UsageGranularity
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    call_count: int | None = None
+    cost: UsageCost | None = None
+
+    def __post_init__(self) -> None:
+        if any(
+            value is not None and value < 0
+            for value in (self.input_tokens, self.output_tokens, self.call_count)
+        ):
+            raise ValueError("用量须为非负数")
+
+
+class ResponseEvidence(StrEnum):
+    PROVIDER_RESPONSE = "provider_response"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True, slots=True)
+class ModelCallResult:
+    """来源记录标识由基座生成，不使用供应商原生标识。"""
+
+    granularity: UsageGranularity
+    model: str | None = None
+    provider: str | None = None
+    evidence: ResponseEvidence = ResponseEvidence.UNKNOWN
+    source_record_id: UUID | None = None
+    usage: ModelUsage | None = None
+
+    def __post_init__(self) -> None:
+        if self.usage is not None and self.usage.granularity != self.granularity:
+            raise ValueError("统计粒度须与调用结果一致")
+
+
 @dataclass(frozen=True, slots=True)
 class Result:
     reply: str
     native_session_id: str | None = field(default=None, repr=False)
+    model_calls: tuple[ModelCallResult, ...] = ()
+
+    def __post_init__(self) -> None:
+        if len(self.model_calls) != 1 and any(
+            call.granularity == UsageGranularity.TURN for call in self.model_calls
+        ):
+            raise ValueError("整轮汇总不可与其他记录同时交付")
 
 
 class RuntimeFailure(RuntimeError):

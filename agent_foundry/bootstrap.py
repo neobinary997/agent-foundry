@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Never, overload
 
 from .applications import Handler, HandlerRegistry
+from .applications.audit import AuditQueryService
 from .applications.debug import DebugResult, DebugService
 from .applications.direct_chat import ChatDebug
 from .applications.drafts import DraftManagement
@@ -196,6 +197,10 @@ class Application[Host]:
     @property
     def grants(self) -> GrantService:
         return GrantService(self.storage)
+
+    @property
+    def audit(self) -> AuditQueryService:
+        return AuditQueryService(self.storage)
 
     @property
     def history(self) -> HistoryService:

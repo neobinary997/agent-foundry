@@ -134,6 +134,8 @@ def create_app(
             and (static_dir / "index.html").is_file()
         ):
             return FileResponse(static_dir / "index.html")
+        if path == "/api/audit/query":
+            return _error(404, request.state.request_id, "分页位置已失效，请重新查询。")
         if path.startswith(("/api/models/", "/api/agents/")):
             return _error(404, request.state.request_id, "当前范围内找不到该版本，请刷新后核对")
         if path in ("/api/channel-instances/target", "/api/channel-instances/bind-target"):

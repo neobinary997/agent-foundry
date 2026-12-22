@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
@@ -294,3 +295,39 @@ class DebugResponse(Traced):
     status: Literal["COMPLETED", "FAILED", "TIMEOUT", "CANCELLED"]
     reply: str | None = Field(repr=False)
     reason: str | None
+
+
+class ModelProbe(Traced):
+    resource_id: ResourceId
+    revision: Revision
+    success: bool
+    reason: (
+        Literal["model_unavailable", "engine_failure", "run_timeout", "not_found", "invalid_config"]
+        | None
+    )
+
+
+class AuditQuery(Payload):
+    request_id: ResourceId | None = None
+    before: ResourceId | None = None
+
+
+class AuditEntry(Payload):
+    audit_id: str
+    occurred_at: datetime
+    request_id: str
+    principal_kind: Literal["user", "service"]
+    principal_id: str
+    scope: str
+    target_id: str
+    action: str
+    decision: Literal["allow", "deny"] | None
+    result: Literal["success", "failure", "unknown"] | None
+    reason_code: str | None
+    session_id: str | None
+    run_id: str | None
+
+
+class AuditPage(Traced):
+    records: tuple[AuditEntry, ...]
+    next_before: str | None

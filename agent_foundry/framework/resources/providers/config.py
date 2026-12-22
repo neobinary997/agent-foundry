@@ -21,10 +21,14 @@ def validate_provider(name: str, config: ProviderConfig) -> None:
         raise InvalidConfig("模型服务配置不完整")
     if config.protocol not in {"simulated", "responses", "anthropic_messages"}:
         raise InvalidConfig("不支持的模型协议")
-    if not re.fullmatch(r"env:[A-Za-z_][A-Za-z0-9_]*", config.credential_ref):
+    validate_binding(config.endpoint, config.credential_ref)
+
+
+def validate_binding(endpoint: str, credential_ref: str) -> None:
+    if not re.fullmatch(r"env:[A-Za-z_][A-Za-z0-9_]*", credential_ref):
         raise InvalidConfig("凭据引用须为 env:变量名")
     try:
-        url = urlsplit(config.endpoint)
+        url = urlsplit(endpoint)
         hostname = (url.hostname or "").encode("idna")
         port = url.port
     except ValueError:
@@ -37,7 +41,7 @@ def validate_provider(name: str, config: ProviderConfig) -> None:
         or url.fragment
         or port == 0
         or url.netloc.endswith(":")
-        or re.search(r"[\s\\\x00-\x1f\x7f]", config.endpoint)
+        or re.search(r"[\s\\\x00-\x1f\x7f]", endpoint)
     ):
         raise InvalidConfig("模型服务地址无效或包含凭据参数")
 
