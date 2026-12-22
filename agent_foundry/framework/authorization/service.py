@@ -48,6 +48,34 @@ class GrantService:
         with self._storage.transaction() as tx:
             return tx.grants.get_grant(key, at=self._clock())
 
+    def review_actions(
+        self, context: CallContext, agent_id: str, employee: CallContext
+    ) -> frozenset[AgentAction]:
+        """管理者核对可信员工的当前有效动作，岗位权限与单独授权共同生效。"""
+        allowed = (
+            "grant.manage" in context.permissions
+            and employee.scope == context.scope
+            and employee.principal_kind == PrincipalKind.USER
+        )
+        record_audit(
+            self._storage.transaction,
+            AuditEvent(
+                context,
+                AuditAction.AGENT_GRANT_READ,
+                agent_id if valid_identifier(agent_id) else "agent_permissions",
+                decision=AuditDecision.ALLOW if allowed else AuditDecision.DENY,
+                reason_code=None if allowed else AuditReason.PERMISSION_DENIED,
+            ),
+        )
+        if not allowed:
+            raise PermissionError("无权核对该员工的授权")
+        grant = self.current_grant(employee, agent_id)
+        return frozenset(
+            action
+            for action in AgentAction
+            if action.covers_all_agents(employee) or (grant is not None and action in grant.actions)
+        )
+
     def grant(
         self,
         context: CallContext,

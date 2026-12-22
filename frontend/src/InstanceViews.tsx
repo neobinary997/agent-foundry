@@ -122,7 +122,6 @@ export function InstanceDetails({ item, busy, edit, run, refresh }: {
         <div><dt>凭据</dt><dd>{item.credential_configured ? '已配置' : '未配置'}</dd></div>
         <div><dt>配置版本</dt><dd>{item.revision}</dd></div>
         <div><dt>期望状态</dt><dd>{item.enabled ? '启用' : '停用'}</dd></div>
-        <div className="iv-wide"><dt>目标</dt><dd><Target item={item} /></dd></div>
         {item.failure && <div className="iv-wide"><dt>最近错误</dt><dd role="alert">{failureText[item.failure]}</dd></div>}
       </dl>
       {!item.target && <p className="iv-muted">请先绑定目标，再启用实例。</p>}
@@ -131,7 +130,6 @@ export function InstanceDetails({ item, busy, edit, run, refresh }: {
         <Button className="action" disabled={busy} onClick={() => run('test')}>测试连接</Button>
         <Button className="action primary" disabled={busy || (!item.enabled && !item.target)} onClick={() => run(item.enabled ? 'disable' : 'enable')}>{item.enabled ? '停用' : '启用'}</Button>
         <Button className="action" disabled={busy || !item.enabled} onClick={() => run('reconnect')}>手动重连</Button>
-        <Link className="action" to="/channels" search={{ instance_id: item.instance_id }}>员工映射</Link>
       </div>
     </div>
   </section>;

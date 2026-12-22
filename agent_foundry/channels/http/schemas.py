@@ -156,3 +156,34 @@ class UpdateInstance(InstanceQuery):
 class SetInstanceEnabled(InstanceQuery):
     revision: Annotated[int, Field(strict=True, ge=1)]
     enabled: StrictBool
+
+
+class DraftOption(Payload):
+    agent_id: str
+    name: str
+    versions: tuple[int, ...]
+
+
+class TargetEmployee(Payload):
+    external_id_hint: str
+    account: Account
+    can_debug: bool | None
+    can_read_own_history: bool | None
+
+
+class TargetReview(Traced):
+    instance_id: str
+    scope: str
+    target: InstanceTarget | None
+    agents: tuple[DraftOption, ...]
+    employees: tuple[TargetEmployee, ...]
+
+
+class BindTarget(InstanceQuery):
+    agent_id: Annotated[str, Field(pattern=r"^[a-zA-Z0-9_.:-]+$")]
+    version: Annotated[int, Field(strict=True, ge=1, lt=2**63)]
+
+
+class BoundTarget(Traced):
+    instance_id: str
+    target: InstanceTarget

@@ -43,6 +43,7 @@
 .iv-detail-heading h2 { font-size: 18px; font-weight: 600; }
 .iv-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(220px,100%),1fr)); gap: 16px 20px; margin: 18px 0; }
 .iv-fields div { min-width: 0; overflow-wrap: anywhere; }
+.iv-fields dd code { font-size: 12px; }
 .iv-fields dt { margin: 0 0 3px; }
 .iv-detail-actions { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 16px; }
 .iv-cards { background: transparent; border: 0; overflow: visible; }

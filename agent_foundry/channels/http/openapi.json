@@ -1305,6 +1305,212 @@
           }
         ]
       }
+    },
+    "/api/channel-instances/target": {
+      "post": {
+        "summary": "管理员查看当前实例的绑定、可选草稿和映射员工的有效权限",
+        "operationId": "reviewChannelTarget",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstanceQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TargetReview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "可按请求 ID 追溯的安全错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式、字段或账号无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "权限不足或来源不受信任",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或身份无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "当前范围内未找到实例或草稿修订",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "目标不可用或修订无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务暂时不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/channel-instances/bind-target": {
+      "post": {
+        "summary": "管理员将已保存的实例绑定到指定的 Agent 草稿修订，不改变授权",
+        "operationId": "bindChannelTarget",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindTarget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundTarget"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "可按请求 ID 追溯的安全错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式、字段或账号无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "权限不足或来源不受信任",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录或身份无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "当前范围内未找到实例或草稿修订",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "目标不可用或修订无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务暂时不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -1345,6 +1551,58 @@
           "account"
         ],
         "title": "BindEmployee"
+      },
+      "BindTarget": {
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_.:-]+$",
+            "title": "Instance Id"
+          },
+          "agent_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_.:-]+$",
+            "title": "Agent Id"
+          },
+          "version": {
+            "type": "integer",
+            "exclusiveMaximum": 9.223372036854776e+18,
+            "minimum": 1.0,
+            "title": "Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "instance_id",
+          "agent_id",
+          "version"
+        ],
+        "title": "BindTarget"
+      },
+      "BoundTarget": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Request Id"
+          },
+          "instance_id": {
+            "type": "string",
+            "title": "Instance Id"
+          },
+          "target": {
+            "$ref": "#/components/schemas/InstanceTarget"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_id",
+          "instance_id",
+          "target"
+        ],
+        "title": "BoundTarget"
       },
       "ChannelDirectory": {
         "properties": {
@@ -1585,6 +1843,33 @@
           "agent_id"
         ],
         "title": "CreatedAgent"
+      },
+      "DraftOption": {
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "title": "Agent Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "versions": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Versions"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "agent_id",
+          "name",
+          "versions"
+        ],
+        "title": "DraftOption"
       },
       "EmployeeMapping": {
         "properties": {
@@ -1977,6 +2262,100 @@
           "enabled"
         ],
         "title": "SetInstanceEnabled"
+      },
+      "TargetEmployee": {
+        "properties": {
+          "external_id_hint": {
+            "type": "string",
+            "title": "External Id Hint"
+          },
+          "account": {
+            "$ref": "#/components/schemas/Account"
+          },
+          "can_debug": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Debug"
+          },
+          "can_read_own_history": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Read Own History"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "external_id_hint",
+          "account",
+          "can_debug",
+          "can_read_own_history"
+        ],
+        "title": "TargetEmployee"
+      },
+      "TargetReview": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Request Id"
+          },
+          "instance_id": {
+            "type": "string",
+            "title": "Instance Id"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InstanceTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/DraftOption"
+            },
+            "type": "array",
+            "title": "Agents"
+          },
+          "employees": {
+            "items": {
+              "$ref": "#/components/schemas/TargetEmployee"
+            },
+            "type": "array",
+            "title": "Employees"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_id",
+          "instance_id",
+          "scope",
+          "target",
+          "agents",
+          "employees"
+        ],
+        "title": "TargetReview"
       },
       "Traced": {
         "properties": {

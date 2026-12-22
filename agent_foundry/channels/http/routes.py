@@ -18,11 +18,13 @@ from agent_foundry.channels.identity import (
     resolve_call_context,
 )
 from agent_foundry.channels.mock_identity import DEVELOPMENT_ACCOUNTS, Account
-from agent_foundry.framework.authorization import CallContext, PrincipalKind
+from agent_foundry.framework.authorization import AgentAction, CallContext, PrincipalKind
 
 from .passwords import verify_password
 from .schemas import (
     BindEmployee,
+    BindTarget,
+    BoundTarget,
     ChannelDirectory,
     ChannelOption,
     ChannelTypeInfo,
@@ -30,12 +32,14 @@ from .schemas import (
     CreateAgent,
     CreatedAgent,
     CreateInstance,
+    DraftOption,
     EmployeeMapping,
     Error,
     InstanceCatalog,
     InstanceInfo,
     InstanceQuery,
     InstanceResult,
+    InstanceTarget,
     Login,
     Logout,
     MappingList,
@@ -44,6 +48,8 @@ from .schemas import (
     SelectedMapping,
     Session,
     SetInstanceEnabled,
+    TargetEmployee,
+    TargetReview,
     Traced,
     UpdateInstance,
 )
@@ -72,7 +78,29 @@ class ChannelSummary(Protocol):
     def application_id(self) -> str: ...
 
 
+class BotManager(Protocol):
+    def options(self, context: CallContext) -> tuple[tuple[str, str, tuple[int, ...]], ...]: ...
+
+    def bind(
+        self,
+        context: CallContext,
+        bot_id: str,
+        agent_id: str,
+        version: int,
+        *,
+        require_instance: bool,
+    ) -> None: ...
+
+
+class GrantReader(Protocol):
+    def review_actions(
+        self, context: CallContext, agent_id: str, employee: CallContext
+    ) -> frozenset[AgentAction]: ...
+
+
 class ChannelManager(Protocol):
+    def get(self, context: CallContext, instance_id: str) -> ChannelSummary: ...
+
     def list(self, context: CallContext) -> tuple[ChannelSummary, ...]: ...
 
     def create(
@@ -120,6 +148,12 @@ class MappingManager(Protocol):
 
 
 class WebApplication(ChannelHost, Protocol):
+    @property
+    def bots(self) -> BotManager: ...
+
+    @property
+    def grants(self) -> GrantReader: ...
+
     @property
     def mappings(self) -> MappingManager: ...
 
@@ -294,6 +328,10 @@ def list_channels(web: Web, context: CurrentUser) -> ChannelDirectory:
     )
 
 
+def _external_hint(external_id: str) -> str:
+    return f"{external_id[:3]}…{external_id[-4:]}" if len(external_id) > 8 else "••••"
+
+
 @router.post(
     "/channel-mappings/list",
     operation_id="listMappings",
@@ -308,9 +346,7 @@ def list_mappings(body: MappingQuery, web: Web, context: CurrentUser) -> Mapping
         mappings=tuple(
             EmployeeMapping(
                 mapping_id=web.mapping_id(body.instance_id, external_id, account),
-                external_id_hint=f"{external_id[:3]}…{external_id[-4:]}"
-                if len(external_id) > 8
-                else "••••",
+                external_id_hint=_external_hint(external_id),
                 account=Account(account),
             )
             for external_id, account in rows
@@ -475,6 +511,77 @@ def reconnect_instance(body: InstanceQuery, web: Web, context: CurrentUser) -> I
     with _channel_operation():
         item = web.host.channels.reconnect(context, body.instance_id)
     return _instance_result(context, item)
+
+
+_target_errors: dict[int | str, dict[str, object]] = {
+    **_instance_errors,
+    404: {"model": Error, "description": "当前范围内未找到实例或草稿修订"},
+    409: {"model": Error, "description": "目标不可用或修订无效"},
+}
+
+
+@router.post(
+    "/channel-instances/target",
+    operation_id="reviewChannelTarget",
+    summary="管理员查看当前实例的绑定、可选草稿和映射员工的有效权限",
+    responses=_target_errors,
+)
+def review_target(body: InstanceQuery, web: Web, context: CurrentUser) -> TargetReview:
+    with _channel_operation():
+        instance = web.host.channels.get(context, body.instance_id)
+        target = InstanceInfo.model_validate(instance, from_attributes=True).target
+        options = web.host.bots.options(context)
+        employees = []
+        for external_id, account in web.host.mappings.list(context, body.instance_id):
+            actions = None
+            if target is not None:
+                identity = ExternalIdentity(instance.channel, instance.application_id, external_id)
+                try:
+                    employee = resolve_call_context(web.host.identity_source, identity)
+                except IdentityRejected:
+                    raise ValueError("员工映射已失效") from None
+                if employee.principal_id != account:
+                    raise ValueError("员工映射已更改")
+                actions = web.host.grants.review_actions(context, target.agent_id, employee)
+            employees.append(
+                TargetEmployee(
+                    external_id_hint=_external_hint(external_id),
+                    account=Account(account),
+                    can_debug=AgentAction.DEBUG in actions if actions is not None else None,
+                    can_read_own_history=AgentAction.READ_OWN_HISTORY in actions
+                    if actions is not None
+                    else None,
+                )
+            )
+    return TargetReview(
+        request_id=context.request_id,
+        scope=context.scope,
+        instance_id=instance.instance_id,
+        target=target,
+        agents=tuple(
+            DraftOption(agent_id=key, name=name, versions=versions)
+            for key, name, versions in options
+        ),
+        employees=tuple(employees),
+    )
+
+
+@router.post(
+    "/channel-instances/bind-target",
+    operation_id="bindChannelTarget",
+    summary="管理员将已保存的实例绑定到指定的 Agent 草稿修订，不改变授权",
+    responses=_target_errors,
+)
+def bind_target(body: BindTarget, web: Web, context: CurrentUser) -> BoundTarget:
+    with _channel_operation():
+        web.host.bots.bind(
+            context, body.instance_id, body.agent_id, body.version, require_instance=True
+        )
+    return BoundTarget(
+        request_id=context.request_id,
+        instance_id=body.instance_id,
+        target=InstanceTarget(agent_id=body.agent_id, version=body.version),
+    )
 
 
 def build_api() -> FastAPI:

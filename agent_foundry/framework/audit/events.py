@@ -26,6 +26,7 @@ class AuditAction(StrEnum):
     MAPPING_CHANGE = "channel.mapping_change"
     MAPPING_UNBIND = "channel.mapping_unbind"
     CHANNEL_ACCESS = "channel.access"
+    AGENT_GRANT_READ = "agent.grant_read"
     AGENT_GRANT = "agent.grant"
     AGENT_REVOKE = "agent.revoke"
     AGENT_CREATE = "agent.create"

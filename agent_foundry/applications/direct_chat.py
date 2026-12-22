@@ -38,7 +38,7 @@ class _Route:
 
 
 class ChatDebug:
-    """进程内只记单聊与平台会话 ID 的关联，续聊不重新解析机器人当前修订。"""
+    """进程内保存单聊与会话及其 Agent 的关联，续聊保留原修订。"""
 
     def __init__(
         self,
@@ -49,19 +49,23 @@ class ChatDebug:
         self._debug = debug
         self._resolve = resolve
         self._deny = deny
-        self._sessions: dict[_Route, list[str]] = {}
+        self._sessions: dict[_Route, dict[str, str]] = {}
 
-    async def start(self, context: CallContext, chat: DirectChat, message: str) -> DebugSubmission:
+    def _current_target(self, context: CallContext, chat: DirectChat) -> BotBinding:
         try:
-            binding = self._resolve(context, chat.bot_id)
+            return self._resolve(context, chat.bot_id)
         except PermissionError:
             raise DebugRejected(context.request_id, "access_denied") from None
         except LookupError:
             raise DebugRejected(context.request_id, "bot_unavailable") from None
+
+    async def start(self, context: CallContext, chat: DirectChat, message: str) -> DebugSubmission:
+        binding = self._current_target(context, chat)
         run = await self._debug.submit(
             context, binding.agent_id, binding.version, message, require_reply=True
         )
-        self._sessions.setdefault(_Route.for_caller(context, chat), []).append(run.session_id)
+        sessions = self._sessions.setdefault(_Route.for_caller(context, chat), {})
+        sessions[run.session_id] = binding.agent_id
         return run
 
     async def resume(
@@ -73,9 +77,13 @@ class ChatDebug:
         session_id: str | None = None,
     ) -> DebugSubmission:
         """默认继续最近新建的会话；显式追问旧会话不改变默认目标。"""
-        sessions = self._sessions.get(_Route.for_caller(context, chat))
-        if not sessions or (session_id is not None and session_id not in sessions):
+        sessions = self._sessions.get(_Route.for_caller(context, chat), {})
+        target = next(reversed(sessions), None) if session_id is None else session_id
+        if (
+            target is None
+            or target not in sessions
+            or self._current_target(context, chat).agent_id != sessions[target]
+        ):
             self._deny(context, chat.channel)
             raise DebugRejected(context.request_id, "session_unavailable")
-        target = sessions[-1] if session_id is None else session_id
         return await self._debug.resume(context, target, message, require_reply=True)

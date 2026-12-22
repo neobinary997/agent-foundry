@@ -149,6 +149,12 @@ class SQLiteAgents:
             row["current_release_seq"],
         )
 
+    def list_draft_versions(self, agent_id: str) -> tuple[int, ...]:
+        rows = self._transaction.connection.execute(
+            "SELECT version FROM agent_versions WHERE agent_id = ? ORDER BY version", (agent_id,)
+        )
+        return tuple(row["version"] for row in rows)
+
     def get_draft(self, agent_id: str, version: int) -> Draft | None:
         connection = self._transaction.connection
         # 超出 SQLite 有符号整数范围的修订不可能存在，也不能作为参数绑定。

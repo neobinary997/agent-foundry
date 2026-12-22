@@ -28,6 +28,7 @@ class WebHttpCase(unittest.TestCase):
     application_id = "test-console"
     channel_key: bytes | None = None
     channel_options: ChannelOptions | None = None
+    retain_messages = False
     dev_login = True
     password_file: Path | None = None
 
@@ -46,6 +47,7 @@ class WebHttpCase(unittest.TestCase):
             sqlite_path=Path(self.directory.name) / "test.sqlite",
             identity_source=self.identity_source(),
             channel_key=self.channel_key,
+            retain_messages=self.retain_messages,
             channel_options=self.channel_options,
         )
         api = create_app(

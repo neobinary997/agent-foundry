@@ -259,6 +259,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/channel-instances/target": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 管理员查看当前实例的绑定、可选草稿和映射员工的有效权限 */
+        post: operations["reviewChannelTarget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/channel-instances/bind-target": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 管理员将已保存的实例绑定到指定的 Agent 草稿修订，不改变授权 */
+        post: operations["bindChannelTarget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -278,6 +312,23 @@ export interface components {
              */
             external_id: string;
             account: components["schemas"]["Account"];
+        };
+        /** BindTarget */
+        BindTarget: {
+            /** Instance Id */
+            instance_id: string;
+            /** Agent Id */
+            agent_id: string;
+            /** Version */
+            version: number;
+        };
+        /** BoundTarget */
+        BoundTarget: {
+            /** Request Id */
+            request_id: string;
+            /** Instance Id */
+            instance_id: string;
+            target: components["schemas"]["InstanceTarget"];
         };
         /** ChannelDirectory */
         ChannelDirectory: {
@@ -363,6 +414,15 @@ export interface components {
             request_id: string;
             /** Agent Id */
             agent_id: string;
+        };
+        /** DraftOption */
+        DraftOption: {
+            /** Agent Id */
+            agent_id: string;
+            /** Name */
+            name: string;
+            /** Versions */
+            versions: number[];
         };
         /** EmployeeMapping */
         EmployeeMapping: {
@@ -492,6 +552,30 @@ export interface components {
             revision: number;
             /** Enabled */
             enabled: boolean;
+        };
+        /** TargetEmployee */
+        TargetEmployee: {
+            /** External Id Hint */
+            external_id_hint: string;
+            account: components["schemas"]["Account"];
+            /** Can Debug */
+            can_debug: boolean | null;
+            /** Can Read Own History */
+            can_read_own_history: boolean | null;
+        };
+        /** TargetReview */
+        TargetReview: {
+            /** Request Id */
+            request_id: string;
+            /** Instance Id */
+            instance_id: string;
+            /** Scope */
+            scope: string;
+            target: components["schemas"]["InstanceTarget"] | null;
+            /** Agents */
+            agents: components["schemas"]["DraftOption"][];
+            /** Employees */
+            employees: components["schemas"]["TargetEmployee"][];
         };
         /** Traced */
         Traced: {
@@ -1610,6 +1694,180 @@ export interface operations {
                 };
             };
             /** @description 配置无效、应用重复或实例状态已改变 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 服务暂时不可用 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 可按请求 ID 追溯的安全错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    reviewChannelTarget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstanceQuery"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TargetReview"];
+                };
+            };
+            /** @description 请求格式、字段或账号无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未登录或身份无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足或来源不受信任 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 当前范围内未找到实例或草稿修订 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 目标不可用或修订无效 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 服务暂时不可用 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 可按请求 ID 追溯的安全错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    bindChannelTarget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BindTarget"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundTarget"];
+                };
+            };
+            /** @description 请求格式、字段或账号无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未登录或身份无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足或来源不受信任 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 当前范围内未找到实例或草稿修订 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 目标不可用或修订无效 */
             409: {
                 headers: {
                     [name: string]: unknown;

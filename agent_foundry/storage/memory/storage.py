@@ -611,6 +611,10 @@ class _Transaction:
         definitions = self._definitions | self._agent_updates
         return tuple(definition.agent for definition in definitions.values())
 
+    def list_draft_versions(self, agent_id: str) -> tuple[int, ...]:
+        definition = self._definition(agent_id)
+        return tuple(sorted(draft.version for draft in definition.drafts)) if definition else ()
+
     def get_draft(self, agent_id: str, version: int) -> Draft | None:
         definition = self._definition(agent_id)
         if definition is None or not 1 <= version <= len(definition.drafts):

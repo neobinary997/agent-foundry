@@ -69,6 +69,34 @@ class DirectChatTests(unittest.IsolatedAsyncioTestCase):
             {old.session_id: self.draft.version, new.session_id: updated.version},
         )
 
+    async def test_rebinding_another_agent_rejects_old_sessions(self) -> None:
+        app = self.app
+        caller = login(app, FEISHU_TESTER)
+        old = await app.chats.start(caller, self.chat, "首问")
+        await app.debug.wait(caller, old.run_id)
+        other = app.create_agent("另一个助手", login(app, "developer"))
+        other = app.save_draft(
+            other,
+            {"instructions": "汇总", "engine": "simulated", "resources": (("simulated", 1),)},
+            login(app, "developer"),
+        )
+        app.grants.grant(
+            login(app, "admin"),
+            other.agent_id,
+            caller.principal_kind,
+            caller.principal_id,
+            frozenset({AgentAction.DEBUG, AgentAction.READ_OWN_HISTORY}),
+        )
+        app.bots.bind(login(app, "admin"), self.chat.bot_id, other.agent_id, other.version)
+        engine = app.runtimes.resolve("simulated")
+        assert isinstance(engine, SimulatedRuntime)
+        for requested in (None, old.session_id):
+            actor = login(app, FEISHU_TESTER)
+            with self.assertRaises(DebugRejected) as denied:
+                await app.chats.resume(actor, self.chat, "追问", session_id=requested)
+            self.assertEqual(denied.exception.request_id, actor.request_id)
+        self.assertEqual(engine.call_count, 1)
+
     async def test_only_the_current_authorized_employee_can_continue_a_chat(self) -> None:
         app = self.app
         tester = login(app, FEISHU_TESTER)

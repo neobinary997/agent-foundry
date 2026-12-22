@@ -6,6 +6,7 @@ import createClient from 'openapi-fetch';
 import type { components, paths } from './api';
 import { InstanceDialog } from './InstanceDialog';
 import { failureText, InstanceDetails, InstanceList } from './InstanceViews';
+import { TargetPanel } from './TargetPanel';
 import { RequestError } from './RequestError';
 
 type Schema = components['schemas'];
@@ -30,11 +31,41 @@ export function ChannelInstances({ refreshSession }: Refresh) {
 
 function InstancePage({ id, refreshSession }: Refresh & { id?: string }) {
   const [catalog, setCatalog] = useState<Schema['InstanceCatalog']>();
+  const [review, setReview] = useState<Schema['TargetReview']>();
+  const [reviewError, setReviewError] = useState('');
   const [feedback, setFeedback] = useState<Feedback>();
   const [modal, setModal] = useState<Modal>();
   const [busy, setBusy] = useState(true);
   const [controller] = useState(() => new AbortController());
   const { signal } = controller;
+
+  const showTarget = useCallback((instance_id: string, target: Item['target']) => {
+    setCatalog(current => current && ({
+      ...current,
+      instances: current.instances.map(item => item.instance_id === instance_id ? { ...item, target } : item),
+    }));
+  }, []);
+
+  const loadTarget = useCallback(async (instance_id: string) => {
+    setReviewError('');
+    try {
+      const result = await client.POST('/api/channel-instances/target', { body: { instance_id }, signal });
+      if (signal.aborted) return;
+      if (result.response.status === 401) return refreshSession('current');
+      if (result.error) {
+        setReview(undefined);
+        setReviewError(formatError(result.error));
+        return;
+      }
+      setReview(result.data);
+      showTarget(instance_id, result.data.target);
+    } catch {
+      if (!signal.aborted) {
+        setReview(undefined);
+        setReviewError('无法读取绑定目标和员工权限，请重试。');
+      }
+    }
+  }, [refreshSession, signal, showTarget]);
 
   const refresh = useCallback(async (keepNotice = false) => {
     setBusy(true);
@@ -48,13 +79,16 @@ function InstancePage({ id, refreshSession }: Refresh & { id?: string }) {
         setFeedback({ failed: true, message: formatError(result.error) });
       } else {
         setCatalog(result.data);
+        if (id && result.data.instances.some(entry => entry.instance_id === id)) {
+          await loadTarget(id);
+        }
       }
     } catch {
       if (!signal.aborted) setFeedback({ failed: true, message: '无法读取渠道实例，请检查网络连接。' });
     } finally {
       if (!signal.aborted) setBusy(false);
     }
-  }, [refreshSession, signal]);
+  }, [refreshSession, signal, id, loadTarget]);
 
   useEffect(() => {
     void refresh();
@@ -117,6 +151,36 @@ function InstancePage({ id, refreshSession }: Refresh & { id?: string }) {
     }
   }
 
+  async function bindTarget(body: Schema['BindTarget']): Promise<string | undefined> {
+    if (busy || body.instance_id !== id) return '请刷新后重试。';
+    setBusy(true);
+    setFeedback(undefined);
+    try {
+      const result = await client.POST('/api/channel-instances/bind-target', { body, signal });
+      if (signal.aborted) return;
+      if (result.response.status === 401) {
+        refreshSession('current');
+        return;
+      }
+      if (result.error) {
+        const message = formatError(result.error);
+        if (result.response.status === 403) {
+          setCatalog(undefined);
+          setFeedback({ failed: true, message });
+        }
+        return message;
+      }
+      setReview(undefined);
+      showTarget(body.instance_id, result.data.target);
+      setFeedback({ failed: false, message: `目标已更新 · 请求 ID ${result.data.request_id}` });
+      await loadTarget(body.instance_id);
+    } catch {
+      return '无法确认绑定结果，请取消并刷新核对。';
+    } finally {
+      if (!signal.aborted) setBusy(false);
+    }
+  }
+
   function save(body: Schema['CreateInstance'] | Schema['UpdateInstance']) {
     if ('instance_id' in body) {
       void submit(() => client.POST('/api/channel-instances/update', { body, signal }), '修改成功');
@@ -163,7 +227,14 @@ function InstancePage({ id, refreshSession }: Refresh & { id?: string }) {
         ? <InstanceList items={catalog.instances} busy={busy} create={() => open({ kind: 'form' })}
             edit={edit} refresh={() => void refresh()} />
         : item
-          ? <InstanceDetails item={item} busy={busy} edit={edit} run={run} refresh={() => void refresh()} />
+          ? <>
+              <InstanceDetails item={item} busy={busy} edit={edit} run={run} refresh={() => void refresh()} />
+              {reviewError
+                ? <RequestError message={reviewError} retry={() => void refresh()} />
+                : review
+                  ? <TargetPanel review={review} busy={busy} save={bindTarget} />
+                  : busy && <p role="status" className="mt-5">正在读取绑定目标和员工权限…</p>}
+            </>
           : <div className="channel-box">
               <p role="alert">该实例不存在或无权访问。</p>
               <Link className="action mt-4 w-fit" to="/channel-instances">返回渠道实例</Link>

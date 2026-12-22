@@ -84,6 +84,8 @@ export function Channels({ roles, refreshSession }: {
                 <div><dt>管理范围</dt><dd>{directory.scope}</dd></div>
               </dl>
             ) : <p role="alert">该实例不存在或无权访问，请重新选择渠道实例。</p>}
+            {instance && <Link className="action" to="/channel-instances"
+              search={{ instance_id: instance.instance_id }}>返回实例详情</Link>}
           </div>
           {instance && <MappingPanel key={instance.instance_id} instance={instance}
             accounts={directory.accounts} roles={roles} />}
