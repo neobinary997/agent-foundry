@@ -2,7 +2,7 @@ import { Button } from '@base-ui/react/button';
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react';
 import {
   ArrowRight01Icon, Audit01Icon, CodeIcon, Exchange01Icon, Loading03Icon,
-  Refresh01Icon, ShieldUserIcon, TestTube01Icon, User02Icon,
+  Refresh01Icon, Robot01Icon, ShieldUserIcon, TestTube01Icon, User02Icon,
 } from '@hugeicons/core-free-icons';
 import { Link } from '@tanstack/react-router';
 import type { Account, Session } from './session';
@@ -94,7 +94,19 @@ export function Workbench({ account }: { account: Account }) {
       </p>
       <section className="mt-7" aria-labelledby="workbench-actions">
         <h2 id="workbench-actions" className="mb-3 font-semibold">常用操作</h2>
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {channels && (
+            <Link to="/channel-instances" className="account">
+              <span className="role-icon admin" aria-hidden="true">
+                <HugeiconsIcon icon={Robot01Icon} size={21} />
+              </span>
+              <span>
+                <strong>渠道实例</strong>
+                <span className="description">配置机器人，查看连接状态</span>
+              </span>
+              <HugeiconsIcon className="arrow" icon={ArrowRight01Icon} size={18} />
+            </Link>
+          )}
           {channels && (
             <Link to="/channels" className="account">
               <span className="role-icon mapping-icon" aria-hidden="true">
@@ -118,10 +130,10 @@ export function Workbench({ account }: { account: Account }) {
         </div>
       </section>
       <section className="mt-7">
-        <h2 className="font-semibold">{channels ? '如何新增映射' : '核对访问权限'}</h2>
+        <h2 className="font-semibold">{channels ? '首次配置飞书' : '核对访问权限'}</h2>
         <p className="mt-2 text-sm text-muted-foreground">
           {channels
-            ? '在「员工映射」中选择已保存的飞书实例，点击「新增映射」，填写飞书 open_id 并选择内部员工。'
+            ? '先在「渠道实例」中新增飞书机器人，测试连接后，从实例详情进入「员工映射」关联员工。'
             : '在「我的账号」中核对当前身份和岗位权限。如需其他权限，请联系管理员。'}
         </p>
       </section>

@@ -1,7 +1,7 @@
 import type { Account } from './session';
 
 export type Page = {
-  path: '/' | '/channels' | '/account' | '/accounts';
+  path: '/' | '/channel-instances' | '/channels' | '/account' | '/accounts';
   title: string;
   group?: string;
   personal?: boolean;
@@ -10,6 +10,7 @@ export type Page = {
 
 const pages: Page[] = [
   { path: '/', title: '工作台' },
+  { path: '/channel-instances', title: '渠道实例', group: '渠道管理', adminOnly: true },
   { path: '/channels', title: '员工映射', group: '渠道管理', adminOnly: true },
   { path: '/account', title: '我的账号', personal: true },
   { path: '/accounts', title: '切换账号', personal: true },

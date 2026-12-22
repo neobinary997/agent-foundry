@@ -1,7 +1,8 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
 
+from agent_foundry.channels.adapters import ChannelFailure, ChannelStatus
 from agent_foundry.channels.mock_identity import DEVELOPMENT_ACCOUNTS, Account
 
 
@@ -86,3 +87,72 @@ class EmployeeMapping(Payload):
 
 class MappingList(Traced):
     mappings: tuple[EmployeeMapping, ...]
+
+
+class ChannelField(Payload):
+    name: str
+    label: str
+    sensitive: bool
+
+
+class ChannelTypeInfo(Payload):
+    channel: str
+    methods: tuple[str, ...]
+    fields: tuple[ChannelField, ...]
+
+
+class InstanceTarget(Payload):
+    agent_id: str
+    version: int
+
+
+class InstanceInfo(ChannelOption):
+    method: str
+    revision: int
+    enabled: bool
+    mode: Literal["draft"] = "draft"
+    target: InstanceTarget | None
+    credential_configured: bool
+    status: ChannelStatus
+    failure: ChannelFailure | None
+
+
+class InstanceCatalog(Traced):
+    types: tuple[ChannelTypeInfo, ...]
+    instances: tuple[InstanceInfo, ...]
+
+
+class InstanceResult(Traced):
+    instance: InstanceInfo
+
+
+class ProbeResult(Traced):
+    failure: ChannelFailure | None
+
+
+class InstanceQuery(Payload):
+    instance_id: Annotated[str, Field(pattern=r"^[a-zA-Z0-9_.:-]+$")]
+
+
+class CreateInstance(Payload):
+    channel: str
+    application_id: str
+    name: str
+    method: str
+    credentials: dict[str, SecretStr] = Field(json_schema_extra={"writeOnly": True})
+
+
+class UpdateInstance(InstanceQuery):
+    revision: Annotated[int, Field(strict=True, ge=1)]
+    name: str
+    method: str
+    credentials: dict[str, SecretStr] = Field(
+        default_factory=dict,
+        description="仅发送替换值，空字符串保留原值",
+        json_schema_extra={"writeOnly": True},
+    )
+
+
+class SetInstanceEnabled(InstanceQuery):
+    revision: Annotated[int, Field(strict=True, ge=1)]
+    enabled: StrictBool

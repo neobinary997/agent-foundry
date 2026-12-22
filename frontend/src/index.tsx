@@ -6,6 +6,7 @@ import {
 import './styles.css';
 import { AccountDetails, AccountPicker, roles, Workbench } from './Accounts';
 import { Channels } from './Channels';
+import { ChannelInstances } from './ChannelInstances';
 import { channelSearch } from './channelSelection';
 import { ConsoleShell, LoginHeader } from './ConsoleShell';
 import { resolvePage } from './navigation';
@@ -73,7 +74,11 @@ function App() {
 
   const account = session?.account;
   const devLogin = !!session?.accounts.length;
-  const page = account && resolvePage(pathname, account, devLogin);
+  const detail = useLocation({ select: location => Object.hasOwn(location.search, 'instance_id') });
+  const current = account && resolvePage(pathname, account, devLogin);
+  const page = current?.path === '/channel-instances' && detail
+    ? { ...current, title: '实例详情', group: '渠道实例' }
+    : current;
   const title = account ? page?.title ?? '页面不可用' : devLogin ? '选择账号登录' : '账号登录';
   useEffect(() => { document.title = `${title} · AgentFoundry`; }, [title]);
 
@@ -123,6 +128,11 @@ function SwitchAccount() {
   return <AccountPicker session={session} pending={null} update={update} />;
 }
 
+function InstancePage() {
+  const { update } = useSession();
+  return <ChannelInstances refreshSession={update} />;
+}
+
 function ChannelPage() {
   const { update } = useSession();
   return <Channels roles={roles} refreshSession={update} />;
@@ -133,6 +143,7 @@ const routeTree = root.addChildren([
   createRoute({ getParentRoute: () => root, path: '/', component: Home }),
   createRoute({ getParentRoute: () => root, path: '/account', component: Profile }),
   createRoute({ getParentRoute: () => root, path: '/accounts', component: SwitchAccount }),
+  createRoute({ getParentRoute: () => root, path: '/channel-instances', validateSearch: channelSearch, component: InstancePage }),
   createRoute({ getParentRoute: () => root, path: '/channels', validateSearch: channelSearch, component: ChannelPage }),
 ]);
 const router = createRouter({ routeTree });

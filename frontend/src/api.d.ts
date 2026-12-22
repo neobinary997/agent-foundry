@@ -157,6 +157,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/channel-instances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 管理员读取已注册的类型声明、当前范围的实例详情和实时状态 */
+        get: operations["listChannelInstances"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/channel-instances/create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 新增停用的渠道实例，不测试或启动连接 */
+        post: operations["createChannelInstance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/channel-instances/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按配置修订更新名称、接入方式或凭据 */
+        post: operations["updateChannelInstance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/channel-instances/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按配置修订启用或停用实例，启用前须绑定目标 */
+        post: operations["setChannelInstanceEnabled"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/channel-instances/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 测试已保存的凭据和连接，返回脱敏失败分类，不订阅事件 */
+        post: operations["testChannelConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/channel-instances/reconnect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 仅重连指定的已启用实例 */
+        post: operations["reconnectChannelInstance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -188,6 +290,20 @@ export interface components {
             /** Instances */
             instances: components["schemas"]["ChannelOption"][];
         };
+        /**
+         * ChannelFailure
+         * @enum {string}
+         */
+        ChannelFailure: "authentication" | "configuration" | "disconnected";
+        /** ChannelField */
+        ChannelField: {
+            /** Name */
+            name: string;
+            /** Label */
+            label: string;
+            /** Sensitive */
+            sensitive: boolean;
+        };
         /** ChannelOption */
         ChannelOption: {
             /** Instance Id */
@@ -198,6 +314,20 @@ export interface components {
             channel: string;
             /** Application Id */
             application_id: string;
+        };
+        /**
+         * ChannelStatus
+         * @enum {string}
+         */
+        ChannelStatus: "disabled" | "connecting" | "connected" | "reconnecting" | "failed";
+        /** ChannelTypeInfo */
+        ChannelTypeInfo: {
+            /** Channel */
+            channel: string;
+            /** Methods */
+            methods: string[];
+            /** Fields */
+            fields: components["schemas"]["ChannelField"][];
         };
         /** CorrectEmployee */
         CorrectEmployee: {
@@ -211,6 +341,21 @@ export interface components {
         CreateAgent: {
             /** Name */
             name: string;
+        };
+        /** CreateInstance */
+        CreateInstance: {
+            /** Channel */
+            channel: string;
+            /** Application Id */
+            application_id: string;
+            /** Name */
+            name: string;
+            /** Method */
+            method: string;
+            /** Credentials */
+            credentials: {
+                [key: string]: string;
+            };
         };
         /** CreatedAgent */
         CreatedAgent: {
@@ -233,6 +378,61 @@ export interface components {
             request_id: string;
             /** Error */
             error: string;
+        };
+        /** InstanceCatalog */
+        InstanceCatalog: {
+            /** Request Id */
+            request_id: string;
+            /** Types */
+            types: components["schemas"]["ChannelTypeInfo"][];
+            /** Instances */
+            instances: components["schemas"]["InstanceInfo"][];
+        };
+        /** InstanceInfo */
+        InstanceInfo: {
+            /** Instance Id */
+            instance_id: string;
+            /** Name */
+            name: string;
+            /** Channel */
+            channel: string;
+            /** Application Id */
+            application_id: string;
+            /** Method */
+            method: string;
+            /** Revision */
+            revision: number;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Mode
+             * @default draft
+             * @constant
+             */
+            mode: "draft";
+            target: components["schemas"]["InstanceTarget"] | null;
+            /** Credential Configured */
+            credential_configured: boolean;
+            status: components["schemas"]["ChannelStatus"];
+            failure: components["schemas"]["ChannelFailure"] | null;
+        };
+        /** InstanceQuery */
+        InstanceQuery: {
+            /** Instance Id */
+            instance_id: string;
+        };
+        /** InstanceResult */
+        InstanceResult: {
+            /** Request Id */
+            request_id: string;
+            instance: components["schemas"]["InstanceInfo"];
+        };
+        /** InstanceTarget */
+        InstanceTarget: {
+            /** Agent Id */
+            agent_id: string;
+            /** Version */
+            version: number;
         };
         /** Login */
         Login: {
@@ -260,6 +460,12 @@ export interface components {
             /** Instance Id */
             instance_id: string;
         };
+        /** ProbeResult */
+        ProbeResult: {
+            /** Request Id */
+            request_id: string;
+            failure: components["schemas"]["ChannelFailure"] | null;
+        };
         /** SelectedMapping */
         SelectedMapping: {
             /** Instance Id */
@@ -278,10 +484,37 @@ export interface components {
              */
             accounts: components["schemas"]["Account"][];
         };
+        /** SetInstanceEnabled */
+        SetInstanceEnabled: {
+            /** Instance Id */
+            instance_id: string;
+            /** Revision */
+            revision: number;
+            /** Enabled */
+            enabled: boolean;
+        };
         /** Traced */
         Traced: {
             /** Request Id */
             request_id: string;
+        };
+        /** UpdateInstance */
+        UpdateInstance: {
+            /** Instance Id */
+            instance_id: string;
+            /** Revision */
+            revision: number;
+            /** Name */
+            name: string;
+            /** Method */
+            method: string;
+            /**
+             * Credentials
+             * @description 仅发送替换值，空字符串保留原值
+             */
+            credentials?: {
+                [key: string]: string;
+            };
         };
     };
     responses: never;
@@ -886,6 +1119,497 @@ export interface operations {
                 };
             };
             /** @description 映射冲突或记录已变更 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 服务暂时不可用 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 可按请求 ID 追溯的安全错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listChannelInstances: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceCatalog"];
+                };
+            };
+            /** @description 未登录或身份无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足或来源不受信任 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 服务暂时不可用 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 可按请求 ID 追溯的安全错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createChannelInstance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInstance"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceResult"];
+                };
+            };
+            /** @description 请求格式、字段或账号无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未登录或身份无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足或来源不受信任 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 找不到当前范围的实例或启用所需的目标 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 配置无效、应用重复或实例状态已改变 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 服务暂时不可用 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 可按请求 ID 追溯的安全错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateChannelInstance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateInstance"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceResult"];
+                };
+            };
+            /** @description 请求格式、字段或账号无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未登录或身份无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足或来源不受信任 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 找不到当前范围的实例或启用所需的目标 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 配置无效、应用重复或实例状态已改变 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 服务暂时不可用 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 可按请求 ID 追溯的安全错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    setChannelInstanceEnabled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetInstanceEnabled"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceResult"];
+                };
+            };
+            /** @description 请求格式、字段或账号无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未登录或身份无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足或来源不受信任 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 找不到当前范围的实例或启用所需的目标 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 配置无效、应用重复或实例状态已改变 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 服务暂时不可用 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 可按请求 ID 追溯的安全错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    testChannelConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstanceQuery"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProbeResult"];
+                };
+            };
+            /** @description 请求格式、字段或账号无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未登录或身份无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足或来源不受信任 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 找不到当前范围的实例或启用所需的目标 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 配置无效、应用重复或实例状态已改变 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 服务暂时不可用 */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 可按请求 ID 追溯的安全错误 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    reconnectChannelInstance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstanceQuery"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceResult"];
+                };
+            };
+            /** @description 请求格式、字段或账号无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 未登录或身份无效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 权限不足或来源不受信任 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 找不到当前范围的实例或启用所需的目标 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 配置无效、应用重复或实例状态已改变 */
             409: {
                 headers: {
                     [name: string]: unknown;

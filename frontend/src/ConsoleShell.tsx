@@ -6,7 +6,7 @@ import { Dialog } from '@base-ui/react/dialog';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   ArrowDown01Icon, DashboardSquare01Icon, Exchange01Icon, Menu01Icon,
-  Moon01Icon, SidebarLeft01Icon, Sun01Icon,
+  Moon01Icon, Robot01Icon, SidebarLeft01Icon, Sun01Icon,
 } from '@hugeicons/core-free-icons';
 import { roles, RoleIcon } from './Accounts';
 import { visiblePages, type Page } from './navigation';
@@ -48,7 +48,7 @@ function Navigation({ account, compact = false, close }: {
             <div className="cs-group">{group}</div>}
           <Link to={path} activeOptions={{ exact: true, includeSearch: false }} onClick={close}
             title={compact ? title : undefined} aria-label={title}>
-            <HugeiconsIcon icon={path === '/' ? DashboardSquare01Icon : Exchange01Icon} size={19} />
+            <HugeiconsIcon icon={path === '/' ? DashboardSquare01Icon : path === '/channel-instances' ? Robot01Icon : Exchange01Icon} size={19} />
             {!compact && <span>{title}</span>}
           </Link>
         </div>

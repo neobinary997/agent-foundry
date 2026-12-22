@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Button } from '@base-ui/react/button';
-import { Dialog } from '@base-ui/react/dialog';
+import { AdminDialog } from './AdminDialog';
 import type { components } from './api';
 
 type Schema = components['schemas'];
@@ -49,47 +49,39 @@ export function MappingDialog({
   }
 
   return (
-    <Dialog.Root open onOpenChange={open => { if (!open && !busy) cancel(); }}>
-      <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/50" />
-        <Dialog.Popup className="mapping-dialog">
-          <Dialog.Title className="text-lg font-semibold">{titles[mode]}</Dialog.Title>
-          <Dialog.Description className="mt-2 text-sm text-muted-foreground">
-            {unbind ? '解绑后，该飞书用户将无法再通过此实例以当前员工身份访问。'
-              : '将此实例下的飞书用户关联到内部员工，不改变员工权限。'}
-          </Dialog.Description>
-          <dl className="mapping-summary">
-            <dt>渠道实例</dt><dd>{instance.name}</dd>
-            <dt>实例 ID</dt><dd><code>{instance.instance_id}</code></dd>
-            {current && <>
-              <dt>飞书 open_id</dt><dd>{current.external_id_hint}</dd>
-              <dt>当前员工</dt><dd>{roles[current.account].name} · {current.account}</dd>
-            </>}
-          </dl>
-          <form onSubmit={submit} autoComplete="off">
-            {mode === 'bind' && <label className="channel-field">飞书 open_id
-              <input required name="external_id" pattern="\S+" title="请输入不含空格的飞书 open_id"
-                placeholder="输入已核实的 open_id" autoComplete="off" spellCheck={false} disabled={busy} />
-            </label>}
-            {!unbind && <label className="channel-field">{current ? '目标员工' : '内部员工'}
-              <select required value={target} disabled={busy}
-                onChange={event => setTarget(accounts.find(id => id === event.target.value) ?? '')}>
-                <option value="">请选择员工</option>
-                {accounts.filter(id => id !== current?.account).map(id =>
-                  <option key={id} value={id}>{roles[id].name} · {id}</option>)}
-              </select>
-            </label>}
-            {error && <p className="mt-4" role="alert">{error}</p>}
-            <div className="mt-6 flex flex-wrap justify-end gap-2">
-              <Button type="button" className="action" disabled={busy} onClick={cancel}>取消</Button>
-              <Button type="submit" className={unbind ? 'action mapping-danger' : 'action primary'}
-                disabled={busy || (!unbind && !target)}>
-                {busy ? '提交中…' : actions[mode]}
-              </Button>
-            </div>
-          </form>
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <AdminDialog title={titles[mode]} busy={busy} cancel={cancel}
+      description={unbind ? '解绑后，该飞书用户将无法再通过此实例以当前员工身份访问。'
+        : '将此实例下的飞书用户关联到内部员工，不改变员工权限。'}>
+      <dl className="mapping-summary">
+        <dt>渠道实例</dt><dd>{instance.name}</dd>
+        <dt>实例 ID</dt><dd><code>{instance.instance_id}</code></dd>
+        {current && <>
+          <dt>飞书 open_id</dt><dd>{current.external_id_hint}</dd>
+          <dt>当前员工</dt><dd>{roles[current.account].name} · {current.account}</dd>
+        </>}
+      </dl>
+      <form onSubmit={submit} autoComplete="off">
+        {mode === 'bind' && <label className="channel-field">飞书 open_id
+          <input required name="external_id" pattern="\S+" title="请输入不含空格的飞书 open_id"
+            placeholder="输入已核实的 open_id" autoComplete="off" spellCheck={false} disabled={busy} />
+        </label>}
+        {!unbind && <label className="channel-field">{current ? '目标员工' : '内部员工'}
+          <select required value={target} disabled={busy}
+            onChange={event => setTarget(accounts.find(id => id === event.target.value) ?? '')}>
+            <option value="">请选择员工</option>
+            {accounts.filter(id => id !== current?.account).map(id =>
+              <option key={id} value={id}>{roles[id].name} · {id}</option>)}
+          </select>
+        </label>}
+        {error && <p className="mt-4" role="alert">{error}</p>}
+        <div className="admin-footer">
+          <Button type="button" className="action" disabled={busy} onClick={cancel}>取消</Button>
+          <Button type="submit" className={unbind ? 'action mapping-danger' : 'action primary'}
+            disabled={busy || (!unbind && !target)}>
+            {busy ? '提交中…' : actions[mode]}
+          </Button>
+        </div>
+      </form>
+    </AdminDialog>
   );
 }

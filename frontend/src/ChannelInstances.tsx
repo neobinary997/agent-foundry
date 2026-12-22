@@ -1,0 +1,192 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useSearch } from '@tanstack/react-router';
+import { Button } from '@base-ui/react/button';
+import { AdminDialog } from './AdminDialog';
+import createClient from 'openapi-fetch';
+import type { components, paths } from './api';
+import { InstanceDialog } from './InstanceDialog';
+import { failureText, InstanceDetails, InstanceList } from './InstanceViews';
+import { RequestError } from './RequestError';
+
+type Schema = components['schemas'];
+type Item = Schema['InstanceInfo'];
+type Operation = 'enable' | 'disable' | 'reconnect';
+type Modal = { kind: 'form'; item?: Item } | { kind: 'confirm'; item: Item; action: Operation };
+type Feedback = { message: string; failed: boolean };
+type Refresh = { refreshSession: (action: 'current') => void };
+
+const client = createClient<paths>();
+const titles = { enable: '启用', disable: '停用', reconnect: '重连' };
+const effects = {
+  enable: '启用后将尝试连接已绑定的机器人。',
+  disable: '停用后将停止接收消息并取消自动重连。',
+  reconnect: '将断开当前连接，重新连接此实例。',
+};
+
+export function ChannelInstances({ refreshSession }: Refresh) {
+  const { instance_id } = useSearch({ from: '/channel-instances' });
+  return <InstancePage key={instance_id} id={instance_id} refreshSession={refreshSession} />;
+}
+
+function InstancePage({ id, refreshSession }: Refresh & { id?: string }) {
+  const [catalog, setCatalog] = useState<Schema['InstanceCatalog']>();
+  const [feedback, setFeedback] = useState<Feedback>();
+  const [modal, setModal] = useState<Modal>();
+  const [busy, setBusy] = useState(true);
+  const [controller] = useState(() => new AbortController());
+  const { signal } = controller;
+
+  const refresh = useCallback(async (keepNotice = false) => {
+    setBusy(true);
+    if (!keepNotice) setFeedback(undefined);
+    try {
+      const result = await client.GET('/api/channel-instances', { signal });
+      if (signal.aborted) return;
+      if (result.response.status === 401) return refreshSession('current');
+      if (result.error) {
+        setCatalog(undefined);
+        setFeedback({ failed: true, message: formatError(result.error) });
+      } else {
+        setCatalog(result.data);
+      }
+    } catch {
+      if (!signal.aborted) setFeedback({ failed: true, message: '无法读取渠道实例，请检查网络连接。' });
+    } finally {
+      if (!signal.aborted) setBusy(false);
+    }
+  }, [refreshSession, signal]);
+
+  useEffect(() => {
+    void refresh();
+    return () => controller.abort();
+  }, [controller, refresh]);
+
+  const item = catalog?.instances.find(entry => entry.instance_id === id);
+
+  const pending = item?.status === 'connecting' || item?.status === 'reconnecting';
+  useEffect(() => {
+    if (!pending || modal || busy || feedback?.failed) return;
+    const timer = window.setTimeout(() => {
+      if (!document.hidden) void refresh(true);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [pending, modal, busy, refresh, feedback?.failed]);
+
+  function open(next?: Modal) {
+    setFeedback(undefined);
+    setModal(next);
+  }
+
+  async function submit(request: () => Promise<
+    { data: Schema['InstanceResult'] | Schema['ProbeResult']; error?: never; response: Response }
+    | { error: Schema['Error']; data?: never; response: Response }
+  >, success: string) {
+    if (busy) return;
+    setBusy(true);
+    setFeedback(undefined);
+    try {
+      const result = await request();
+      if (signal.aborted) return;
+      if (result.response.status === 401) return refreshSession('current');
+      if (result.response.status === 403) {
+        setModal(undefined);
+        setCatalog(undefined);
+      }
+      if (result.error) {
+        setFeedback({ failed: true, message: formatError(result.error) });
+        return;
+      }
+      const data = result.data;
+      setModal(undefined);
+      if ('instance' in data) {
+        const updated = data.instance;
+        setCatalog(previous => previous && {
+          ...previous,
+          instances: previous.instances.some(entry => entry.instance_id === updated.instance_id)
+            ? previous.instances.map(entry => entry.instance_id === updated.instance_id ? updated : entry)
+            : [...previous.instances, updated],
+        });
+      }
+      const failure = 'failure' in data ? data.failure : null;
+      const message = failure ? failureText[failure] : success;
+      setFeedback({ failed: !!failure, message: `${message} · 请求 ID ${data.request_id}` });
+    } catch {
+      if (!signal.aborted) setFeedback({ failed: true, message: '无法确认操作结果，请刷新后核对。' });
+    } finally {
+      if (!signal.aborted) setBusy(false);
+    }
+  }
+
+  function save(body: Schema['CreateInstance'] | Schema['UpdateInstance']) {
+    if ('instance_id' in body) {
+      void submit(() => client.POST('/api/channel-instances/update', { body, signal }), '修改成功');
+    } else {
+      void submit(() => client.POST('/api/channel-instances/create', { body, signal }), '新增成功，实例默认停用');
+    }
+  }
+
+  function run(action: Operation | 'test') {
+    if (!item) return;
+    if (action === 'test') {
+      void submit(() => client.POST('/api/channel-instances/test', {
+        body: { instance_id: item.instance_id }, signal,
+      }), '测试通过，凭据和连接可用');
+    } else {
+      open({ kind: 'confirm', item, action });
+    }
+  }
+
+  function confirm() {
+    if (modal?.kind !== 'confirm') return;
+    const { action, item: { instance_id, revision } } = modal;
+    if (action === 'reconnect') {
+      void submit(() => client.POST('/api/channel-instances/reconnect', {
+        body: { instance_id }, signal,
+      }), '已请求重连');
+    } else {
+      void submit(() => client.POST('/api/channel-instances/enable', {
+        body: { instance_id, revision, enabled: action === 'enable' }, signal,
+      }), action === 'enable' ? '已启用，请核对连接状态' : '已停用');
+    }
+  }
+
+  const edit = (entry: Item) => open({ kind: 'form', item: entry });
+  const cancel = () => open();
+  return (
+    <>
+      <h1>{id === undefined ? '渠道实例' : '实例详情'}</h1>
+      {!catalog && busy && <p role="status" className="mt-5">正在读取渠道实例…</p>}
+      {feedback && !modal && (feedback.failed && !catalog
+        ? <RequestError message={feedback.message} retry={() => void refresh()} />
+        : <p className="channel-note" role={feedback.failed ? 'alert' : 'status'}>{feedback.message}</p>)}
+      {catalog && (id === undefined
+        ? <InstanceList items={catalog.instances} busy={busy} create={() => open({ kind: 'form' })}
+            edit={edit} refresh={() => void refresh()} />
+        : item
+          ? <InstanceDetails item={item} busy={busy} edit={edit} run={run} refresh={() => void refresh()} />
+          : <div className="channel-box">
+              <p role="alert">该实例不存在或无权访问。</p>
+              <Link className="action mt-4 w-fit" to="/channel-instances">返回渠道实例</Link>
+            </div>)}
+      {catalog && modal?.kind === 'form' &&
+        <InstanceDialog types={catalog.types} item={modal.item} busy={busy}
+          error={feedback?.message ?? ''} save={save} cancel={cancel} />}
+      {modal?.kind === 'confirm' &&
+        <AdminDialog title={`确认${titles[modal.action]}实例`} busy={busy} cancel={cancel}
+          description={effects[modal.action]}>
+          <p className="mt-3 wrap-anywhere">{modal.item.name} · <code>{modal.item.application_id}</code></p>
+          {feedback && <p role="alert" className="mt-4">{feedback.message}</p>}
+          <div className="admin-footer">
+            <Button className="action" disabled={busy} onClick={cancel}>取消</Button>
+            <Button className="action primary" disabled={busy} onClick={confirm}>
+              确认{titles[modal.action]}
+            </Button>
+          </div>
+        </AdminDialog>}
+    </>
+  );
+}
+
+function formatError(error: Schema['Error']) {
+  return `${error.error} · 请求 ID ${error.request_id}`;
+}

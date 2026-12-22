@@ -26,8 +26,8 @@ _MESSAGES = {
 }
 
 
-def _error(status: int, request_id: str) -> JSONResponse:
-    payload = Error(error=_MESSAGES[status], request_id=request_id)
+def _error(status: int, request_id: str, message: str | None = None) -> JSONResponse:
+    payload = Error(error=message or _MESSAGES[status], request_id=request_id)
     return JSONResponse(
         payload.model_dump(), status_code=status, headers={"Cache-Control": "no-store"}
     )
@@ -114,10 +114,19 @@ def create_app(
             and (static_dir / "index.html").is_file()
         ):
             return FileResponse(static_dir / "index.html")
+        if path == "/api/channel-instances/enable":
+            return _error(404, request.state.request_id, "实例不存在或尚未绑定目标，请刷新后核对")
         return _error(404, request.state.request_id)
 
     @api.exception_handler(409)
     async def conflict(request: Request, error: Exception) -> Response:
+        if request.url.path.startswith("/api/channel-instances/"):
+            message = (
+                "应用已存在或配置无效，请核对 App ID 和接入参数"
+                if request.url.path.endswith("/create")
+                else "配置无效或实例状态已改变，请刷新后核对"
+            )
+            return _error(409, request.state.request_id, message)
         return _error(409, request.state.request_id)
 
     @api.exception_handler(405)

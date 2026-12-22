@@ -13,6 +13,7 @@ from jsonschema import Draft202012Validator
 
 from agent_foundry.bootstrap import StorageBackend, start
 from agent_foundry.channels import ExternalIdentity, IdentitySource
+from agent_foundry.channels.connections import ChannelOptions
 from agent_foundry.channels.http import create_app
 from agent_foundry.channels.mock_identity import DEVELOPMENT_ACCOUNTS, MockIdentitySource
 
@@ -26,6 +27,7 @@ class WebHttpCase(unittest.TestCase):
 
     application_id = "test-console"
     channel_key: bytes | None = None
+    channel_options: ChannelOptions | None = None
     dev_login = True
     password_file: Path | None = None
 
@@ -44,6 +46,7 @@ class WebHttpCase(unittest.TestCase):
             sqlite_path=Path(self.directory.name) / "test.sqlite",
             identity_source=self.identity_source(),
             channel_key=self.channel_key,
+            channel_options=self.channel_options,
         )
         api = create_app(
             self.app,

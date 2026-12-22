@@ -1,7 +1,7 @@
 import hmac
 import json
 import secrets
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Annotated, Protocol
@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Respons
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import APIKeyCookie
 
+from agent_foundry.channels.adapters import ChannelFailure, ChannelRegistry
 from agent_foundry.channels.identity import (
     ChannelHost,
     ExternalIdentity,
@@ -24,18 +25,27 @@ from .schemas import (
     BindEmployee,
     ChannelDirectory,
     ChannelOption,
+    ChannelTypeInfo,
     CorrectEmployee,
     CreateAgent,
     CreatedAgent,
+    CreateInstance,
     EmployeeMapping,
     Error,
+    InstanceCatalog,
+    InstanceInfo,
+    InstanceQuery,
+    InstanceResult,
     Login,
     Logout,
     MappingList,
     MappingQuery,
+    ProbeResult,
     SelectedMapping,
     Session,
+    SetInstanceEnabled,
     Traced,
+    UpdateInstance,
 )
 
 WEB_CHANNEL = "web"
@@ -62,8 +72,35 @@ class ChannelSummary(Protocol):
     def application_id(self) -> str: ...
 
 
-class ChannelReader(Protocol):
+class ChannelManager(Protocol):
     def list(self, context: CallContext) -> tuple[ChannelSummary, ...]: ...
+
+    def create(
+        self,
+        context: CallContext,
+        *,
+        name: str,
+        channel: str,
+        application_id: str,
+        method: str,
+        credentials: Mapping[str, str],
+    ) -> ChannelSummary: ...
+
+    def update(
+        self,
+        context: CallContext,
+        instance_id: str,
+        *,
+        revision: int,
+        name: str | None = None,
+        method: str | None = None,
+        enabled: bool | None = None,
+        credentials: Mapping[str, str] | None = None,
+    ) -> ChannelSummary: ...
+
+    def test_connection(self, context: CallContext, instance_id: str) -> str | None: ...
+
+    def reconnect(self, context: CallContext, instance_id: str) -> ChannelSummary: ...
 
 
 class MappingManager(Protocol):
@@ -87,7 +124,10 @@ class WebApplication(ChannelHost, Protocol):
     def mappings(self) -> MappingManager: ...
 
     @property
-    def channels(self) -> ChannelReader: ...
+    def channels(self) -> ChannelManager: ...
+
+    @property
+    def adapters(self) -> ChannelRegistry: ...
 
     def create_agent(self, name: str, context: CallContext) -> AgentResult: ...
 
@@ -212,7 +252,7 @@ def create_agent(body: CreateAgent, web: Web, context: CurrentUser) -> CreatedAg
 
 
 @contextmanager
-def _mapping_operation() -> Iterator[None]:
+def _channel_operation() -> Iterator[None]:
     try:
         yield
     except LookupError:
@@ -261,7 +301,7 @@ def list_channels(web: Web, context: CurrentUser) -> ChannelDirectory:
     responses=_mapping_errors,
 )
 def list_mappings(body: MappingQuery, web: Web, context: CurrentUser) -> MappingList:
-    with _mapping_operation():
+    with _channel_operation():
         rows = web.host.mappings.list(context, body.instance_id)
     return MappingList(
         request_id=context.request_id,
@@ -285,7 +325,7 @@ def list_mappings(body: MappingQuery, web: Web, context: CurrentUser) -> Mapping
     responses=_mapping_errors,
 )
 def bind_employee(body: BindEmployee, web: Web, context: CurrentUser) -> Traced:
-    with _mapping_operation():
+    with _channel_operation():
         web.host.mappings.bind(context, body.instance_id, body.external_id, body.account.value)
     return Traced(request_id=context.request_id)
 
@@ -306,7 +346,7 @@ def _selected(body: SelectedMapping, web: WebState) -> Callable[[str, str], bool
     responses=_mapping_errors,
 )
 def correct_employee(body: CorrectEmployee, web: Web, context: CurrentUser) -> Traced:
-    with _mapping_operation():
+    with _channel_operation():
         web.host.mappings.update_selected(
             context, body.instance_id, _selected(body, web), body.account.value
         )
@@ -320,9 +360,121 @@ def correct_employee(body: CorrectEmployee, web: Web, context: CurrentUser) -> T
     responses=_mapping_errors,
 )
 def unbind_employee(body: SelectedMapping, web: Web, context: CurrentUser) -> Traced:
-    with _mapping_operation():
+    with _channel_operation():
         web.host.mappings.update_selected(context, body.instance_id, _selected(body, web), None)
     return Traced(request_id=context.request_id)
+
+
+_instance_errors: dict[int | str, dict[str, object]] = {
+    **_mapping_errors,
+    404: {"model": Error, "description": "找不到当前范围的实例或启用所需的目标"},
+    409: {"model": Error, "description": "配置无效、应用重复或实例状态已改变"},
+}
+
+
+@router.get(
+    "/channel-instances",
+    operation_id="listChannelInstances",
+    summary="管理员读取已注册的类型声明、当前范围的实例详情和实时状态",
+    responses={401: _unauthorized, 403: _forbidden, 500: _instance_errors[500]},
+)
+def list_instances(web: Web, context: CurrentUser) -> InstanceCatalog:
+    instances = web.host.channels.list(context)
+    return InstanceCatalog(
+        request_id=context.request_id,
+        types=tuple(
+            ChannelTypeInfo.model_validate(spec, from_attributes=True)
+            for spec in web.host.adapters.types()
+        ),
+        instances=tuple(
+            InstanceInfo.model_validate(item, from_attributes=True) for item in instances
+        ),
+    )
+
+
+def _instance_result(context: CallContext, item: ChannelSummary) -> InstanceResult:
+    return InstanceResult(
+        request_id=context.request_id,
+        instance=InstanceInfo.model_validate(item, from_attributes=True),
+    )
+
+
+@router.post(
+    "/channel-instances/create",
+    operation_id="createChannelInstance",
+    summary="新增停用的渠道实例，不测试或启动连接",
+    responses=_instance_errors,
+)
+def create_instance(body: CreateInstance, web: Web, context: CurrentUser) -> InstanceResult:
+    with _channel_operation():
+        item = web.host.channels.create(
+            context,
+            name=body.name,
+            channel=body.channel,
+            application_id=body.application_id,
+            method=body.method,
+            credentials={k: v.get_secret_value() for k, v in body.credentials.items()},
+        )
+    return _instance_result(context, item)
+
+
+@router.post(
+    "/channel-instances/update",
+    operation_id="updateChannelInstance",
+    summary="按配置修订更新名称、接入方式或凭据",
+    responses=_instance_errors,
+)
+def update_instance(body: UpdateInstance, web: Web, context: CurrentUser) -> InstanceResult:
+    with _channel_operation():
+        item = web.host.channels.update(
+            context,
+            body.instance_id,
+            revision=body.revision,
+            name=body.name,
+            method=body.method,
+            credentials={k: v.get_secret_value() for k, v in body.credentials.items()},
+        )
+    return _instance_result(context, item)
+
+
+@router.post(
+    "/channel-instances/enable",
+    operation_id="setChannelInstanceEnabled",
+    summary="按配置修订启用或停用实例，启用前须绑定目标",
+    responses=_instance_errors,
+)
+def enable_instance(body: SetInstanceEnabled, web: Web, context: CurrentUser) -> InstanceResult:
+    with _channel_operation():
+        item = web.host.channels.update(
+            context, body.instance_id, revision=body.revision, enabled=body.enabled
+        )
+    return _instance_result(context, item)
+
+
+@router.post(
+    "/channel-instances/test",
+    operation_id="testChannelConnection",
+    summary="测试已保存的凭据和连接，返回脱敏失败分类，不订阅事件",
+    responses=_instance_errors,
+)
+def test_instance(body: InstanceQuery, web: Web, context: CurrentUser) -> ProbeResult:
+    with _channel_operation():
+        failure = web.host.channels.test_connection(context, body.instance_id)
+    return ProbeResult(
+        request_id=context.request_id, failure=ChannelFailure(failure) if failure else None
+    )
+
+
+@router.post(
+    "/channel-instances/reconnect",
+    operation_id="reconnectChannelInstance",
+    summary="仅重连指定的已启用实例",
+    responses=_instance_errors,
+)
+def reconnect_instance(body: InstanceQuery, web: Web, context: CurrentUser) -> InstanceResult:
+    with _channel_operation():
+        item = web.host.channels.reconnect(context, body.instance_id)
+    return _instance_result(context, item)
 
 
 def build_api() -> FastAPI:

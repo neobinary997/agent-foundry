@@ -7,10 +7,11 @@ const accounts = ['admin', 'developer', 'tester', 'user', 'auditor'];
 for (const account of accounts) {
   test(`${account} sees only delivered sidebar entries`, () => {
     const pages = visiblePages(account);
-    assert.deepEqual(pages.map(page => page.path), account === 'admin' ? ['/', '/channels'] : ['/']);
+    assert.deepEqual(pages.map(page => page.path), account === 'admin' ? ['/', '/channel-instances', '/channels'] : ['/']);
     assert.equal(pages[0].title, '工作台');
     if (account === 'admin') {
-      assert.equal(pages[1].title, '员工映射');
+      assert.equal(pages[1].title, '渠道实例');
+      assert.equal(pages[2].title, '员工映射');
       assert.equal(pages[1].group, '渠道管理');
     }
   });
@@ -30,6 +31,10 @@ for (const account of accounts) {
       assert.equal(page?.group, '渠道管理');
     } else {
       assert.equal(page, undefined);
+    }
+    for (const devLogin of [true, false]) {
+      const instances = resolvePage('/channel-instances', account, devLogin);
+      assert.equal(instances?.title, account === 'admin' ? '渠道实例' : undefined);
     }
     assert.equal(resolvePage('/unknown', account, true), undefined);
   });

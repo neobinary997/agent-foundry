@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useSearch } from '@tanstack/react-router';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { Button } from '@base-ui/react/button';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, Refresh01Icon } from '@hugeicons/core-free-icons';
@@ -60,7 +60,10 @@ export function Channels({ roles, refreshSession }: {
       {error && <RequestError message={error} retry={() => { setError(''); setAttempt(n => n + 1); }} />}
       {!directory && !error && <p className="mt-6" role="status">正在读取渠道实例…</p>}
       {directory && (directory.instances.length === 0
-        ? <p role="status" className="channel-box">暂无可用的渠道实例。请先保存渠道实例，再新增映射。</p>
+        ? <div className="channel-box">
+          <p role="status">暂无渠道实例。请先新增实例，再关联员工。</p>
+          <Link className="action mt-4 w-fit" to="/channel-instances">前往渠道实例</Link>
+        </div>
         : <>
           <div className="channel-box channel-context">
             <label className="channel-field">渠道实例
