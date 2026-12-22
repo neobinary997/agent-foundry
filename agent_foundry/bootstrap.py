@@ -15,6 +15,7 @@ from .framework.interfaces.agents import DEFAULT_APPLICATION_REVISION, DraftChan
 from .framework.interfaces.storage import Storage
 from .framework.interfaces.submission import RunEvent, RunView
 from .framework.resources import ResourceCatalog
+from .framework.sessions import HistoryService
 from .runtimes.sdk import SDKRuntime
 from .runtimes.simulated import SimulatedRuntime
 from .storage.memory import MemoryStorage
@@ -44,6 +45,7 @@ class Application[Host]:
     identity_source: IdentitySource[Host]
     handlers: HandlerRegistry = field(default_factory=HandlerRegistry)
     _pending: PendingRuns = field(default_factory=PendingRuns, repr=False)
+    _require_persistent_audit: bool = False
 
     def _factory(self) -> AgentFactory:
         return AgentFactory(
@@ -58,6 +60,10 @@ class Application[Host]:
     @property
     def grants(self) -> GrantService:
         return GrantService(self.storage)
+
+    @property
+    def history(self) -> HistoryService:
+        return HistoryService(self.storage, require_persistent_audit=self._require_persistent_audit)
 
     @property
     def resources(self) -> ResourceCatalog:
@@ -195,4 +201,4 @@ def start[Host](
     source = _UnconfiguredHost() if identity_source is None else identity_source
     handlers = HandlerRegistry()
     handlers.register(DEFAULT_APPLICATION_REVISION, Handler(prepare=str, verify=str))
-    return Application(backend, runtimes, source, handlers, pending)
+    return Application(backend, runtimes, source, handlers, pending, require_persistent_audit)

@@ -12,7 +12,13 @@ from agent_foundry.framework.audit import (
     AuditReason,
     AuditResult,
 )
-from agent_foundry.framework.authorization import AgentAction, AgentGrant, CallContext, GrantKey
+from agent_foundry.framework.authorization import (
+    AgentAction,
+    AgentGrant,
+    CallContext,
+    GrantKey,
+    PrincipalKind,
+)
 from agent_foundry.framework.interfaces.agents import Agent, AgentStore, Draft, DraftConflict
 from agent_foundry.framework.interfaces.grants import GrantStore
 from agent_foundry.framework.interfaces.resources import ProviderRevision, ResourceStore
@@ -26,6 +32,7 @@ from agent_foundry.framework.interfaces.submission import (
     RunStore,
     Session,
     SessionConflict,
+    SessionCursor,
     SessionStore,
     SubmissionDenied,
 )
@@ -61,6 +68,19 @@ class _Records:
     messages: tuple[Message, ...] = ()
     events: dict[str, tuple[RunEvent, ...]] = field(default_factory=dict)
     mappings: tuple[RecoveryMapping, ...] = ()
+    session_index: dict[str, int] = field(default_factory=dict)
+    run_index: dict[str, int] = field(default_factory=dict)
+    activity: dict[tuple[PrincipalKind, str, str], tuple[str, ...]] = field(default_factory=dict)
+    messages_by_session: dict[str, tuple[Message, ...]] = field(default_factory=dict)
+
+    def with_messages(self, messages: tuple[Message, ...]) -> "_Records":
+        if not messages:
+            return self
+        index = self.messages_by_session.copy()
+        for message in messages:
+            key = message.session_id
+            index[key] = (*index.get(key, ()), message)
+        return replace(self, messages=self.messages + messages, messages_by_session=index)
 
     def active_count(self) -> int:
         active = {s.active_run_id for s in self.sessions}
@@ -99,13 +119,13 @@ class _Records:
         sessions = tuple(
             replace(s, active_run_id=None) if s == change.session else s for s in self.sessions
         )
-        messages = self.messages
-        if change.reply is not None:
-            if any(m.message_id == change.reply.message_id for m in messages):
-                raise ValueError("消息 ID 重复")
-            messages = (*messages, change.reply)
         mappings = self.mappings if change.mapping is None else (*self.mappings, change.mapping)
-        return replace(self, sessions=sessions, messages=messages, mappings=mappings)
+        released = replace(self, sessions=sessions, mappings=mappings)
+        if change.reply is None:
+            return released
+        if any(m.message_id == change.reply.message_id for m in self.messages):
+            raise ValueError("消息 ID 重复")
+        return released.with_messages((change.reply,))
 
     def claim(self, mapping: RecoveryMapping, run_id: str) -> "_Records":
         session = next((s for s in self.sessions if s.session_id == mapping.session_id), None)
@@ -115,19 +135,30 @@ class _Records:
         return replace(self, sessions=tuple(claimed if s == session else s for s in self.sessions))
 
     def merge(self, delta: "_Records") -> "_Records":
-        if {s.session_id for s in self.sessions} & {s.session_id for s in delta.sessions}:
+        session_index = {s.session_id: i for i, s in enumerate(delta.sessions, len(self.sessions))}
+        run_index = {r.run_id: i for i, r in enumerate(delta.runs, len(self.runs))}
+        if self.session_index.keys() & session_index.keys():
             raise ValueError("会话 ID 重复")
-        if {r.run_id for r in self.runs} & {r.run_id for r in delta.runs}:
+        if self.run_index.keys() & run_index.keys():
             raise ValueError("执行 ID 重复")
         if {m.message_id for m in self.messages} & {m.message_id for m in delta.messages}:
             raise ValueError("消息 ID 重复")
-        return _Records(
-            self.sessions + delta.sessions,
-            self.runs + delta.runs,
-            self.messages + delta.messages,
-            self.events | delta.events,
-            self.mappings,
-        )
+        sessions = self.sessions + delta.sessions
+        positions = self.session_index | session_index
+        activity = self.activity.copy()
+        for run in delta.runs:
+            session = sessions[positions[run.session_id]]
+            owner = (session.principal_kind, session.principal_id, session.scope)
+            activity[owner] = (*activity.get(owner, ()), session.session_id)
+        return replace(
+            self,
+            activity=activity,
+            session_index=positions,
+            run_index=self.run_index | run_index,
+            sessions=sessions,
+            runs=self.runs + delta.runs,
+            events=self.events | delta.events,
+        ).with_messages(delta.messages)
 
 
 class _Transaction:
@@ -170,7 +201,11 @@ class _Transaction:
         return self
 
     def get_session(self, session_id: str) -> Session | None:
-        return next((s for s in self.list_sessions() if s.session_id == session_id), None)
+        self._check_open()
+        index = self._records.session_index.get(session_id)
+        if index is not None:
+            return self._records.sessions[index]
+        return next((s for s in self._delta.sessions if s.session_id == session_id), None)
 
     def claim_session(self, mapping: RecoveryMapping, run_id: str) -> None:
         self._check_open()
@@ -197,9 +232,32 @@ class _Transaction:
         self._check_open()
         return next((m for m in self._records.mappings if m.session_id == session_id), None)
 
+    def recent_sessions(
+        self, kind: PrincipalKind, principal_id: str, scope: str, cursor: SessionCursor | None
+    ) -> Iterator[tuple[Session, SessionCursor]]:
+        self._check_open()
+        activity = self._records.activity.get((kind, principal_id, scope), ())
+        snapshot = len(activity) if cursor is None else min(cursor.snapshot, len(activity))
+        seen: set[str] = set()
+        for position in range(snapshot, 0, -1):
+            session_id = activity[position - 1]
+            if session_id in seen:
+                continue
+            seen.add(session_id)
+            if cursor is None or position < cursor.before:
+                session = self._records.sessions[self._records.session_index[session_id]]
+                yield session, SessionCursor(snapshot, position)
+
     def list_sessions(self) -> tuple[Session, ...]:
         self._check_open()
         return self._records.sessions + self._delta.sessions
+
+    def message_page(self, session_id: str, after_sequence: int, limit: int) -> tuple[Message, ...]:
+        self._check_open()
+        messages = self._records.messages_by_session.get(
+            session_id, ()
+        ) + self._delta.messages_by_session.get(session_id, ())
+        return messages[after_sequence : after_sequence + limit]
 
     def list_messages(self) -> tuple[Message, ...]:
         self._check_open()
@@ -217,6 +275,19 @@ class _Transaction:
             for events in records.events.values()
             for event in events
         )
+
+    def get_run(self, run_id: str) -> Run | None:
+        self._check_open()
+        index = self._records.run_index.get(run_id)
+        if index is not None:
+            return self._records.runs[index]
+        return next((r for r in self._delta.runs if r.run_id == run_id), None)
+
+    def event_page(self, run_id: str, after_sequence: int, limit: int) -> tuple[RunEvent, ...]:
+        self._check_open()
+        self._event_read = True
+        events = self._records.events.get(run_id) or self._delta.events.get(run_id, ())
+        return events[after_sequence : after_sequence + limit]
 
     def get_event(self, run_id: str, sequence: int) -> RunEvent | None:
         self._check_open()
@@ -266,11 +337,11 @@ class _Transaction:
             type(message.sequence) is not int
             or message.role != "user"
             or message.sequence
-            != 1 + sum(m.session_id == message.session_id for m in self._records.messages)
+            != 1 + len(self._records.messages_by_session.get(message.session_id, ()))
             or any(m.session_id == message.session_id for m in self._delta.messages)
         ):
             raise ValueError("用户消息序号无效")
-        self._delta = replace(self._delta, messages=(*self._delta.messages, message))
+        self._delta = self._delta.with_messages((message,))
 
     def append_event(self, event: RunEvent) -> None:
         self._check_open()
@@ -362,7 +433,7 @@ class _Transaction:
             raise ValueError("原生历史与执行不匹配")
         message = None
         if reply is not None:
-            sequence = 1 + sum(m.session_id == session_id for m in self._records.messages)
+            sequence = 1 + len(self._records.messages_by_session.get(session_id, ()))
             message = Message(
                 uuid4().hex, session_id, run_id, sequence, reply, run.ended_at, "assistant"
             )
@@ -433,10 +504,13 @@ class _Transaction:
         return self
 
     def get_grant(self, key: GrantKey, *, at: datetime | None = None) -> AgentGrant | None:
-        self._grant_reads.add(key)
         grant = self.get_grant_record(key)
         now = at if at is not None else datetime.now(UTC)
-        return grant if grant is not None and grant.active_at(now) else None
+        if grant is None or not grant.active_at(now):
+            return None
+        # 列表会探测多个 Agent。只复核实际取得的授权，已过滤的失效授权不阻断其他会话。
+        self._grant_reads.add(key)
+        return grant
 
     def get_grant_record(self, key: GrantKey) -> AgentGrant | None:
         self._check_open()
@@ -608,6 +682,8 @@ class MemoryStorage(AuditedStorage):
                         AuditAction.RUN_GET,
                         AuditAction.RUN_WAIT,
                         AuditAction.SESSION_GET,
+                        AuditAction.SESSION_MESSAGES,
+                        AuditAction.SESSION_LIST,
                     )
                     and event.result == AuditResult.SUCCESS
                     for event in tx._events.values()

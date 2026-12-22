@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal, Protocol
@@ -36,6 +37,26 @@ class Session:
     @property
     def owner(self) -> GrantKey:
         return GrantKey(self.principal_kind, self.principal_id, self.scope, self.agent_id)
+
+
+@dataclass(frozen=True, slots=True)
+class SessionCursor:
+    snapshot: int
+    before: int
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.snapshot) is not int
+            or type(self.before) is not int
+            or not 0 < self.before <= self.snapshot
+        ):
+            raise ValueError("会话游标无效")
+
+
+@dataclass(frozen=True, slots=True)
+class SessionPage:
+    sessions: tuple[Session, ...]
+    next_cursor: SessionCursor | None
 
 
 type RunStatus = Literal["PENDING", "RUNNING", "COMPLETED", "FAILED", "CANCELLED", "TIMEOUT"]
@@ -143,9 +164,19 @@ class SessionStore(Protocol):
 
     def insert_session(self, session: Session) -> None: ...
 
+    def recent_sessions(
+        self, kind: PrincipalKind, principal_id: str, scope: str, cursor: SessionCursor | None
+    ) -> Iterator[tuple[Session, SessionCursor]]:
+        """固定首屏的活动顺序，按最近提交倒序返回会话和下一位置。"""
+        ...
+
     def list_sessions(self) -> tuple[Session, ...]: ...
 
     def append_message(self, message: Message) -> None: ...
+
+    def message_page(
+        self, session_id: str, after_sequence: int, limit: int
+    ) -> tuple[Message, ...]: ...
 
     def list_messages(self) -> tuple[Message, ...]: ...
 
@@ -168,6 +199,10 @@ class RunStore(Protocol):
     def start_run(self, run_id: str, at: datetime) -> None: ...
 
     def append_fragment(self, run_id: str, at: datetime, text: str | None) -> None: ...
+
+    def get_run(self, run_id: str) -> Run | None: ...
+
+    def event_page(self, run_id: str, after_sequence: int, limit: int) -> tuple[RunEvent, ...]: ...
 
     def get_event(self, run_id: str, sequence: int) -> RunEvent | None: ...
 

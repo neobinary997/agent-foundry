@@ -104,6 +104,26 @@ class TurnLifecycle(SubmissionFixture):
 
 
 class ExecutionContract(TurnLifecycle):
+    async def test_history_is_isolated_even_with_a_grant_in_another_scope(self) -> None:
+        handle = await self.submit("原范围", self.user)
+        await self.app.wait(handle.id, self.user)
+        other = context("debug", "team-b")
+        self.app.grants.grant(
+            context("grant.manage", other.scope),
+            self.draft.agent_id,
+            other.principal_kind,
+            other.principal_id,
+            frozenset({AgentAction.READ_OWN_HISTORY}),
+        )
+        history = self.app.history
+        self.assertEqual(history.list_sessions(other).sessions, ())
+        with self.assertRaises(PermissionError):
+            history.list_messages(handle.session_id, other)
+        with self.assertRaises(PermissionError):
+            history.list_events(handle.id, other)
+        self.assertEqual(history.list_messages(handle.session_id, self.user)[0].body, "原范围")
+        self.assertEqual(history.list_events(handle.id, self.user)[-1].kind, "COMPLETED")
+
     async def test_cancel_after_commit_before_dispatch_does_not_restart_the_run(self) -> None:
         transaction = self.app.storage.transaction
         cancelled: list[bool] = []

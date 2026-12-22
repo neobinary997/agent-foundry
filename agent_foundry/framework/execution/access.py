@@ -36,7 +36,7 @@ class RunAccess:
     _required: AgentAction | None = field(init=False, default=None)
 
     def _permitted(self, tx: Transaction) -> Run | None:
-        run = next((r for r in tx.runs.list_runs() if r.run_id == self.run_id), None)
+        run = tx.runs.get_run(self.run_id)
         if run is None:
             return None
         session = tx.sessions.get_session(run.session_id)
