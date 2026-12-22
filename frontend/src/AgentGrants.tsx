@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@base-ui/react/button';
 import createClient from 'openapi-fetch';
 import type { components, paths } from './api';
+import { RefreshButton } from './ListControls';
 import { AdminDialog } from './AdminDialog';
 import { RequestError } from './RequestError';
 import { roles } from './Accounts';
@@ -22,17 +23,20 @@ function Grants({ agentId, refreshSession }: { agentId: string; refreshSession: 
   const [selected, setSelected] = useState<Employee>();
   const [dialogError, setDialogError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
   const lifetime = useRef<AbortController | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
-    setDirectory(undefined); setError('');
+    setLoading(true); setError('');
     void client.POST('/api/agents/grants', { body: { agent_id: agentId }, signal: controller.signal }).then(result => {
       if (controller.signal.aborted) return;
       if (result.response.status === 401) { refreshSession('current'); return; }
+      if (result.response.status === 403) setDirectory(undefined);
       if (result.error) setError('读取授权失败 · 请求 ID ' + result.error.request_id);
       else setDirectory(result.data);
-    }).catch(() => { if (!controller.signal.aborted) setError('无法读取授权，请检查网络连接。'); });
+    }).catch(() => { if (!controller.signal.aborted) setError('无法读取授权，请检查网络连接。'); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [agentId, attempt, refreshSession]);
   async function confirm() {
@@ -54,7 +58,7 @@ function Grants({ agentId, refreshSession }: { agentId: string; refreshSession: 
   }
   return <section className="channel-box ag-panel">
     <div className="ag-heading"><h2>员工调试授权</h2>
-      <Button className="action" disabled={busy} onClick={() => setAttempt(n => n + 1)}>刷新</Button>
+      <RefreshButton busy={busy || loading} refresh={() => setAttempt(n => n + 1)} />
     </div>
     <p className="ag-note">管理范围 · {directory?.scope ?? '读取中'}　授权对该 Agent 的所有草稿版本生效。</p>
     {error && <RequestError message={error} retry={() => setAttempt(n => n + 1)} />}
@@ -66,7 +70,7 @@ function Grants({ agentId, refreshSession }: { agentId: string; refreshSession: 
           <td><strong>{roles[employee.account].name}</strong><small>{employee.account}</small></td>
           <td>{employee.can_debug ? '允许' : '未授权'}</td>
           <td>{employee.can_read_own_history ? '允许' : '未授权'}</td>
-          <td><Button className="action" disabled={busy} onClick={() => { setDialogError(''); setSelected(employee); }}>
+          <td><Button className="action" disabled={busy || loading || !!error} onClick={() => { setDialogError(''); setSelected(employee); }}>
             {employee.granted ? '撤销授权' : '授权'}
           </Button></td>
         </tr>)}</tbody>
@@ -81,7 +85,7 @@ function Grants({ agentId, refreshSession }: { agentId: string; refreshSession: 
       {dialogError && <p role="alert">{dialogError}</p>}
       <div className="admin-footer">
         <Button className="action" disabled={busy} onClick={() => setSelected(undefined)}>取消</Button>
-        <Button className="action primary" disabled={busy} onClick={() => void confirm()}>{selected.granted ? '确认撤销' : '确认授权'}</Button>
+        <Button className={selected.granted ? 'action mapping-danger' : 'action primary'} disabled={busy} onClick={() => void confirm()}>{selected.granted ? '确认撤销' : '确认授权'}</Button>
       </div>
     </AdminDialog>}
   </section>;

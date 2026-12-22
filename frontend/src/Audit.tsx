@@ -1,7 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@base-ui/react/button';
 import createClient from 'openapi-fetch';
 import type { components, paths } from './api';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { Search01Icon } from '@hugeicons/core-free-icons';
+import { ListLoading, RefreshButton } from './ListControls';
+import { RequestError } from './RequestError';
 import { AdminDialog } from './AdminDialog';
 import { actionLabel, reasonLabel } from './auditLabels';
 import './audit.css';
@@ -21,6 +25,7 @@ function time(value: string) {
 }
 
 export function Audit({ refreshSession }: { refreshSession: (action: 'current') => void }) {
+  const searchInput = useRef<HTMLInputElement>(null);
   const [input, setInput] = useState('');
   const [requestId, setRequestId] = useState('');
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
@@ -48,14 +53,13 @@ export function Audit({ refreshSession }: { refreshSession: (action: 'current') 
           return;
         }
         if (result.error) {
-          setPage(undefined);
+          if (result.response.status === 403) { setPage(undefined); setSelected(undefined); }
           setError(`${result.error.error} · 请求 ID ${result.error.request_id}`);
           return;
         }
         setPage(result.data);
       } catch {
         if (active) {
-          setPage(undefined);
           setError('无法读取审计日志，请检查网络连接。');
         }
       } finally {
@@ -67,43 +71,50 @@ export function Audit({ refreshSession }: { refreshSession: (action: 'current') 
   }, [requestId, before, revision, refreshSession]);
 
   function search(value: string) {
-    setPage(undefined);
+    if (value !== requestId || before) setPage(undefined);
     setSelected(undefined);
     setRequestId(value);
     setCursors([undefined]);
     setRevision(n => n + 1);
   }
 
-  return <section className="audit-page">
-    <header className="audit-heading">
-      <h1>审计日志</h1>
-      <Button className="action" disabled={loading} onClick={() => setRevision(n => n + 1)}>刷新</Button>
-    </header>
-    <form className="audit-filter" onSubmit={event => { event.preventDefault(); search(input.trim()); }}>
-      <label>
-        <input aria-label="请求 ID" type="search" value={input} onChange={event => setInput(event.target.value)} placeholder="按完整请求 ID 查询" />
+  function reset() {
+    setInput('');
+    search('');
+    searchInput.current?.focus();
+  }
+  const refresh = () => setRevision(n => n + 1);
+
+  return <section className="console-page audit-page">
+    <header className="page-heading"><h1>审计日志</h1></header>
+    <form className="list-tools audit-filter" onSubmit={event => { event.preventDefault(); search(input.trim()); }}>
+      <label className="list-search">
+        <HugeiconsIcon icon={Search01Icon} size={16} />
+        <input ref={searchInput} aria-label="请求 ID" type="search" value={input} onChange={event => setInput(event.target.value)} placeholder="按完整请求 ID 查询" />
       </label>
-      <Button className="action primary" type="submit">查询</Button>
-      <Button className="action" type="button" onClick={() => { setInput(''); search(''); }}>重置</Button>
+      <Button className="action primary" type="submit" disabled={loading}>查询</Button>
+      <Button className="action" type="button" onClick={reset} disabled={!input && !requestId}>重置</Button>
+      <RefreshButton busy={loading} refresh={refresh} />
     </form>
     {requestId && <p className="audit-applied">当前请求 ID <code>{requestId}</code></p>}
-    {error && <div className="audit-error" role="alert">{error} <Button className="action" onClick={() => setRevision(n => n + 1)}>重试</Button></div>}
-    <div className="audit-results" aria-busy={loading}>
-      {loading && <p role="status">正在读取审计日志…</p>}
-      {page && page.records.length > 0 && <div className="audit-scroll">
-        <table><thead><tr><th>时间</th><th>操作</th><th>操作人</th><th>决定 / 结果</th><th>目标</th><th>操作详情</th></tr></thead>
+    {error && <RequestError message={(page ? '刷新失败，仍显示上次结果。' : '') + error} retry={refresh} />}
+    {!page && loading && <ListLoading>正在读取审计日志…</ListLoading>}
+    {page && page.records.length > 0 && <div className="list-frame audit-scroll" aria-busy={loading}>
+        <table aria-label="审计日志"><thead><tr><th>时间</th><th>操作</th><th>操作人</th><th>决定 / 结果</th><th>目标</th><th>操作详情</th></tr></thead>
           <tbody>{page.records.map(entry => <tr key={entry.audit_id}>
             <td>{time(entry.occurred_at)}</td><td>{actionLabel(entry.action)}</td>
             <td><code>{entry.principal_id}</code></td><td><span className="audit-outcome" data-value={entry.decision ?? entry.result}>{outcome(entry)}</span></td>
             <td><code>{entry.target_id}</code></td>
-            <td><Button className="action" onClick={() => setSelected(entry)}>详情</Button></td>
+            <td><div className="list-actions"><Button className="action list-link" onClick={() => setSelected(entry)}>详情</Button></div></td>
           </tr>)}</tbody></table>
       </div>}
-      {!loading && !error && page?.records.length === 0 &&
-        <p>{requestId ? '未找到匹配的记录，请核对请求 ID 或重置查询。' : '当前范围暂无审计记录。'}</p>}
-    </div>
-    <footer className="audit-pagination">
-      <span>第 {cursors.length} 页</span>
+    {page?.records.length === 0 && <div className="list-empty">
+      <p>{requestId ? '未找到匹配的记录，请核对请求 ID。' : '当前范围暂无审计记录。'}</p>
+      {requestId && <Button className="action" onClick={reset}>清除查询</Button>}
+    </div>}
+    <footer className="audit-pagination list-count">
+      {page && <span>本页 {page.records.length} 条记录</span>}
+      <span className="ml-auto">第 {cursors.length} 页</span>
       <Button className="action" disabled={loading || cursors.length === 1} onClick={() => {
         setPage(undefined); setCursors(old => old.slice(0, -1));
       }}>上一页</Button>
@@ -112,7 +123,7 @@ export function Audit({ refreshSession }: { refreshSession: (action: 'current') 
         if (next) { setPage(undefined); setCursors(old => [...old, next]); }
       }}>下一页</Button>
     </footer>
-    {selected && <AdminDialog title="审计详情" description={`${actionLabel(selected.action)} · ${time(selected.occurred_at)}`} busy={false} cancel={() => setSelected(undefined)}>
+    {selected && <AdminDialog drawer title="审计详情" description={`${actionLabel(selected.action)} · ${time(selected.occurred_at)}`} busy={false} cancel={() => setSelected(undefined)}>
       <dl className="audit-facts">
         {[
           ['主体类型', selected.principal_kind === 'user' ? '用户' : '服务'],
@@ -124,7 +135,14 @@ export function Audit({ refreshSession }: { refreshSession: (action: 'current') 
           ['执行 ID', selected.run_id], ['审计 ID', selected.audit_id],
         ].map(([label, value]) => value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
       </dl>
-      <div className="admin-footer"><Button className="action" onClick={() => setSelected(undefined)}>关闭</Button></div>
+      <div className="admin-footer">
+        <Button className="action" onClick={() => setSelected(undefined)}>关闭</Button>
+        <Button className="action primary" onClick={() => {
+          setInput(selected.request_id);
+          search(selected.request_id);
+          searchInput.current?.focus();
+        }}>查询同一请求</Button>
+      </div>
     </AdminDialog>}
   </section>;
 }

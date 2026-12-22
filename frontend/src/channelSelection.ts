@@ -15,3 +15,13 @@ export function selectedInstance(
   if (requested === '') return undefined;
   return instances.find(instance => instance.instance_id === requested);
 }
+
+export function channelSummary(instances: components['schemas']['InstanceInfo'][]) {
+  const counts = { connected: 0, disabled: 0, connecting: 0 };
+  const issues: components['schemas']['InstanceInfo'][] = [];
+  for (const item of instances) {
+    if (item.status === 'failed' || item.status === 'reconnecting') issues.push(item);
+    else counts[item.status]++;
+  }
+  return { ...counts, issues };
+}

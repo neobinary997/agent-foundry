@@ -4,9 +4,9 @@ export function RequestError({ message, retry, retryLabel = '重试' }: {
   message: string; retry: () => void; retryLabel?: string;
 }) {
   return (
-    <div role="alert" className="mt-4">
+    <div role="alert" className="request-error">
       <p>{message}</p>
-      <Button className="action mt-3" onClick={retry}>{retryLabel}</Button>
+      <Button type="button" className="action" onClick={retry}>{retryLabel}</Button>
     </div>
   );
 }

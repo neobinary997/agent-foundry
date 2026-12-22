@@ -1,9 +1,10 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useRef, type RefObject, type Dispatch, type SetStateAction } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Button } from '@base-ui/react/button';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Add01Icon, Refresh01Icon, GridViewIcon, ListViewIcon, Search01Icon } from '@hugeicons/core-free-icons';
+import { GridViewIcon, ListViewIcon, Search01Icon } from '@hugeicons/core-free-icons';
 import type { components } from './api';
+import { RefreshButton } from './ListControls';
 import './instanceViews.css';
 
 type Schema = components['schemas'];
@@ -34,51 +35,52 @@ function Status({ item }: { item: InstanceInfo }) {
   return <span className={'iv-status iv-' + item.status}>{statusText[item.status]}</span>;
 }
 
-const narrow = window.matchMedia('(max-width: 1023px)');
-function watchWidth(update: () => void) {
-  narrow.addEventListener('change', update);
-  return () => narrow.removeEventListener('change', update);
-}
+type ListState = {
+  search: string; setSearch: Dispatch<SetStateAction<string>>;
+  status: string; setStatus: Dispatch<SetStateAction<string>>;
+  cards: boolean; setCards: Dispatch<SetStateAction<boolean>>;
+  position: RefObject<{ top: number; id?: string }>;
+};
 
-export function InstanceList({ items, busy, create, edit, refresh }: {
-  items: InstanceInfo[]; busy: boolean; create: () => void; edit: (item: InstanceInfo) => void; refresh: () => void;
+export function InstanceList({ items, busy, edit, refresh, listState }: {
+  items: InstanceInfo[]; busy: boolean; edit: (item: InstanceInfo) => void; refresh: () => void; listState: ListState;
 }) {
-  const compact = useSyncExternalStore(watchWidth, () => narrow.matches);
-  const [cards, setCards] = useState(false);
-  const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('');
+  const { search, setSearch, status, setStatus, cards, setCards, position } = listState;
+  const viewport = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!viewport.current) return;
+    viewport.current.scrollTop = position.current.top;
+    if (position.current.id) viewport.current.querySelector<HTMLAnchorElement>(
+      `a[data-instance-id="${CSS.escape(position.current.id)}"]`
+    )?.focus({ preventScroll: true });
+  }, [position]);
   const query = search.trim().toLowerCase();
   const filtered = items.filter(item =>
     (!status || item.status === status) &&
     (!query || [item.name, item.application_id, channelName(item.channel), item.channel].some(value => value.toLowerCase().includes(query))));
   return <section className="iv-list" aria-label="渠道实例列表">
-    <div className="iv-toolbar">
-      <Button className="action primary" disabled={busy} onClick={create}><HugeiconsIcon icon={Add01Icon} size={16} />新增实例</Button>
-      <div className="iv-filters">
-        <label className="iv-search">
-          <HugeiconsIcon icon={Search01Icon} size={16} />
-          <input type="search" aria-label="搜索实例名称或 App ID" placeholder="搜索名称或 App ID"
-            value={search} onChange={e => setSearch(e.target.value)} />
-        </label>
-        <select aria-label="连接状态" value={status} onChange={e => setStatus(e.target.value)}>
-          <option value="">全部状态</option>
-          {Object.entries(statusText).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </select>
-        {(search || status) && <Button className="action" onClick={() => { setSearch(''); setStatus(''); }}>重置</Button>}
-        <Button className="action iv-icon" aria-label="刷新" title="刷新" disabled={busy} onClick={refresh}>
-          <HugeiconsIcon icon={Refresh01Icon} size={16} />
+    <div className="list-tools iv-tools">
+      <label className="list-search">
+        <HugeiconsIcon icon={Search01Icon} size={16} />
+        <input type="search" aria-label="搜索实例名称或 App ID" placeholder="搜索名称或 App ID"
+          value={search} onChange={e => { position.current = { top: 0 }; setSearch(e.target.value); }} />
+      </label>
+      <select aria-label="连接状态" value={status} onChange={e => { position.current = { top: 0 }; setStatus(e.target.value); }}>
+        <option value="">全部状态</option>
+        {Object.entries(statusText).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select>
+      {(search || status) && <Button className="action" onClick={() => { position.current = { top: 0 }; setSearch(''); setStatus(''); }}>重置</Button>}
+      <div className="iv-switch" role="group" aria-label="列表布局">
+        <Button aria-label="表格视图" title="表格视图" aria-pressed={!cards} onClick={() => setCards(false)}>
+          <HugeiconsIcon icon={ListViewIcon} size={16} />
         </Button>
-        <div className="iv-switch" role="group" aria-label="列表布局">
-          <Button aria-label="表格视图" title="表格视图" aria-pressed={!cards} onClick={() => setCards(false)}>
-            <HugeiconsIcon icon={ListViewIcon} size={16} />
-          </Button>
-          <Button aria-label="卡片视图" title="卡片视图" aria-pressed={cards} onClick={() => setCards(true)}>
-            <HugeiconsIcon icon={GridViewIcon} size={16} />
-          </Button>
-        </div>
+        <Button aria-label="卡片视图" title="卡片视图" aria-pressed={cards} onClick={() => setCards(true)}>
+          <HugeiconsIcon icon={GridViewIcon} size={16} />
+        </Button>
       </div>
+      <RefreshButton busy={busy} refresh={refresh} />
     </div>
-    <div className={cards || compact ? 'iv-table-wrap iv-cards' : 'iv-table-wrap'}>
+    <div key={JSON.stringify([search, status, cards])} ref={viewport} className={cards ? 'iv-table-wrap iv-cards' : 'list-frame iv-table-wrap'}>
       <table className="iv-table">
         <thead><tr><th>实例 / 类型</th><th>App ID</th><th>目标</th><th>模式</th><th>期望状态</th><th>连接状态</th><th>操作</th></tr></thead>
         <tbody>{filtered.map(item => <tr key={item.instance_id}>
@@ -90,15 +92,17 @@ export function InstanceList({ items, busy, create, edit, refresh }: {
           <td className="iv-connection"><Status item={item} />
             {item.failure && <small>{failureText[item.failure]}</small>}
           </td>
-          <td><div className="iv-row-actions">
-            <Link className="action" to="/channel-instances" search={{ instance_id: item.instance_id }}>详情</Link>
+          <td><div className="list-actions iv-row-actions">
+            <Link className="action" data-instance-id={item.instance_id}
+              onClick={() => { position.current = { top: viewport.current?.scrollTop ?? 0, id: item.instance_id }; }}
+              to="/channel-instances" search={{ instance_id: item.instance_id }}>详情</Link>
             <Button className="action" disabled={busy} onClick={() => edit(item)}>编辑</Button>
           </div></td>
         </tr>)}</tbody>
       </table>
-      {!filtered.length && <p className="iv-empty">{busy ? '正在读取…' : items.length ? '没有符合筛选条件的实例。' : '暂无渠道实例。点击「新增实例」开始配置。'}</p>}
+      {!filtered.length && <p className="list-empty">{busy ? '正在读取…' : items.length ? '没有符合筛选条件的实例。' : '暂无渠道实例。点击「新增实例」开始配置。'}</p>}
     </div>
-    {!!items.length && <p className="iv-count" role="status">共 {filtered.length} 个实例</p>}
+    {!!items.length && <p className="list-count" role="status">共 {filtered.length} 个实例</p>}
   </section>;
 }
 
@@ -108,8 +112,8 @@ export function InstanceDetails({ item, busy, edit, run, refresh }: {
 }) {
   return <section className="iv-details">
     <div className="iv-toolbar">
-      <Link className="action" to="/channel-instances">返回实例列表</Link>
-      <Button className="action" disabled={busy} onClick={refresh}><HugeiconsIcon icon={Refresh01Icon} size={16} />刷新</Button>
+      <Link className="action" to="/channel-instances" search={{}}>返回实例列表</Link>
+      <RefreshButton busy={busy} refresh={refresh} />
     </div>
     <div className="channel-box">
       <div className="iv-detail-heading"><h2>{item.name}</h2><Status item={item} /></div>
@@ -128,8 +132,8 @@ export function InstanceDetails({ item, busy, edit, run, refresh }: {
       <div className="iv-detail-actions">
         <Button className="action" disabled={busy} onClick={() => edit(item)}>编辑配置</Button>
         <Button className="action" disabled={busy} onClick={() => run('test')}>测试连接</Button>
-        <Button className="action primary" disabled={busy || (!item.enabled && !item.target)} onClick={() => run(item.enabled ? 'disable' : 'enable')}>{item.enabled ? '停用' : '启用'}</Button>
-        <Button className="action" disabled={busy || !item.enabled} onClick={() => run('reconnect')}>手动重连</Button>
+        <Button className={item.enabled ? 'action danger-text' : item.target ? 'action primary' : 'action'} disabled={busy || (!item.enabled && !item.target)} onClick={() => run(item.enabled ? 'disable' : 'enable')}>{item.enabled ? '停用' : '启用'}</Button>
+        <Button className={item.status === 'failed' ? 'action primary' : 'action'} disabled={busy || !item.enabled} onClick={() => run('reconnect')}>手动重连</Button>
       </div>
     </div>
   </section>;

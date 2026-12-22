@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
+import { Dialog } from '@base-ui/react/dialog';
 import { Button } from '@base-ui/react/button';
 import type { components } from './api';
 import { roles } from './Accounts';
@@ -30,8 +31,9 @@ export function TargetPanel({ review, busy, save }: {
   return <section className="tp-panel channel-box">
     <div className="tp-heading">
       <h2>调试目标</h2>
-      <Button className="action primary" disabled={busy} onClick={begin}>{review.target ? '更换目标' : '绑定目标'}</Button>
+      <Button className={review.target ? 'action' : 'action primary'} disabled={busy || !review.agents.length} onClick={begin}>{review.target ? '更换目标' : '绑定目标'}</Button>
     </div>
+    {!review.agents.length && <p className="tp-note">当前范围内暂无可绑定的草稿。<Link to="/agents">前往 Agent 管理</Link></p>}
     <dl className="tp-facts">
       <div><dt>当前 Agent</dt><dd>{review.target ? <>{current?.name ?? '当前目标不可选'}<small>{review.target.agent_id}</small></> : '未绑定'}</dd></div>
       <div><dt>草稿版本</dt><dd>{review.target ? `版本 ${review.target.version}` : '未选择'}</dd></div>
@@ -54,7 +56,7 @@ export function TargetPanel({ review, busy, save }: {
           </tr>
         ))}</tbody>
       </table>}
-    {open && <AdminDialog title={review.target ? '更换目标' : '绑定目标'} busy={busy} cancel={() => setOpen(false)}
+    {open && <AdminDialog dirty={!!agent || !!version} title={review.target ? '更换目标' : '绑定目标'} busy={busy} cancel={() => setOpen(false)}
       description={review.target
         ? '新会话使用所选版本。同一 Agent 换版后可继续原会话，换到其他 Agent 后不能续接原会话。'
         : '选择 Agent 和草稿版本。绑定不会授予员工调试权限。'}>
@@ -72,10 +74,9 @@ export function TargetPanel({ review, busy, save }: {
             {selected?.versions.map(v => <option key={v} value={v}>版本 {v}</option>)}
           </select>
         </label>
-        {review.agents.length === 0 && <p className="tp-note">当前范围内暂无可绑定的草稿。</p>}
         {error && <p role="alert">{error}</p>}
         <div className="admin-footer">
-          <Button type="button" className="action" disabled={busy} onClick={() => setOpen(false)}>取消</Button>
+          <Dialog.Close className="action" disabled={busy}>取消</Dialog.Close>
           <Button type="submit" className="action primary" disabled={busy || !agent || !version || unchanged}>
             {busy ? '保存中…' : review.target ? '确认更换' : '确认绑定'}
           </Button>

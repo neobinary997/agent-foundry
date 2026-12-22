@@ -132,7 +132,8 @@ function App() {
 }
 
 function Home() {
-  return <Workbench account={useSession().account} />;
+  const { account, update } = useSession();
+  return <Workbench account={account} refreshSession={update} />;
 }
 
 function Profile() {

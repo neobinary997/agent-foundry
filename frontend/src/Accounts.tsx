@@ -1,3 +1,8 @@
+import { useEffect, useState } from 'react';
+import createClient from 'openapi-fetch';
+import type { components, paths } from './api';
+import { RefreshButton } from './ListControls';
+import './accounts.css';
 import { useDebugAccess } from './DebugAccess';
 import { RequestError } from './RequestError';
 import { Button } from '@base-ui/react/button';
@@ -8,6 +13,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import { Link } from '@tanstack/react-router';
 import type { Account, Session } from './session';
+import { channelSummary } from './channelSelection';
 import { visiblePages } from './navigation';
 
 export const roles = {
@@ -30,14 +36,14 @@ export function AccountPicker({ session, pending, update }: {
   session: Session; pending: Account | 'current' | 'logout' | null; update: (action: Account) => void;
 }) {
   return (
-    <div className="w-full max-w-[448px]">
+    <div className="account-picker">
       <h1>{session.account ? '切换账号' : '选择账号登录'}</h1>
       <p className="mt-2 text-sm text-muted-foreground">
         {session.account
           ? `当前账号为 ${session.account}，切换后原会话将退出。`
           : '仅供开发与验收使用，选择模拟账号即可登录。'}
       </p>
-      <div className="mt-6 grid gap-2">
+      <div className="account-list">
         {session.accounts.filter(id => id !== session.account).map((id) => (
           <Button key={id} className="account" disabled={!!pending} onClick={() => update(id)}>
             <RoleIcon account={id} />
@@ -60,110 +66,124 @@ export function AccountPicker({ session, pending, update }: {
 export function AccountDetails({ session, refresh }: { session: Session; refresh: () => void }) {
   const account = session.account;
   if (!account) return null;
-  return (
-    <>
-      <h1 className="mb-6">我的账号</h1>
-      <div className="flex items-center gap-3">
+  return <section className="profile-page">
+    <div className="page-heading">
+      <h1>我的账号</h1>
+      <Button className="action" onClick={refresh}>
+        <HugeiconsIcon icon={Refresh01Icon} size={16} />刷新身份
+      </Button>
+    </div>
+    <div className="profile-section">
+      <div className="profile-heading">
         <RoleIcon account={account} />
-        <div>
-          <strong className="block text-base">{roles[account].name}</strong>
-          <code>{account}</code>
-        </div>
+        <div><strong>{roles[account].name}</strong><code>{account}</code></div>
         <span className="status ml-auto">已登录</span>
       </div>
-      <dl className="mt-7">
-        <dt>岗位权限</dt>
-        <dd>{roles[account].description}</dd>
-        <dt>本次请求 ID</dt>
-        <dd><code>{session.request_id}</code></dd>
+      <dl className="profile-fields">
+        <div><dt>岗位权限</dt><dd>{roles[account].description}</dd></div>
+        <div><dt>本次请求 ID</dt><dd><code>{session.request_id}</code></dd></div>
       </dl>
-      <div className="mt-7 flex">
-        <Button className="action" onClick={refresh}>
-          <HugeiconsIcon icon={Refresh01Icon} size={16} />刷新身份
-        </Button>
-      </div>
-    </>
-  );
+      {session.accounts.length > 0 && <Link className="action w-fit" to="/accounts">
+        <HugeiconsIcon icon={Exchange01Icon} size={16} />切换账号
+      </Link>}
+    </div>
+  </section>;
 }
 
-export function Workbench({ account }: { account: Account }) {
+const client = createClient<paths>();
+type Instance = components['schemas']['InstanceInfo'];
+
+function ChannelSummary({ refreshSession }: { refreshSession: (action: 'current') => void }) {
+  const [instances, setInstances] = useState<Instance[]>();
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void client.GET('/api/channel-instances', { signal }).then(result => {
+      if (signal.aborted) return;
+      if (result.response.status === 401) return refreshSession('current');
+      if (result.error) {
+        if (result.response.status === 403) setInstances(undefined);
+        setError(result.error.error + ' · 请求 ID ' + result.error.request_id);
+      } else setInstances(result.data.instances);
+    }).catch(() => {
+      if (!signal.aborted) setError('无法读取渠道概况，请检查网络连接。');
+    }).finally(() => { if (!signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [attempt, refreshSession]);
+
+  function refresh() { setLoading(true); setError(''); setAttempt(n => n + 1); }
+  const summary = instances && channelSummary(instances);
+  return <section className="channel-summary" aria-busy={loading}>
+    <div className="page-heading"><h2>渠道连接概况</h2>
+      <RefreshButton busy={loading} refresh={refresh} />
+    </div>
+    {error && <RequestError message={(instances ? '刷新失败，仍显示上次结果。' : '') + error} retry={refresh} />}
+    {!instances && loading && <p role="status">正在读取渠道概况…</p>}
+    {instances && summary && (instances.length === 0
+      ? <div className="summary-empty">
+          <div><strong>尚未配置飞书机器人</strong>
+            <p>先新增渠道实例并测试连接，再绑定 Agent 草稿和关联员工。</p>
+          </div>
+          <Link className="action" to="/channel-instances">前往渠道实例<HugeiconsIcon icon={ArrowRight01Icon} size={16} /></Link>
+        </div>
+      : <div className="summary-panel">
+          <dl className="summary-stats">
+            <div><dt>全部实例</dt><dd>{instances.length}</dd></div>
+            <div><dt>已连接</dt><dd>{summary.connected}</dd></div>
+            <div><dt>连接中</dt><dd>{summary.connecting}</dd></div>
+            <div><dt>已停用</dt><dd>{summary.disabled}</dd></div>
+            <div><dt>失败或重连中</dt><dd>{summary.issues.length}</dd></div>
+          </dl>
+          {summary.issues.map(item => <Link key={item.instance_id} className="summary-issue"
+            to="/channel-instances" search={{ instance_id: item.instance_id }}>
+            <span className={'iv-status iv-' + item.status}>{item.status === 'failed' ? '连接失败' : '重连中'}</span>
+            <strong>{item.name}</strong><code>{item.application_id}</code>
+            <HugeiconsIcon className="arrow" icon={ArrowRight01Icon} size={16} />
+          </Link>)}
+        </div>)}
+  </section>;
+}
+
+export function Workbench({ account, refreshSession }: {
+  account: Account; refreshSession: (action: 'current') => void;
+}) {
   const access = useDebugAccess();
   const manage = account === 'admin' || account === 'developer';
   const pages = visiblePages(account, access.agents.length > 0);
-  const channels = pages.some(page => page.path === '/channels');
-  return (
-    <>
-      <h1>工作台</h1>
-      <p className="mt-2 text-sm text-muted-foreground">
-        {roles[account].name} · <code>{account}</code>
-      </p>
-      <section className="mt-7" aria-labelledby="workbench-actions">
-        <h2 id="workbench-actions" className="mb-3 font-semibold">常用操作</h2>
-        {access.error && <RequestError message={access.error} retry={access.retry} />}
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {pages.some(page => page.path === '/agents') && (
-            <Link to="/agents" className="account">
-              <span className="role-icon developer"><HugeiconsIcon icon={CodeIcon} size={21} /></span>
-              <span><strong>{manage ? 'Agent 管理' : 'Agent 试调'}</strong><span className="description">{manage ? '创建 Agent，编辑草稿和查看版本' : '试调已获授权的 Agent 版本'}</span></span>
-              <HugeiconsIcon className="arrow" icon={ArrowRight01Icon} size={18} />
-            </Link>
-          )}
-          {pages.some(page => page.path === '/models') && (
-            <Link to="/models" className="account">
-              <span className="role-icon tester"><HugeiconsIcon icon={Database01Icon} size={21} /></span>
-              <span><strong>模型管理</strong><span className="description">配置模型服务和查看版本</span></span>
-              <HugeiconsIcon className="arrow" icon={ArrowRight01Icon} size={18} />
-            </Link>
-          )}
-          {channels && (
-            <Link to="/channel-instances" className="account">
-              <span className="role-icon admin" aria-hidden="true">
-                <HugeiconsIcon icon={Robot01Icon} size={21} />
-              </span>
-              <span>
-                <strong>渠道实例</strong>
-                <span className="description">配置机器人，查看连接状态</span>
-              </span>
-              <HugeiconsIcon className="arrow" icon={ArrowRight01Icon} size={18} />
-            </Link>
-          )}
-          {channels && (
-            <Link to="/channels" className="account">
-              <span className="role-icon mapping-icon" aria-hidden="true">
-                <HugeiconsIcon icon={Exchange01Icon} size={21} />
-              </span>
-              <span>
-                <strong>员工映射</strong>
-                <span className="description">为飞书用户关联内部员工</span>
-              </span>
-              <HugeiconsIcon className="arrow" icon={ArrowRight01Icon} size={18} />
-            </Link>
-          )}
-          {pages.some(page => page.path === '/audit') && (
-            <Link to="/audit" className="account">
-              <span className="role-icon auditor"><HugeiconsIcon icon={Audit01Icon} size={21} /></span>
-              <span><strong>审计日志</strong><span className="description">查询授权决定和操作结果</span></span>
-              <HugeiconsIcon className="arrow" icon={ArrowRight01Icon} size={18} />
-            </Link>
-          )}
-          <Link to="/account" className="account">
-            <RoleIcon account={account} />
-            <span>
-              <strong>我的账号</strong>
-              <span className="description">查看岗位权限，刷新登录身份</span>
-            </span>
-            <HugeiconsIcon className="arrow" icon={ArrowRight01Icon} size={18} />
-          </Link>
-        </div>
-      </section>
-      <section className="mt-7">
-        <h2 className="font-semibold">{channels ? '首次配置飞书' : '核对访问权限'}</h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          {channels
-            ? '先在「渠道实例」中新增飞书机器人，测试连接后，从实例详情进入「员工映射」关联员工。'
-            : '在「我的账号」中核对当前身份和岗位权限。如需其他权限，请联系管理员。'}
-        </p>
-      </section>
-    </>
-  );
+  const shortcuts = [
+    { path: '/agents', icon: CodeIcon, tone: 'developer', description: manage ? '创建 Agent，编辑草稿和查看版本' : '试调已获授权的 Agent 版本' },
+    { path: '/models', icon: Database01Icon, tone: 'tester', description: '配置模型服务和测试连接' },
+    { path: '/channel-instances', icon: Robot01Icon, tone: 'admin', description: '管理机器人、连接和调试目标' },
+    { path: '/channels', icon: Exchange01Icon, tone: 'tester', description: '为飞书用户关联内部员工' },
+    { path: '/audit', icon: Audit01Icon, tone: 'auditor', description: '查询授权决定和操作结果' },
+  ] as const;
+  return <div className="workbench">
+    <div className="page-heading"><h1>工作台</h1></div>
+    <section aria-labelledby="workbench-actions">
+      <h2 id="workbench-actions">常用操作</h2>
+      {access.error && <RequestError message={access.error} retry={access.retry} />}
+      {access.loading && <p role="status">正在读取试调权限…</p>}
+      <div className="workbench-links">
+        {shortcuts.map(item => {
+          const page = pages.find(entry => entry.path === item.path);
+          if (!page) return null;
+          return <Link to={item.path} key={item.path} className="account">
+            <span className={'role-icon ' + item.tone}><HugeiconsIcon icon={item.icon} size={18} /></span>
+            <span><strong>{page.title}</strong><span className="description">{item.description}</span></span>
+            <HugeiconsIcon className="arrow" icon={ArrowRight01Icon} size={16} />
+          </Link>;
+        })}
+        <Link to="/account" className="account">
+          <RoleIcon account={account} />
+          <span><strong>我的账号</strong><span className="description">{roles[account].name} · <code>{account}</code></span></span>
+          <HugeiconsIcon className="arrow" icon={ArrowRight01Icon} size={16} />
+        </Link>
+      </div>
+    </section>
+    {account === 'admin' && <ChannelSummary refreshSession={refreshSession} />}
+  </div>;
 }

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Button } from '@base-ui/react/button';
+import { Tooltip } from '@base-ui/react/tooltip';
 import { Menu } from '@base-ui/react/menu';
 import { Dialog } from '@base-ui/react/dialog';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -15,11 +16,16 @@ import './shell.css';
 
 function Brand() {
   return <span className="cs-brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
-    <rect width="32" height="32" rx="9" fill="var(--primary)" />
+    <rect width="32" height="32" rx="9" fill="var(--primary-solid)" />
     <path fill="white" d="M16 5 27 11 16 17 5 11Z" />
     <path fill="white" opacity=".74" d="m5 16 3.5-2 7.5 4 7.5-4 3.5 2-11 6z" />
     <path fill="white" opacity=".48" d="m5 21 3.5-2 7.5 4 7.5-4 3.5 2-11 6z" />
   </svg><strong>AgentFoundry</strong></span>;
+}
+
+function remember(key: string, value: string) {
+  try { localStorage.setItem(key, value); }
+  catch { /* 受限浏览器中仍保留本次操作。 */ }
 }
 
 function Theme() {
@@ -27,9 +33,9 @@ function Theme() {
   const label = dark ? '切换到浅色模式' : '切换到深色模式';
   return <Button className="cs-icon" aria-label={label} title={label} onClick={() => {
     document.documentElement.classList.toggle('dark', !dark);
-    localStorage.setItem('theme', dark ? 'light' : 'dark');
+    remember('theme', dark ? 'light' : 'dark');
     setDark(!dark);
-  }}><HugeiconsIcon icon={dark ? Sun01Icon : Moon01Icon} size={19} /></Button>;
+  }}><HugeiconsIcon icon={dark ? Sun01Icon : Moon01Icon} size={17} /></Button>;
 }
 
 export function LoginHeader() {
@@ -48,17 +54,25 @@ function Navigation({ account, debuggable, compact = false, close }: {
   const pages = visiblePages(account, debuggable);
   return (
     <nav className="cs-nav" aria-label="后台导航">
-      {pages.map(({ path, title, group }, index) => (
-        <div key={path}>
+      {pages.map(({ path, title, group }, index) => {
+        const link = <Link to={path} activeOptions={{ exact: true, includeSearch: false }}
+          onClick={close} aria-label={title}>
+          <HugeiconsIcon icon={pageIcons[path]} size={17} aria-hidden="true" />
+          {!compact && <span>{title}</span>}
+        </Link>;
+        return <div key={path} className={pages[index - 1]?.group && !group ? 'cs-divider' : undefined}>
           {!compact && group && pages[index - 1]?.group !== group &&
             <div className="cs-group">{group}</div>}
-          <Link to={path} activeOptions={{ exact: true, includeSearch: false }} onClick={close}
-            title={compact ? title : undefined} aria-label={title}>
-            <HugeiconsIcon icon={pageIcons[path]} size={19} />
-            {!compact && <span>{title}</span>}
-          </Link>
-        </div>
-      ))}
+          {compact ? <Tooltip.Root>
+            <Tooltip.Trigger render={link} />
+            <Tooltip.Portal>
+              <Tooltip.Positioner side="right" sideOffset={8}>
+                <Tooltip.Popup className="cs-tip">{title}</Tooltip.Popup>
+              </Tooltip.Positioner>
+            </Tooltip.Portal>
+          </Tooltip.Root> : link}
+        </div>;
+      })}
     </nav>
   );
 }
@@ -110,30 +124,39 @@ function PersonalMenu({ account, devLogin, logout }: MenuProps) {
 export function ConsoleShell({ account, debuggable, page, devLogin, logout, children }: MenuProps & {
   debuggable: boolean; page: Pick<Page, 'title' | 'group'>; children: ReactNode;
 }) {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem('sidebar-collapsed') === 'true'; }
+    catch { return false; }
+  });
+  const toggleLabel = collapsed ? '展开侧栏' : '折叠侧栏';
   return (
     <div className={collapsed ? 'cs-layout cs-collapsed' : 'cs-layout'}>
-      <aside className="cs-sidebar">
+      <a className="cs-skip" href="#content" onClick={event => {
+        event.preventDefault();
+        document.getElementById('content')?.focus();
+      }}>跳到正文</a>
+      <header className="cs-top">
+        <Button className="cs-icon cs-desktop" aria-label={toggleLabel} title={toggleLabel}
+          aria-expanded={!collapsed} aria-controls="sidebar" onClick={() => {
+            remember('sidebar-collapsed', String(!collapsed));
+            setCollapsed(!collapsed);
+          }}>
+          <HugeiconsIcon icon={SidebarLeft01Icon} size={18} />
+        </Button>
+        <MobileNavigation account={account} debuggable={debuggable} />
         <Brand />
+        <div className="cs-crumb">
+          {page.group && <><span>{page.group}</span><span aria-hidden="true">/</span></>}
+          <strong>{page.title}</strong>
+        </div>
+        <span className="environment">开发环境</span>
+        <Theme />
+        <PersonalMenu account={account} devLogin={devLogin} logout={logout} />
+      </header>
+      <aside className="cs-sidebar" id="sidebar">
         <Navigation account={account} debuggable={debuggable} compact={collapsed} />
       </aside>
-      <div className="cs-body">
-        <header className="cs-top">
-          <Button className="cs-icon cs-desktop" aria-label={collapsed ? '展开侧栏' : '折叠侧栏'}
-            aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
-            <HugeiconsIcon icon={SidebarLeft01Icon} size={20} />
-          </Button>
-          <MobileNavigation account={account} debuggable={debuggable} />
-          <div className="cs-crumb">
-            {page.group && <><span>{page.group}</span><span aria-hidden="true">/</span></>}
-            <strong>{page.title}</strong>
-          </div>
-          <span className="environment">开发环境</span>
-          <Theme />
-          <PersonalMenu account={account} devLogin={devLogin} logout={logout} />
-        </header>
-        <main className="cs-main">{children}</main>
-      </div>
+      <main className="cs-main" id="content" tabIndex={-1}>{children}</main>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { channelSearch, selectedInstance } from '../src/channelSelection.ts';
+import { channelSearch, channelSummary, selectedInstance } from '../src/channelSelection.ts';
 
 const instances = [
   { instance_id: 'one', name: '同名', channel: 'feishu', application_id: 'app-one' },
@@ -29,4 +29,13 @@ test('invalid explicit targets never fall back to the first instance', () => {
     assert.equal(typeof search.instance_id, 'string');
     assert.equal(selectedInstance(instances, search.instance_id), undefined);
   }
+});
+
+test('channel summary counts each visible instance once and links only failed or reconnecting rows', () => {
+  const rows = ['connected', 'disabled', 'connecting', 'failed', 'reconnecting', 'connected']
+    .map((status, index) => ({ instance_id: String(index), status }));
+  assert.deepEqual(channelSummary(rows), {
+    connected: 2, disabled: 1, connecting: 1, issues: [rows[3], rows[4]],
+  });
+  assert.deepEqual(channelSummary([]), { connected: 0, disabled: 0, connecting: 0, issues: [] });
 });

@@ -1,31 +1,57 @@
-.cs-layout { display: flex; min-height: 100dvh; width: 100%; color: var(--foreground); background: color-mix(in oklch, var(--background) 48%, var(--muted)); }
-.cs-sidebar { width: 232px; flex: none; border-right: 1px solid var(--border); background: var(--card); padding: 20px 14px; }
-.cs-brand { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; }
-.cs-brand svg { flex: none; }
-.cs-brand strong { font-size: 18px; letter-spacing: -.04em; }
-.cs-sidebar > .cs-brand { margin: 0 4px 30px; }
-.cs-nav { display: grid; gap: 5px; }
-.cs-nav a { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 8px 12px; border-radius: 9px; color: var(--muted-foreground); }
-.cs-nav a:hover, .cs-icon:hover, .cs-user:hover, .cs-menu a:hover, .cs-menu [data-highlighted] { background: var(--muted); }
-.cs-nav a[data-status="active"] { color: var(--primary); background: var(--accent); font-weight: 600; }
-.dark .cs-nav a[data-status="active"] { color: var(--ring); }
+.cs-layout {
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  grid-template-rows: var(--header) minmax(0, 1fr);
+  height: 100dvh;
+  background: var(--sidebar);
+}
+.cs-collapsed { --rail: 2.75rem; }
+.cs-skip {
+  position: fixed; top: 6px; left: 8px; z-index: 10; padding: 6px 12px;
+  background: var(--card); border-radius: 8px; transform: translateY(-150%);
+}
+.cs-skip:focus { transform: none; }
+.cs-top, .cs-login { display: flex; align-items: center; gap: 10px; padding: 0 12px; grid-column: 1 / -1; }
+.cs-login { min-height: var(--header); background: var(--card); border-bottom: 1px solid var(--border); padding-inline: 24px; }
+.cs-login .cs-icon { margin-left: auto; }
+.cs-brand { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.cs-brand strong { font-size: 16px; letter-spacing: -.035em; }
+.cs-top .cs-brand svg, .cs-login .cs-brand svg { width: 24px; height: 24px; }
+.cs-crumb {
+  display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0;
+  color: var(--muted-foreground); font-size: 13px;
+}
+.cs-crumb::before { content: ""; height: 16px; border-left: 1px solid var(--border); margin: 0 6px; }
+.cs-crumb strong { font-weight: 500; }
+.cs-icon, .cs-user {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  border-radius: 9px; min-width: var(--control); min-height: var(--control);
+}
+.cs-user { gap: 7px; padding: 3px 6px; font-size: 13px; }
+.cs-user .role-icon { width: 26px; height: 26px; border-radius: 50%; }
+.cs-user .role-icon svg { width: 16px; height: 16px; }
+.cs-sidebar { min-height: 0; overflow: auto; padding: 8px; }
+.cs-nav { display: grid; gap: 4px; }
+.cs-nav a {
+  display: flex; align-items: center; gap: 10px; min-height: var(--control);
+  padding: 6px 10px; border-radius: 10px; font-weight: 500;
+}
+.cs-nav a:hover, .cs-icon:hover, .cs-user:hover { background: var(--border); }
+.cs-nav a[aria-current=page] { color: var(--primary); background: var(--accent); font-weight: 600; }
+.cs-group { padding: 16px 10px 6px; color: var(--muted-foreground); font-size: 12px; }
+.cs-divider { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 12px; }
+.cs-collapsed .cs-sidebar { padding: 8px 4px; }
+.cs-collapsed .cs-nav a { justify-content: center; padding-inline: 0; }
+.cs-tip { background: var(--foreground); color: var(--background); border-radius: 7px; font-size: 12px; padding: 5px 9px; }
+.cs-main {
+  min-width: 0; min-height: 0; overflow: auto; padding: 20px 16px 16px; margin: 0 8px 8px 0;
+  background: var(--card); border-radius: calc(var(--radius) * 1.4); box-shadow: var(--panel-shadow);
+}
+.cs-main:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.cs-main h1 { font-size: 18px; font-weight: 650; }
 .cs-main .account { background: var(--card); }
 .cs-main .account:hover { background: var(--accent); }
-.mapping-icon { color: light-dark(#08765f, #77ddc2); }
-.cs-group { padding: 14px 12px 5px; color: var(--muted-foreground); font-size: 12px; }
-.cs-collapsed .cs-sidebar { width: 72px; }
-.cs-collapsed .cs-sidebar .cs-brand strong { display: none; }
-.cs-collapsed .cs-nav a { justify-content: center; }
-.cs-body { flex: 1; min-width: 0; }
-.cs-top, .cs-login { display: flex; align-items: center; gap: 12px; padding: 12px 24px; background: var(--card); border-bottom: 1px solid var(--border); min-height: 64px; }
-.cs-login .cs-icon { margin-left: auto; }
-.cs-crumb { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; color: var(--muted-foreground); }
-.cs-crumb strong { color: var(--foreground); }
-.cs-icon, .cs-user { display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: 9px; min-width: 36px; min-height: 36px; }
-.cs-icon { border: 1px solid var(--border); }
-.cs-user { gap: 8px; padding: 3px 8px; }
-.cs-user .role-icon { width: 30px; height: 30px; border-radius: 8px; }
-.cs-main { width: 100%; min-width: 0; padding: 28px clamp(16px,3vw,48px); }
+.cs-menu a:hover, .cs-menu [data-highlighted] { background: var(--muted); }
 .cs-menu, .cs-drawer { background: var(--card); color: var(--foreground); border: 1px solid var(--border); box-shadow: 0 8px 32px #0002; }
 .cs-menu { border-radius: 12px; padding: 5px; min-width: 160px; z-index: 20; }
 .cs-menu [role=menuitem] { padding: 9px 12px; border-radius: 7px; display: block; cursor: pointer; }
@@ -35,7 +61,9 @@
 .cs-drawer { position: fixed; inset: 0 auto 0 0; width: min(280px, 90vw); padding: 20px; z-index: 31; display: flex; flex-direction: column; gap: 16px; }
 .cs-close { margin-top: auto; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
 @media (max-width: 760px) {
-  .cs-sidebar, .cs-desktop { display: none; }
+  .cs-layout { display: block; height: auto; min-height: 100dvh; }
+  .cs-top { background: var(--card); border-bottom: 1px solid var(--border); }
+  .cs-top .cs-brand, .cs-crumb::before, .cs-sidebar, .cs-desktop { display: none; }
   .cs-mobile { display: inline-flex; }
   .cs-nav a, .cs-menu [role=menuitem] { min-height: 44px; }
   .cs-top, .cs-login { padding: 10px 12px; gap: 8px; }

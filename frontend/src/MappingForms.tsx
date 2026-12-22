@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { Dialog } from '@base-ui/react/dialog';
 import { Button } from '@base-ui/react/button';
 import { AdminDialog } from './AdminDialog';
 import type { components } from './api';
@@ -31,6 +32,7 @@ export function MappingDialog({
   error: string;
 }) {
   const [target, setTarget] = useState<Account | ''>('');
+  const [externalEntered, setExternalEntered] = useState(false);
   const { mode } = selection;
   const current = selection.mode === 'bind' ? undefined : selection.mapping;
   const unbind = mode === 'unbind';
@@ -49,7 +51,7 @@ export function MappingDialog({
   }
 
   return (
-    <AdminDialog title={titles[mode]} busy={busy} cancel={cancel}
+    <AdminDialog title={titles[mode]} busy={busy} cancel={cancel} drawer={!unbind} dirty={Boolean(target) || externalEntered}
       description={unbind ? '解绑后，该飞书用户将无法再通过此实例以当前员工身份访问。'
         : '将此实例下的飞书用户关联到内部员工，不改变员工权限。'}>
       <dl className="mapping-summary">
@@ -63,6 +65,7 @@ export function MappingDialog({
       <form onSubmit={submit} autoComplete="off">
         {mode === 'bind' && <label className="channel-field">飞书 open_id
           <input required name="external_id" pattern="\S+" title="请输入不含空格的飞书 open_id"
+            onChange={event => setExternalEntered(Boolean(event.target.value))}
             placeholder="输入已核实的 open_id" autoComplete="off" spellCheck={false} disabled={busy} />
         </label>}
         {!unbind && <label className="channel-field">{current ? '目标员工' : '内部员工'}
@@ -75,7 +78,7 @@ export function MappingDialog({
         </label>}
         {error && <p className="mt-4" role="alert">{error}</p>}
         <div className="admin-footer">
-          <Button type="button" className="action" disabled={busy} onClick={cancel}>取消</Button>
+          <Dialog.Close className="action" disabled={busy}>取消</Dialog.Close>
           <Button type="submit" className={unbind ? 'action mapping-danger' : 'action primary'}
             disabled={busy || (!unbind && !target)}>
             {busy ? '提交中…' : actions[mode]}

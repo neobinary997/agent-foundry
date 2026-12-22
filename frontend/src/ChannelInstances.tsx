@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef, type ComponentProps } from 'react';
 import { Link, useSearch } from '@tanstack/react-router';
+import { Dialog } from '@base-ui/react/dialog';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { Add01Icon } from '@hugeicons/core-free-icons';
+import { ListLoading } from './ListControls';
 import { Button } from '@base-ui/react/button';
 import { AdminDialog } from './AdminDialog';
 import createClient from 'openapi-fetch';
@@ -26,10 +30,17 @@ const effects = {
 
 export function ChannelInstances({ refreshSession }: Refresh) {
   const { instance_id } = useSearch({ from: '/channel-instances' });
-  return <InstancePage key={instance_id} id={instance_id} refreshSession={refreshSession} />;
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('');
+  const [cards, setCards] = useState(false);
+  const position = useRef<{ top: number; id?: string }>({ top: 0 });
+  return <InstancePage key={instance_id} id={instance_id} refreshSession={refreshSession}
+    listState={{ search, setSearch, status, setStatus, cards, setCards, position }} />;
 }
 
-function InstancePage({ id, refreshSession }: Refresh & { id?: string }) {
+function InstancePage({ id, refreshSession, listState }: Refresh & {
+  id?: string; listState: ComponentProps<typeof InstanceList>['listState'];
+}) {
   const [catalog, setCatalog] = useState<Schema['InstanceCatalog']>();
   const [review, setReview] = useState<Schema['TargetReview']>();
   const [reviewError, setReviewError] = useState('');
@@ -51,7 +62,7 @@ function InstancePage({ id, refreshSession }: Refresh & { id?: string }) {
     try {
       const result = await client.POST('/api/channel-instances/target', { body: { instance_id }, signal });
       if (signal.aborted) return;
-      if (result.response.status === 401) return refreshSession('current');
+      if (result.response.status === 401) { setCatalog(undefined); return refreshSession('current'); }
       if (result.error) {
         setReview(undefined);
         setReviewError(formatError(result.error));
@@ -73,9 +84,9 @@ function InstancePage({ id, refreshSession }: Refresh & { id?: string }) {
     try {
       const result = await client.GET('/api/channel-instances', { signal });
       if (signal.aborted) return;
-      if (result.response.status === 401) return refreshSession('current');
+      if (result.response.status === 401) { setCatalog(undefined); return refreshSession('current'); }
       if (result.error) {
-        setCatalog(undefined);
+        if (result.response.status === 403) setCatalog(undefined);
         setFeedback({ failed: true, message: formatError(result.error) });
       } else {
         setCatalog(result.data);
@@ -121,7 +132,7 @@ function InstancePage({ id, refreshSession }: Refresh & { id?: string }) {
     try {
       const result = await request();
       if (signal.aborted) return;
-      if (result.response.status === 401) return refreshSession('current');
+      if (result.response.status === 401) { setCatalog(undefined); return refreshSession('current'); }
       if (result.response.status === 403) {
         setModal(undefined);
         setCatalog(undefined);
@@ -217,14 +228,16 @@ function InstancePage({ id, refreshSession }: Refresh & { id?: string }) {
   const edit = (entry: Item) => open({ kind: 'form', item: entry });
   const cancel = () => open();
   return (
-    <>
-      <h1>{id === undefined ? '渠道实例' : '实例详情'}</h1>
-      {!catalog && busy && <p role="status" className="mt-5">正在读取渠道实例…</p>}
+    <section className="console-page iv-page">
+      <div className="page-heading"><h1>{id === undefined ? '渠道实例' : '实例详情'}</h1>
+        {id === undefined && catalog && <Button className="action primary" disabled={busy} onClick={() => open({ kind: 'form' })}><HugeiconsIcon icon={Add01Icon} size={16} />新增实例</Button>}
+      </div>
+      {!catalog && busy && <ListLoading>正在读取渠道实例…</ListLoading>}
       {feedback && !modal && (feedback.failed && !catalog
         ? <RequestError message={feedback.message} retry={() => void refresh()} />
         : <p className="channel-note" role={feedback.failed ? 'alert' : 'status'}>{feedback.message}</p>)}
       {catalog && (id === undefined
-        ? <InstanceList items={catalog.instances} busy={busy} create={() => open({ kind: 'form' })}
+        ? <InstanceList items={catalog.instances} busy={busy} listState={listState}
             edit={edit} refresh={() => void refresh()} />
         : item
           ? <>
@@ -248,13 +261,13 @@ function InstancePage({ id, refreshSession }: Refresh & { id?: string }) {
           <p className="mt-3 wrap-anywhere">{modal.item.name} · <code>{modal.item.application_id}</code></p>
           {feedback && <p role="alert" className="mt-4">{feedback.message}</p>}
           <div className="admin-footer">
-            <Button className="action" disabled={busy} onClick={cancel}>取消</Button>
-            <Button className="action primary" disabled={busy} onClick={confirm}>
+            <Dialog.Close className="action" disabled={busy}>取消</Dialog.Close>
+            <Button className={modal.action === 'disable' ? 'action mapping-danger' : 'action primary'} disabled={busy} onClick={confirm}>
               确认{titles[modal.action]}
             </Button>
           </div>
         </AdminDialog>}
-    </>
+    </section>
   );
 }
 

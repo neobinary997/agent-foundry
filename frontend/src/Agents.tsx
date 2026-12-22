@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Dialog } from '@base-ui/react/dialog';
 import { Button } from '@base-ui/react/button';
-import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import { Link, useBlocker, useNavigate, useSearch } from '@tanstack/react-router';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Add01Icon, Refresh01Icon, Search01Icon } from '@hugeicons/core-free-icons';
+import { Add01Icon, ArrowLeft01Icon, PlayCircleIcon, Search01Icon } from '@hugeicons/core-free-icons';
 import createClient from 'openapi-fetch';
 import type { components, paths } from './api';
 import type { Account } from './session';
-import { AdminDialog } from './AdminDialog';
+import { ListLoading, RefreshButton } from './ListControls';
+import { AdminDialog, DiscardDialog } from './AdminDialog';
 import { RequestError } from './RequestError';
+import { AgentTable, type ListPosition } from './AgentTable';
 import { AgentGrants } from './AgentGrants';
 import { AgentDebug } from './AgentDebug';
 import { useDebugAccess } from './DebugAccess';
@@ -29,7 +32,7 @@ export function Agents(props: { account: Account; refreshSession: (action: 'curr
 }
 
 function AgentWorkspace({ account, refreshSession }: { account: Account; refreshSession: (action: 'current') => void }) {
-  const [debug, setDebug] = useState<{ agent: Schema['AgentSummary']; version?: number }>();
+  const [debug, setDebug] = useState<Schema['AgentSummary']>();
   const search = useSearch({ from: '/agents' });
   const navigate = useNavigate();
   const active = useRef(true);
@@ -37,6 +40,10 @@ function AgentWorkspace({ account, refreshSession }: { account: Account; refresh
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [query, setQuery] = useState('');
+  const [loading, setLoading] = useState(true);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const position = useRef<ListPosition>({ top: 0 });
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -44,18 +51,20 @@ function AgentWorkspace({ account, refreshSession }: { account: Account; refresh
 
   useEffect(() => {
     active.current = true;
-    let current = true;
-    void client.GET('/api/agents').then(result => {
-      if (!current) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void client.GET('/api/agents', { signal }).then(result => {
+      if (signal.aborted) return;
       if (result.response.status === 401) refreshSession('current');
       if (result.response.status === 403 || result.response.status === 401) setCatalog(undefined);
       if (result.error) setError(message(result.error));
       else setCatalog(result.data);
-    }).catch(() => { if (current) setError('无法连接开发后台。'); });
-    return () => { current = false; active.current = false; };
+    }).catch(() => { if (!signal.aborted) setError('无法连接开发后台。'); })
+      .finally(() => { if (!signal.aborted) setLoading(false); });
+    return () => { controller.abort(); active.current = false; };
   }, [attempt, refreshSession]);
 
-  function reload() { setError(''); setAttempt(n => n + 1); }
+  function reload() { setLoading(true); setError(''); setAttempt(n => n + 1); }
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -68,67 +77,65 @@ function AgentWorkspace({ account, refreshSession }: { account: Account; refresh
       if (result.error) setCreateError(message(result.error));
       else {
         setCreating(false); setName(''); reload();
-        await navigate({ to: '/agents', search: { agent_id: result.data.agent_id, version: 1 } });
+        await navigate({ to: '/agents', search: { agent_id: result.data.agent_id, version: 1 }, ignoreBlocker: true });
       }
     } catch { if (active.current) setCreateError('无法连接开发后台，请刷新列表核对结果。'); }
     finally { if (active.current) setBusy(false); }
   }
 
-  if (Object.hasOwn(search, 'agent_id') || Object.hasOwn(search, 'version')) {
+  const detail = Object.hasOwn(search, 'agent_id') || Object.hasOwn(search, 'version');
+  useEffect(() => {
+    if (detail) { setDebug(undefined); setCreating(false); }
+  }, [detail]);
+
+  if (detail) {
     if (!search.agent_id || !Number.isSafeInteger(search.version) || !search.version || search.version < 1) {
       return <section className="agents-page">
         <p role="alert">草稿地址无效，请从 Agent 列表选择版本。</p>
         <Link className="action w-fit" to="/agents" search={{}}>返回 Agent 列表</Link>
       </section>;
     }
-    return <><DraftEditor key={`${search.agent_id}:${search.version}`} agentId={search.agent_id}
-      version={search.version} account={account} refreshSession={refreshSession} updated={reload}
-      openDebug={(agent, version) => setDebug({ agent, version })} />
-      {debug && <AgentDebug agent={debug.agent} initialVersion={debug.version} refreshSession={refreshSession} close={() => setDebug(undefined)} />}
-    </>;
+    return <DraftEditor key={`${search.agent_id}:${search.version}`} agentId={search.agent_id}
+      version={search.version} account={account} refreshSession={refreshSession} updated={reload} />;
   }
 
+  const term = query.trim().toLowerCase();
   const filtered = catalog?.agents.filter(agent =>
-    [agent.name, agent.agent_id].some(value => value.toLowerCase().includes(query.trim().toLowerCase()))) ?? [];
-  return <section className="agents-page">
-    <h1>Agent 管理</h1>
-    <div className="agents-toolbar">
+    [agent.name, agent.agent_id].some(value => value.toLowerCase().includes(term))) ?? [];
+  function filter(value: string) {
+    position.current = { top: 0 };
+    setQuery(value);
+  }
+  return <section className="console-page">
+    <div className="page-heading">
+      <h1>Agent 管理</h1>
       <Button className="action primary" onClick={() => { setCreating(true); setCreateError(''); }}>
         <HugeiconsIcon icon={Add01Icon} size={16} />新增 Agent
       </Button>
-      <div className="agents-filters">
-        <label className="agents-search"><HugeiconsIcon icon={Search01Icon} size={16} />
-          <input type="search" aria-label="搜索 Agent" placeholder="搜索名称或 ID" value={query} onChange={e => setQuery(e.target.value)} />
-        </label>
-        <Button className="action" onClick={reload}><HugeiconsIcon icon={Refresh01Icon} size={16} />刷新</Button>
-      </div>
     </div>
-    {error && <RequestError message={error} retry={reload} />}
-    {!catalog && !error && <p role="status">正在读取 Agent…</p>}
-    {catalog && <div className="agents-table">
-      <div className="agents-table-head"><span>Agent</span><span>草稿版本</span><span>操作</span></div>
-      {filtered.map(agent => <div className="agents-row" key={agent.agent_id}>
-        <div><strong>{agent.name}</strong><small>{agent.agent_id}</small></div>
-        <span>{agent.versions.length} 个版本</span>
-        <div className="agents-row-actions">
-          {!!agent.versions.length && <Link className="action" to="/agents"
-            search={{ agent_id: agent.agent_id, version: Math.max(...agent.versions) }}>编辑草稿</Link>}
-          {agent.versions.length > 0 &&
-            <Button className="action" onClick={() => setDebug({ agent })}>试调</Button>}
-        </div>
-      </div>)}
-      {!filtered.length && <p className="agents-empty">{query ? '没有符合搜索条件的 Agent。' : '暂无 Agent。点击新增开始创建。'}</p>}
-    </div>}
-    {debug && <AgentDebug agent={debug.agent} initialVersion={debug.version} refreshSession={refreshSession} close={() => setDebug(undefined)} />}
-    {creating && <AdminDialog title="新增 Agent" description="创建后可编辑第一个草稿版本。" busy={busy}
-      cancel={() => setCreating(false)}>
+    <div className="list-tools">
+      <label className="list-search"><HugeiconsIcon icon={Search01Icon} size={16} />
+        <input ref={searchInput} type="search" aria-label="搜索 Agent" placeholder="搜索名称或 ID"
+          value={query} onChange={e => filter(e.target.value)} />
+      </label>
+      <RefreshButton busy={loading} refresh={reload} />
+    </div>
+    {error && <RequestError message={catalog ? '刷新失败，仍显示上次结果。' + error : error} retry={reload} />}
+    <div className="agents-results" aria-busy={loading}>
+      {!catalog && !error && <ListLoading>正在读取 Agent…</ListLoading>}
+      {catalog && <AgentTable key={term} manage agents={filtered} position={position} debug={setDebug}
+        clearSearch={term ? () => { filter(''); searchInput.current?.focus(); } : undefined} />}
+    </div>
+    {debug && <AgentDebug agent={debug} refreshSession={refreshSession} close={() => setDebug(undefined)} />}
+    {creating && <AdminDialog title="新增 Agent" initialFocus={nameInput} dirty={!!name.trim()} description="创建后可编辑第一个草稿版本。" busy={busy}
+      cancel={() => { setName(''); setCreating(false); }}>
       <form onSubmit={create}>
         <label className="channel-field">Agent 名称
-          <input required value={name} disabled={busy} onChange={e => setName(e.target.value)} />
+          <input ref={nameInput} required value={name} disabled={busy} onChange={e => setName(e.target.value)} />
         </label>
         {createError && <p role="alert">{createError}</p>}
         <div className="admin-footer">
-          <Button type="button" className="action" disabled={busy} onClick={() => setCreating(false)}>取消</Button>
+          <Dialog.Close className="action" disabled={busy}>取消</Dialog.Close>
           <Button type="submit" className="action primary" disabled={busy || !name.trim()}>{busy ? '创建中…' : '创建'}</Button>
         </div>
       </form>
@@ -136,13 +143,13 @@ function AgentWorkspace({ account, refreshSession }: { account: Account; refresh
   </section>;
 }
 
-function DraftEditor({ agentId, version, account, refreshSession, updated, openDebug }: {
-  openDebug: (agent: Schema['AgentSummary'], version: number) => void;
+function DraftEditor({ agentId, version, account, refreshSession, updated }: {
   agentId: string; version: number; account: Account; refreshSession: (action: 'current') => void; updated: () => void;
 }) {
   const navigate = useNavigate();
   const active = useRef(true);
   const [draft, setDraft] = useState<DraftResult>();
+  const [debugging, setDebugging] = useState(false);
   const [instructions, setInstructions] = useState('');
   const [engine, setEngine] = useState('');
   const [resource, setResource] = useState('');
@@ -181,6 +188,14 @@ function DraftEditor({ agentId, version, account, refreshSession, updated, openD
   const revisions = compatible.filter(model => model.resource_id === resource);
   const bindingValid = !resource || (revision !== null && revisions.some(model => model.revision === revision));
 
+  const dirty = !!draft && !readonly && (
+    instructions !== (draft.instructions ?? '') || engine !== (draft.engine ?? '') ||
+    resource !== (draft.binding?.resource_id ?? '') || revision !== (draft.binding?.revision ?? null)
+  );
+  const blocker = useBlocker({
+    shouldBlockFn: () => dirty, enableBeforeUnload: dirty, withResolver: true,
+  });
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || readonly || !draft || !bindingValid) return;
@@ -197,21 +212,25 @@ function DraftEditor({ agentId, version, account, refreshSession, updated, openD
       } else if (result.error) setSaveError(message(result.error));
       else {
         updated();
-        await navigate({ to: '/agents', search: { agent_id: agentId, version: result.data.version }, replace: true });
+        await navigate({ to: '/agents', search: { agent_id: agentId, version: result.data.version }, replace: true, ignoreBlocker: true });
       }
     } catch { if (active.current) setSaveError('无法连接开发后台，请刷新核对草稿版本。'); }
     finally { if (active.current) setBusy(false); }
   }
 
   return <section className="agents-page">
-    <div className="agents-toolbar">
-      <h1>草稿详情</h1>
-      <Link className="action w-fit" to="/agents" search={{}}>返回 Agent 列表</Link>
+    <div className="page-heading">
+      <div className="agents-heading"><h1>草稿详情</h1>
+        {dirty && <span className="agents-unsaved">未保存</span>}
+      </div>
+      <Link className="action" to="/agents" search={{}}>
+        <HugeiconsIcon icon={ArrowLeft01Icon} size={16} />返回 Agent 列表
+      </Link>
     </div>
     {error && <RequestError message={error} retry={reload} />}
     {!draft && !error && <p role="status">正在读取草稿…</p>}
     {draft && <>
-      <div className="agents-detail-title"><div><h2>{draft.agent.name}</h2><small>{agentId}</small></div>
+      <div className="agents-detail-title"><div><h2>{draft.agent.name}</h2><code>{agentId}</code></div>
         <div className="agents-version-controls">
         <label className="channel-field">草稿版本
           <select value={version} disabled={busy} onChange={e => void navigate({ to: '/agents',
@@ -219,7 +238,7 @@ function DraftEditor({ agentId, version, account, refreshSession, updated, openD
             {draft.agent.versions.map(v => <option key={v} value={v}>版本 {v}{v === latest ? ' · 最新' : ''}</option>)}
           </select>
         </label>
-        <Button className="action" disabled={busy} onClick={() => openDebug(draft.agent, version)}>试调已保存版本</Button>
+        <Button className="action" disabled={busy} onClick={() => setDebugging(true)}><HugeiconsIcon icon={PlayCircleIcon} size={16} />试调已保存版本</Button>
         </div>
       </div>
       {readonly && <p className="channel-note">历史版本为只读。</p>}
@@ -262,6 +281,9 @@ function DraftEditor({ agentId, version, account, refreshSession, updated, openD
         </div>}
         {saveError && <p role="alert">{saveError}</p>}
       </form>
+      {debugging && <AgentDebug agent={draft.agent} initialVersion={version} draftDirty={dirty}
+        refreshSession={refreshSession} close={() => setDebugging(false)} />}
+      {blocker.status === 'blocked' && <DiscardDialog resume={blocker.reset} discard={blocker.proceed} />}
       {account === 'admin' && <AgentGrants agentId={agentId} refreshSession={refreshSession} />}
     </>}
   </section>;
@@ -270,21 +292,13 @@ function DraftEditor({ agentId, version, account, refreshSession, updated, openD
 function DebugWorkspace({ refreshSession }: { refreshSession: (action: 'current') => void }) {
   const { agents, error, loading, retry } = useDebugAccess();
   const [debug, setDebug] = useState<Schema['AgentSummary']>();
-  return <section className="agents-page">
-    <div className="agents-toolbar"><h1>Agent 试调</h1>
-      <Button className="action" onClick={() => { setDebug(undefined); retry(); }}>刷新</Button>
+  return <section className="console-page">
+    <div className="page-heading"><h1>Agent 试调</h1>
+      <RefreshButton busy={loading} refresh={retry} />
     </div>
     {error && <RequestError message={error} retry={retry} />}
     {loading && <p role="status">正在读取授权列表…</p>}
-    {!loading && !error && <div className="agents-table">
-      <div className="agents-table-head"><span>Agent</span><span>已授权版本</span><span>操作</span></div>
-      {agents.map(agent => <div className="agents-row" key={agent.agent_id}>
-        <div><strong>{agent.name}</strong><small>{agent.agent_id}</small></div>
-        <span>{agent.versions.length} 个版本</span>
-        <Button className="action" disabled={!agent.versions.length} onClick={() => setDebug(agent)}>试调</Button>
-      </div>)}
-      {!agents.length && <p className="agents-empty">暂无获准试调的 Agent。</p>}
-    </div>}
+    {!loading && !error && <AgentTable agents={agents} debug={setDebug} />}
     {debug && <AgentDebug agent={debug} refreshSession={refreshSession} close={() => setDebug(undefined)} />}
   </section>;
 }

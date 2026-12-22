@@ -1,21 +1,17 @@
-.mapping-list { container-type: inline-size; margin-top: 12px; }
-.mapping-list-head, .mapping-list-row { display: grid; grid-template-columns: minmax(0,1.15fr) minmax(0,1fr) 126px; align-items: center; gap: 12px; }
-.mapping-list-head { padding: 9px 10px; color: var(--muted-foreground); background: var(--muted); border-radius: 8px; font-size: 12px; }
-.mapping-list ul { list-style: none; margin: 0; padding: 0; }
-.mapping-list-row { padding: 12px 10px; border-bottom: 1px solid var(--border); }
-.mapping-list-row > div { min-width: 0; overflow-wrap: anywhere; }
-.mapping-list-row small { display: block; color: var(--muted-foreground); font-size: 12px; }
-.mapping-list-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
-.mapping-list-head span:last-child { text-align: right; }
-.mapping-list-label { display: none; }
-.mapping-list-actions .action:last-child { color: light-dark(#a12525, #ffa7a7); }
-.mapping-list-row:last-child { border: 0; }
-.mapping-empty { padding: 16px 0; font-size: 13px; color: var(--muted-foreground); }
-@container (max-width: 510px) {
-  .mapping-list-head { display: none; }
-  .mapping-list-row { grid-template-columns: minmax(0,1fr); gap: 8px; padding: 12px 0; }
-  .mapping-list-label { display: block; font-size: 12px; color: var(--muted-foreground); }
-  .mapping-list-row small { display: inline; margin-left: 8px; }
-  .mapping-list-actions { justify-content: flex-start; }
-  .mapping-list-actions .action { min-height: 44px; min-width: 56px; }
-}
+.mapping-table table { width: 100%; }
+.mapping-table th, .mapping-table td { overflow-wrap: anywhere; }
+.mapping-table tbody th { font-weight: 500; text-align: left; }
+.mapping-table td small { display: block; color: var(--muted-foreground); }
+.mapping-tools, .mapping-context { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.mapping-tools { flex: none; }
+.mapping-context { flex: 1; min-width: 0; }
+.mapping-context .channel-field { display: flex; align-items: center; white-space: nowrap; margin: 0; gap: 10px; }
+.mapping-context select { max-width: 300px; font-weight: 400; }
+.mapping-context .channel-meta { margin: 0; gap: 8px 20px; flex-basis: 340px; }
+.mapping-context .channel-meta > div { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mapping-context dt { margin: 0; white-space: nowrap; }
+.mapping-summary { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; margin-bottom: 18px; overflow-wrap: anywhere; }
+.mapping-summary dt { color: var(--muted-foreground); }
+.mapping-summary dd { margin: 0; }
+.mapping-panel { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; }
+.mapping-panel .mapping-table { min-height: 0; }

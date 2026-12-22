@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Dialog } from '@base-ui/react/dialog';
 import { Button } from '@base-ui/react/button';
 import createClient from 'openapi-fetch';
 import type { components, paths } from './api';
@@ -7,13 +8,14 @@ import { AdminDialog } from './AdminDialog';
 type Schema = components['schemas'];
 const client = createClient<paths>();
 
-export function AgentDebug({ agent, initialVersion, refreshSession, close }: {
-  agent: Schema['AgentSummary']; initialVersion?: number;
+export function AgentDebug({ agent, initialVersion, refreshSession, close, draftDirty }: {
+  agent: Schema['AgentSummary']; initialVersion?: number; draftDirty?: boolean;
   refreshSession: (action: 'current') => void; close: () => void;
 }) {
   const [version, setVersion] = useState(initialVersion ?? Math.max(...agent.versions));
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLTextAreaElement>(null);
   const pending = useRef(false);
   const active = useRef(true);
   const [error, setError] = useState('');
@@ -44,7 +46,8 @@ export function AgentDebug({ agent, initialVersion, refreshSession, close }: {
     }
   }
 
-  return <AdminDialog title="试调 Agent" description={agent.name} busy={busy} cancel={close}>
+  return <AdminDialog title="试调 Agent" dirty={!!message.trim() && !response} navigationGuarded={draftDirty}
+    initialFocus={input} description={agent.name} busy={busy} cancel={close}>
     <form className="agent-debug-form" onSubmit={send}>
       <label className="channel-field">已保存版本
         <select value={version} disabled={busy} onChange={e => {
@@ -54,7 +57,7 @@ export function AgentDebug({ agent, initialVersion, refreshSession, close }: {
         </select>
       </label>
       <label className="channel-field">消息
-        <textarea rows={4} required value={message} disabled={busy}
+        <textarea ref={input} rows={4} required value={message} disabled={busy}
           onChange={e => { setMessage(e.target.value); setResponse(undefined); setError(''); }} placeholder="输入要发送的消息" />
       </label>
       <p className="text-sm text-muted-foreground">每次发送都会新建一个会话。</p>
@@ -70,7 +73,7 @@ export function AgentDebug({ agent, initialVersion, refreshSession, close }: {
         </dl>
       </div>}
       <div className="admin-footer">
-        <Button type="button" className="action" disabled={busy} onClick={close}>关闭</Button>
+        <Dialog.Close className="action" disabled={busy}>关闭</Dialog.Close>
         <Button type="submit" className="action primary" disabled={busy || !message.trim()}>{busy ? '执行中…' : '发送'}</Button>
       </div>
     </form>

@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
+import { Dialog } from '@base-ui/react/dialog';
 import { Button } from '@base-ui/react/button';
 import { AdminDialog } from './AdminDialog';
 import type { components } from './api';
@@ -23,8 +24,13 @@ export function InstanceDialog({ types, item, busy, error, save, cancel }: {
   const initial = types.length === 1 ? types[0] : undefined;
   const [channel, setChannel] = useState(item?.channel ?? initial?.channel ?? '');
   const [method, setMethod] = useState(item?.method ?? initial?.methods[0] ?? '');
+  const nameInput = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(item?.name ?? '');
   const [application, setApplication] = useState(item?.application_id ?? '');
+  const [credentialsDirty, setCredentialsDirty] = useState(false);
+  const [clearedFields, setClearedFields] = useState<string[]>([]);
+  const dirty = credentialsDirty || name !== (item?.name ?? '') || application !== (item?.application_id ?? '') ||
+    channel !== (item?.channel ?? initial?.channel ?? '') || method !== (item?.method ?? initial?.methods[0] ?? '');
   const type = types.find(entry => entry.channel === channel);
 
   function chooseChannel(value: string) {
@@ -32,6 +38,12 @@ export function InstanceDialog({ types, item, busy, error, save, cancel }: {
     setChannel(value);
     setMethod(next?.methods[0] ?? '');
     setApplication('');
+    setCredentialsDirty(false);
+    setClearedFields([]);
+  }
+
+  function trackCredentials(form: HTMLFormElement) {
+    setCredentialsDirty(Array.from(form.querySelectorAll<HTMLInputElement>('input[name]')).some(input => !!input.value));
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -45,9 +57,13 @@ export function InstanceDialog({ types, item, busy, error, save, cancel }: {
       const value = String(data.get(field.name) ?? '');
       if (value) credentials[field.name] = value;
     }
+    const cleared: string[] = [];
     for (const input of form.querySelectorAll<HTMLInputElement>('input[data-sensitive="true"]')) {
+      if (input.value) cleared.push(input.name);
       input.value = '';
     }
+    setClearedFields(cleared);
+    trackCredentials(form);
     if (item) {
       save({ instance_id: item.instance_id, revision: item.revision, name: name.trim(), method, credentials });
     } else if (application.trim()) {
@@ -56,9 +72,9 @@ export function InstanceDialog({ types, item, busy, error, save, cancel }: {
   }
 
   return (
-    <AdminDialog title={item ? '编辑实例' : '新增实例'} busy={busy} cancel={cancel}
+    <AdminDialog initialFocus={initial || item ? nameInput : undefined} drawer dirty={dirty} title={item ? '编辑实例' : '新增实例'} busy={busy} cancel={cancel}
       description={item ? '渠道类型和 App ID 不可修改。' : '新增的实例默认停用，绑定目标后可启用。'}>
-      <form onSubmit={submit} autoComplete="off">
+      <form onSubmit={submit} autoComplete="off" onInput={event => trackCredentials(event.currentTarget)}>
         <fieldset disabled={busy} className="min-w-0">
           <label className="channel-field">渠道类型
             <select required disabled={!!item} value={channel} onChange={event => chooseChannel(event.target.value)}>
@@ -67,7 +83,7 @@ export function InstanceDialog({ types, item, busy, error, save, cancel }: {
             </select>
           </label>
           <label className="channel-field">实例名称
-            <input required value={name} onChange={event => setName(event.target.value)} />
+            <input ref={nameInput} required value={name} onChange={event => setName(event.target.value)} />
           </label>
           {type?.fields.map(field => field.name === 'application_id'
             ? <label key={field.name} className="channel-field">{field.label}
@@ -78,8 +94,11 @@ export function InstanceDialog({ types, item, busy, error, save, cancel }: {
                 <input name={field.name} type={field.sensitive ? 'password' : 'text'}
                   data-sensitive={field.sensitive ? 'true' : undefined}
                   autoComplete={field.sensitive ? 'new-password' : 'off'}
-                  required={!item} placeholder={item ? '留空保留原值' : undefined} />
-                {item && field.sensitive && <span className="text-sm text-muted-foreground">填写后将替换原凭据。</span>}
+                  required={!item || clearedFields.includes(field.name)}
+                  placeholder={item && !clearedFields.includes(field.name) ? '留空保留原值' : undefined} />
+                {clearedFields.includes(field.name) && !busy
+                  ? <span className="text-sm text-muted-foreground">出于安全考虑，已清空此项。重试前请重新输入。</span>
+                  : item && field.sensitive && <span className="text-sm text-muted-foreground">填写后将替换原凭据。</span>}
               </label>)}
           {type && <label className="channel-field">接入方式
             <select required value={method} onChange={event => setMethod(event.target.value)}>
@@ -89,7 +108,7 @@ export function InstanceDialog({ types, item, busy, error, save, cancel }: {
         </fieldset>
         {error && <p className="mt-4" role="alert">{error}</p>}
         <div className="admin-footer">
-          <Button type="button" className="action" disabled={busy} onClick={cancel}>取消</Button>
+          <Dialog.Close className="action" disabled={busy}>取消</Dialog.Close>
           <Button type="submit" className="action primary" disabled={busy || !type || !name.trim() || !method || !application.trim()}>
             {busy ? '保存中…' : '保存'}
           </Button>
