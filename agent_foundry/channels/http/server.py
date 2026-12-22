@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from agent_foundry.channels.identity import DenialReason, IdentityRejected
 
+from .passwords import load_hashes
 from .routes import WEB_CHANNEL, WebApplication, WebState, build_api
 from .schemas import Error
 
@@ -33,10 +34,17 @@ def _error(status: int, request_id: str) -> JSONResponse:
 
 
 def create_app(
-    host: WebApplication, static_dir: Path | None = None, *, application_id: str
+    host: WebApplication,
+    static_dir: Path | None = None,
+    *,
+    application_id: str,
+    dev_login: bool = False,
+    password_file: Path | None = None,
 ) -> FastAPI:
+    if dev_login and password_file is not None:
+        raise ValueError("密码配置与调试登录不能同时启用")
     api = build_api()
-    api.state.web = WebState(host, application_id)
+    api.state.web = WebState(host, application_id, dev_login, load_hashes(password_file))
 
     def deny(request: Request, status: int, reason: DenialReason) -> JSONResponse:
         request_id = request.state.request_id

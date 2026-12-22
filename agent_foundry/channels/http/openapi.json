@@ -8,7 +8,7 @@
   "paths": {
     "/api/session": {
       "get": {
-        "summary": "获取当前账号及可选的开发账号",
+        "summary": "获取当前身份和仅调试模式可选的账号",
         "operationId": "getSession",
         "responses": {
           "200": {
@@ -46,7 +46,7 @@
     },
     "/api/login": {
       "post": {
-        "summary": "选择开发账号并替换旧会话",
+        "summary": "校验账号密码或在调试模式选择账号，成功后替换旧会话",
         "operationId": "login",
         "requestBody": {
           "content": {
@@ -100,7 +100,7 @@
             }
           },
           "401": {
-            "description": "未登录或身份无效",
+            "description": "登录失败或身份无效",
             "content": {
               "application/json": {
                 "schema": {
@@ -942,6 +942,21 @@
         "properties": {
           "account": {
             "$ref": "#/components/schemas/Account"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024,
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password",
+            "description": "普通模式必填，调试选账号时省略"
           }
         },
         "additionalProperties": false,
@@ -1040,9 +1055,9 @@
             },
             "type": "array",
             "maxItems": 5,
-            "minItems": 5,
             "uniqueItems": true,
-            "title": "Accounts"
+            "title": "Accounts",
+            "description": "仅调试登录时提供可选账号，普通模式为空"
           }
         },
         "additionalProperties": false,

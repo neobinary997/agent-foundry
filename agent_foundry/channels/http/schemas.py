@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from agent_foundry.channels.mock_identity import DEVELOPMENT_ACCOUNTS, Account
 
@@ -11,6 +11,9 @@ class Payload(BaseModel):
 
 class Login(Payload):
     account: Account
+    password: SecretStr | None = Field(
+        default=None, max_length=1024, description="普通模式必填，调试选账号时省略"
+    )
 
 
 class Logout(Payload):
@@ -30,7 +33,7 @@ class Session(Traced):
     accounts: Annotated[
         tuple[Account, ...],
         Field(
-            min_length=len(DEVELOPMENT_ACCOUNTS),
+            description="仅调试登录时提供可选账号，普通模式为空",
             max_length=len(DEVELOPMENT_ACCOUNTS),
             json_schema_extra={"uniqueItems": True},
         ),

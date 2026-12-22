@@ -11,7 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 获取当前账号及可选的开发账号 */
+        /** 获取当前身份和仅调试模式可选的账号 */
         get: operations["getSession"];
         put?: never;
         post?: never;
@@ -30,7 +30,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 选择开发账号并替换旧会话 */
+        /** 校验账号密码或在调试模式选择账号，成功后替换旧会话 */
         post: operations["login"];
         delete?: never;
         options?: never;
@@ -237,6 +237,11 @@ export interface components {
         /** Login */
         Login: {
             account: components["schemas"]["Account"];
+            /**
+             * Password
+             * @description 普通模式必填，调试选账号时省略
+             */
+            password?: string | null;
         };
         /**
          * Logout
@@ -267,7 +272,10 @@ export interface components {
             /** Request Id */
             request_id: string;
             account: components["schemas"]["Account"] | null;
-            /** Accounts */
+            /**
+             * Accounts
+             * @description 仅调试登录时提供可选账号，普通模式为空
+             */
             accounts: components["schemas"]["Account"][];
         };
         /** Traced */
@@ -353,7 +361,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description 未登录或身份无效 */
+            /** @description 登录失败或身份无效 */
             401: {
                 headers: {
                     [name: string]: unknown;

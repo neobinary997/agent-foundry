@@ -8,6 +8,6 @@ const client = createClient<paths>();
 
 export const sessionApi = {
   current: () => client.GET('/api/session'),
-  login: (account: Account) => client.POST('/api/login', { body: { account } }),
+  login: (account: Account, password?: string) => client.POST('/api/login', { body: { account, password } }),
   logout: () => client.POST('/api/logout', { body: {} }),
 };

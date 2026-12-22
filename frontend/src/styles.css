@@ -50,12 +50,12 @@ button:active:not(:disabled) { transform: translateY(1px); }
   background: currentColor;
 }
 
-.theme, .action, .account, .skeleton {
+.action, .account {
   display: flex;
   align-items: center;
   border-radius: 12px;
 }
-.theme, .action {
+.action {
   justify-content: center;
   gap: 6px;
   min-height: 34px;
@@ -63,10 +63,20 @@ button:active:not(:disabled) { transform: translateY(1px); }
   padding: 4px 12px;
   font-weight: 500;
 }
-.theme { width: 36px; height: 36px; padding: 0; background: var(--card); }
-.theme:hover, .action:hover { background: var(--muted); }
+.action:hover { background: var(--muted); }
 .primary { background: var(--primary); color: var(--primary-foreground); border-color: transparent; }
 .primary:hover { background: color-mix(in oklch, var(--primary) 90%, black); }
+
+.login-input {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--input);
+  background: var(--background);
+  min-width: 0;
+}
+.login-input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.login-submit { min-height: 44px; margin-top: 4px; }
 
 .panel {
   padding: 32px;
@@ -76,14 +86,13 @@ button:active:not(:disabled) { transform: translateY(1px); }
   box-shadow: 0 4px 24px rgb(0 0 0 / 3%);
 }
 h1 { font-size: 22px; font-weight: 600; letter-spacing: -.025em; }
-.account, .skeleton {
+.account {
   min-height: 72px;
   gap: 12px;
   text-align: left;
   padding: 12px 16px;
   border: 1px solid var(--border);
 }
-.skeleton { background: var(--muted); }
 .account:hover:not(:disabled), .account:focus-visible {
   background: var(--accent);
   border-color: color-mix(in oklch, var(--ring) 45%, var(--border));
@@ -120,8 +129,7 @@ dd code { color: var(--foreground); font-size: 13px; }
   .description { font-size: 12px; }
 }
 @media (pointer: coarse), (max-width: 540px) {
-  .action, .theme { min-height: 44px; }
-  .theme { width: 44px; }
+  .action { min-height: 44px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .spinner { animation: spin 800ms linear infinite; }
@@ -131,22 +139,8 @@ dd code { color: var(--foreground); font-size: 13px; }
   button:active:not(:disabled) { transform: none; }
 }
 
-nav a {
-  display: inline-flex;
-  align-items: center;
-  padding: 6px 12px;
-  border-radius: 8px;
-  color: var(--muted-foreground);
-  transition: background-color 140ms;
-}
-nav a:hover { background: var(--muted); }
-nav a[data-status="active"] { color: var(--foreground); background: var(--accent); font-weight: 500; }
-nav a:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
-@media (pointer: coarse), (max-width: 540px) {
-  nav a { min-height: 44px; }
-}
+a:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
 
-.channel-eyebrow { font-size: 12px; font-weight: 600; color: var(--primary); margin-bottom: 4px; }
 .channel-description { color: var(--muted-foreground); font-size: 13px; margin: 5px 0; overflow-wrap: anywhere; }
 .channel-field { display: grid; gap: 6px; margin: 16px 0; font-weight: 500; min-width: 0; }
 .channel-field input, .channel-field select {

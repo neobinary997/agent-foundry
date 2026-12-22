@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@base-ui/react/button';
-import createClient from 'openapi-fetch';
+import createClient, { type Middleware } from 'openapi-fetch';
 import type { components, paths } from './api';
 
 type Schema = components['schemas'];
@@ -13,11 +13,26 @@ function errorMessage(error: { error: string; request_id: string }) {
   return `${error.error} · 请求 ID ${error.request_id}`;
 }
 
-export function Channels({ roles }: { roles: Roles }) {
+export function Channels({ roles, refreshSession }: {
+  roles: Roles; refreshSession: (action: 'current') => void;
+}) {
   const [directory, setDirectory] = useState<Schema['ChannelDirectory']>();
   const [instance, setInstance] = useState('');
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    const auth: Middleware = {
+      onResponse({ response }) {
+        if (active && response.status === 401) refreshSession('current');
+      },
+    };
+    client.use(auth);
+    return () => {
+      active = false;
+      client.eject(auth);
+    };
+  }, [refreshSession]);
   useEffect(() => {
     let active = true;
     void client.GET('/api/channels').then(result => {
@@ -32,7 +47,6 @@ export function Channels({ roles }: { roles: Roles }) {
   }, [attempt]);
   return (
     <div>
-      <p className="channel-eyebrow">渠道管理</p>
       <h1>员工映射</h1>
       <p className="channel-description">按渠道实例维护飞书用户与已有员工的对应关系。</p>
       {error && <div role="alert">{error} <Button className="action" onClick={() => {

@@ -27,6 +27,9 @@ def main() -> None:
     )
     parser.add_argument("--web", action="store_true", help="启动本机开发后台")
     parser.add_argument("--port", type=int, default=8765, help="开发后台端口")
+    login = parser.add_mutually_exclusive_group()
+    login.add_argument("--dev-login", action="store_true", help="仅在隔离开发环境允许免密选择账号")
+    login.add_argument("--password-file", type=Path, help="Web 账号密码哈希 JSON 文件")
     args = parser.parse_args()
     try:
         backend = StorageBackend(args.storage)
@@ -60,8 +63,18 @@ def main() -> None:
         if not (static_dir / "index.html").is_file():
             print("前端尚未构建，仅启动 API。可在 frontend/ 执行 bun run dev。", flush=True)
         with suppress(KeyboardInterrupt):
+            try:
+                web = create_app(
+                    app,
+                    static_dir,
+                    application_id=application_id,
+                    dev_login=args.dev_login,
+                    password_file=args.password_file,
+                )
+            except ValueError as exc:
+                parser.error(str(exc))
             uvicorn.run(
-                create_app(app, static_dir, application_id=application_id),
+                web,
                 host="127.0.0.1",
                 port=args.port,
                 access_log=False,

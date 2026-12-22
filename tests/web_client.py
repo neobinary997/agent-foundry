@@ -26,6 +26,8 @@ class WebHttpCase(unittest.TestCase):
 
     application_id = "test-console"
     channel_key: bytes | None = None
+    dev_login = True
+    password_file: Path | None = None
 
     def identity_source(self) -> IdentitySource[object]:
         return MockIdentitySource(
@@ -43,7 +45,13 @@ class WebHttpCase(unittest.TestCase):
             identity_source=self.identity_source(),
             channel_key=self.channel_key,
         )
-        api = create_app(self.app, Path(self.directory.name), application_id=self.application_id)
+        api = create_app(
+            self.app,
+            Path(self.directory.name),
+            application_id=self.application_id,
+            dev_login=self.dev_login,
+            password_file=self.password_file,
+        )
         self.server = uvicorn.Server(
             uvicorn.Config(api, access_log=False, log_config=None, proxy_headers=False)
         )

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Annotated, Protocol
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.security import APIKeyCookie
 
 from agent_foundry.channels.identity import (
@@ -18,6 +19,7 @@ from agent_foundry.channels.identity import (
 from agent_foundry.channels.mock_identity import DEVELOPMENT_ACCOUNTS, Account
 from agent_foundry.framework.authorization import CallContext, PrincipalKind
 
+from .passwords import verify_password
 from .schemas import (
     BindEmployee,
     ChannelDirectory,
@@ -94,9 +96,18 @@ class WebApplication(ChannelHost, Protocol):
 class WebState:
     host: WebApplication
     application_id: str
+    dev_login: bool
+    hashes: dict[Account, str] = field(repr=False)
     sessions: dict[str, Account] = field(default_factory=dict)
 
     _mapping_key: bytes = field(default_factory=lambda: secrets.token_bytes(32), repr=False)
+
+    def session(self, account: Account | None, request_id: str) -> Session:
+        return Session(
+            account=account,
+            accounts=DEVELOPMENT_ACCOUNTS if self.dev_login else (),
+            request_id=request_id,
+        )
 
     def mapping_id(self, instance_id: str, external_id: str, account: str) -> str:
         # 防止浏览器取得原始标识，实例或原员工变化后以前的选择也不再适用。
@@ -149,42 +160,40 @@ _post_errors: dict[int | str, dict[str, object]] = {400: _bad_request, 403: _for
 @router.get(
     "/session",
     operation_id="getSession",
-    summary="获取当前账号及可选的开发账号",
+    summary="获取当前身份和仅调试模式可选的账号",
     responses={401: _unauthorized},
 )
 async def get_session(request: Request, web: Web) -> Session:
     account = web.sessions.get(request.cookies.get(_COOKIE, ""))
     if account is not None:
         account = Account(web.identify(account, request).principal_id)
-    return Session(
-        account=account, accounts=DEVELOPMENT_ACCOUNTS, request_id=request.state.request_id
-    )
+    return web.session(account, request.state.request_id)
 
 
 @router.post(
     "/login",
     operation_id="login",
-    summary="选择开发账号并替换旧会话",
-    responses={**_post_errors, 401: _unauthorized},
+    summary="校验账号密码或在调试模式选择账号，成功后替换旧会话",
+    responses={**_post_errors, 401: {"model": Error, "description": "登录失败或身份无效"}},
 )
 async def login(body: Login, request: Request, response: Response, web: Web) -> Session:
+    if not web.dev_login and not await run_in_threadpool(
+        verify_password, web.hashes.get(body.account), body.password
+    ):
+        raise HTTPException(401)
     context = web.identify(body.account, request)
     web.sessions.pop(request.cookies.get(_COOKIE, ""), None)
     token = secrets.token_urlsafe(32)
     web.sessions[token] = body.account
     response.set_cookie(_COOKIE, token, httponly=True, samesite="strict")
-    return Session(
-        account=Account(context.principal_id),
-        accounts=DEVELOPMENT_ACCOUNTS,
-        request_id=context.request_id,
-    )
+    return web.session(Account(context.principal_id), context.request_id)
 
 
 @router.post("/logout", operation_id="logout", summary="注销当前会话", responses=_post_errors)
 async def logout(body: Logout, request: Request, response: Response, web: Web) -> Session:
     web.sessions.pop(request.cookies.get(_COOKIE, ""), None)
     response.delete_cookie(_COOKIE, httponly=True, samesite="strict")
-    return Session(account=None, accounts=DEVELOPMENT_ACCOUNTS, request_id=request.state.request_id)
+    return web.session(None, request.state.request_id)
 
 
 @router.post(
