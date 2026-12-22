@@ -5,6 +5,7 @@ from unittest.mock import patch
 from agent_foundry.bootstrap import Application, StorageBackend, start
 from agent_foundry.channels import MockIdentitySource
 from agent_foundry.framework.agents import DraftAgent
+from agent_foundry.framework.authorization import AgentAction
 from agent_foundry.framework.interfaces.submission import CapacityExceeded
 from agent_foundry.runtimes.simulated import SimulatedRuntime, SimulationPause, SimulationPlan
 from tests.contracts.provider_contract import CONFIG
@@ -12,6 +13,55 @@ from tests.mock_accounts import configure_agent, login
 
 
 class QueueTests(unittest.IsolatedAsyncioTestCase):
+    async def test_revoked_queued_request_never_calls_engine(self) -> None:
+        app = start(StorageBackend.MEMORY, identity_source=MockIdentitySource(), max_concurrency=1)
+        self.addAsyncCleanup(app.aclose)
+        draft = configure_agent(app, "simulated", CONFIG)
+        tester = login(app, "tester")
+        entry = app.get_draft_agent(draft, tester)
+        other = login(app, "user")
+        app.grants.grant(
+            login(app, "admin"),
+            draft.agent_id,
+            other.principal_kind,
+            other.principal_id,
+            frozenset({AgentAction.DEBUG, AgentAction.READ_OWN_HISTORY}),
+        )
+        blocker = app.get_draft_agent(draft, other)
+        engine = app.runtimes.resolve("simulated")
+        assert isinstance(engine, SimulatedRuntime)
+        pause = SimulationPause()
+        engine.enqueue(SimulationPlan(pause=pause))
+        running = await blocker.execute("占用名额", login(app, "user"))
+        try:
+            await asyncio.wait_for(pause.reached.wait(), timeout=1)
+            caller = login(app, "tester")
+            queued = await entry.execute("排队请求", caller)
+            await asyncio.sleep(0)
+            self.assertEqual(app.get_run(queued.id, tester).status, "PENDING")
+            app.grants.revoke(
+                login(app, "admin"), entry.agent_id, tester.principal_kind, tester.principal_id
+            )
+            with self.assertRaises(PermissionError):
+                await entry.execute("撤权后提交", login(app, "tester"))
+            with self.assertRaises(PermissionError):
+                app.history.list_messages(queued.session_id, tester)
+        finally:
+            pause.release.set()
+        self.assertEqual((await app.wait(running.id, other)).status, "COMPLETED")
+        async with asyncio.timeout(2):
+            kinds = [e.kind async for e in app.events(queued.id, login(app, "admin"))]
+        self.assertEqual(kinds, ["PENDING", "RUNNING", "FAILED"])
+        self.assertEqual(engine.call_count, 1)
+        logs = app.storage.query_audit(login(app, "auditor"), request_id=caller.request_id)
+        self.assertTrue(any(e.run_id == queued.id and e.decision == "deny" for e in logs))
+        self.assertEqual(
+            app.get_run(queued.id, login(app, "admin")).error_code, "permission_denied"
+        )
+        after = await blocker.execute("撤权后继续调试", login(app, "user"))
+        self.assertEqual((await app.wait(after.id, login(app, "user"))).status, "COMPLETED")
+        self.assertEqual(engine.call_count, 2)
+
     def queue(
         self, *, concurrency: int = 1, history: bool = False
     ) -> tuple[Application[object], DraftAgent, SimulatedRuntime]:

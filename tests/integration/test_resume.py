@@ -13,6 +13,51 @@ from tests.mock_accounts import configure_agent, login
 
 
 class ResumeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_advanced_history_cannot_be_resumed(self) -> None:
+        app = start(
+            StorageBackend.MEMORY,
+            identity_source=MockIdentitySource(),
+            retain_messages=True,
+            retain_native_history=True,
+        )
+        self.addAsyncCleanup(app.aclose)
+        native_turns: dict[str, list[str]] = {}
+
+        def advance_history(request: Request) -> None:
+            # 模拟引擎在返回错误之前已将追问写入原生历史。
+            if request.native_session_id is not None:
+                native_turns.setdefault(request.native_session_id, []).append(request.message)
+
+        engine = SimulatedRuntime(observe_request=advance_history)
+        app.runtimes.register("report", engine)
+        other = app.runtimes.resolve("simulated")
+        assert isinstance(other, SimulatedRuntime)
+        user = login(app, "tester")
+        first = await app.get_draft_agent(configure_agent(app, "report", CONFIG), user).execute(
+            "首问", user
+        )
+        self.assertEqual((await app.wait(first.id, user)).status, "COMPLETED")
+        follow = app.get_session_agent(first.session_id, user)
+        engine.enqueue(SimulationPlan(failure="推进后失败"))
+        failed = await follow.resume(first.session_id, "失败追问", user)
+        self.assertEqual((await app.wait(failed.id, user)).status, "FAILED")
+        (native,) = native_turns
+        self.assertEqual(native_turns[native], ["失败追问"])
+        self.assertTrue(await engine.has_native_history(first.session_id, native))
+        with self.assertRaises(NativeHistoryUnavailable):
+            await follow.resume(first.session_id, "再次追问", login(app, "tester"))
+        with self.assertRaises(NativeHistoryUnavailable):
+            app.get_session_agent(first.session_id, login(app, "tester"))
+        self.assertEqual((engine.call_count, other.call_count), (2, 0))
+        self.assertEqual(len(app.history.list_sessions(user).sessions), 1)
+        self.assertEqual(app.get_run(first.id, user).status, "COMPLETED")
+        self.assertEqual(app.get_run(failed.id, user).status, "FAILED")
+        self.assertEqual(
+            [m.body for m in app.history.list_messages(first.session_id, user)],
+            ["首问", "合成回复", "失败追问"],
+        )
+        self.assertEqual(app.history.list_events(failed.id, user)[-1].kind, "FAILED")
+
     async def test_sqlite_reopen_keeps_history_and_requires_the_original_native_session(
         self,
     ) -> None:
