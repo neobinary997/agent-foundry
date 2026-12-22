@@ -1,12 +1,15 @@
+import sqlite3
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from agent_foundry.bootstrap import StorageBackend, start
+from agent_foundry.bootstrap import Application, StorageBackend, start
 from agent_foundry.channels import MockIdentitySource
 from agent_foundry.framework.authorization import AgentAction, PrincipalKind
-from agent_foundry.runtimes.simulated import SimulatedRuntime
+from agent_foundry.runtimes.simulated import SimulatedRuntime, SimulationPlan
 from tests.contracts.audit_contract import context
 from tests.contracts.provider_contract import CONFIG
 from tests.contracts.submission_contract import configure
@@ -147,19 +150,119 @@ class ExecuteTests(unittest.IsolatedAsyncioTestCase):
                     retain_messages=json.loads(bad),
                 ).close()
 
-    async def test_sqlite_rejects_submission_without_fallback(self) -> None:
-        path = Path(self.enterContext(TemporaryDirectory())) / "pending.sqlite"
-        app = start(StorageBackend.SQLITE, sqlite_path=path, identity_source=MockIdentitySource())
-        self.addCleanup(app.close)
-        entry = app.get_draft_agent(configure_agent(app, "simulated", CONFIG), login(app, "tester"))
-        user = login(app, "tester")
-        with self.assertRaisesRegex(NotImplementedError, "SQLite"):
-            await entry.execute("材料", user)
-        decision, failure = app.storage.query_audit(
-            login(app, "auditor"), request_id=user.request_id
+    def open_sqlite(self, path: Path) -> Application[object]:
+        return start(
+            StorageBackend.SQLITE,
+            sqlite_path=path,
+            identity_source=MockIdentitySource(),
+            retain_messages=True,
+            retain_native_history=True,
+            pending_capacity=1,
         )
-        self.assertEqual((decision.decision, failure.result), ("allow", "failure"))
-        self.assertIsNone(failure.run_id)
-        runtime = app.runtimes.resolve("simulated")
-        assert isinstance(runtime, SimulatedRuntime)
-        self.assertEqual(runtime.call_count, 0)
+
+    async def test_sqlite_reopens_committed_first_turn_by_original_ids(self) -> None:
+        path = Path(self.enterContext(TemporaryDirectory())) / "first.sqlite"
+        question = "一组 12 件，二组 8 件。合计多少？"
+        with closing(self.open_sqlite(path)) as app:
+            draft = configure_agent(app, "simulated", CONFIG)
+            entry = app.get_draft_agent(draft, login(app, "tester"))
+            engine = app.runtimes.resolve("simulated")
+            assert isinstance(engine, SimulatedRuntime)
+            engine.enqueue(SimulationPlan(chunks=("20", "件"), reply="20 件"))
+            handle = await entry.execute(question, login(app, "tester"))
+            result = await app.wait(handle.id, login(app, "tester"))
+            self.assertEqual((result.status, result.reply), ("COMPLETED", "20 件"))
+            original = [e async for e in app.events(handle.id, login(app, "tester"))]
+
+        with closing(self.open_sqlite(path)) as reopened:
+            (session,) = reopened.history.list_sessions(login(reopened, "tester")).sessions
+            self.assertEqual(session.session_id, handle.session_id)
+            self.assertEqual((session.agent_id, session.version), (draft.agent_id, draft.version))
+            self.assertIsNone(session.active_run_id)
+            self.assertEqual(reopened.get_run(handle.id, login(reopened, "tester")), result)
+            messages = reopened.history.list_messages(handle.session_id, login(reopened, "tester"))
+            self.assertEqual(
+                [(m.sequence, m.role, m.run_id, m.body) for m in messages],
+                [(1, "user", handle.id, question), (2, "assistant", handle.id, "20 件")],
+            )
+            events = reopened.history.list_events(handle.id, login(reopened, "tester"))
+            self.assertEqual(list(events), original)
+            self.assertEqual(
+                [(e.sequence, e.kind, e.text) for e in events],
+                [
+                    (1, "PENDING", None),
+                    (2, "RUNNING", None),
+                    (3, "DELTA", "20"),
+                    (4, "DELTA", "件"),
+                    (5, "COMPLETED", None),
+                ],
+            )
+
+    async def test_sqlite_session_cursor_is_isolated_from_other_owners(self) -> None:
+        path = Path(self.enterContext(TemporaryDirectory())) / "history.sqlite"
+        with closing(self.open_sqlite(path)) as app:
+            draft = configure_agent(app, "simulated", CONFIG)
+            entry = app.get_draft_agent(draft, login(app, "tester"))
+            first = await entry.execute("首份报告", login(app, "tester"))
+            await app.wait(first.id, login(app, "tester"))
+            second = await entry.execute("第二份报告", login(app, "tester"))
+            await app.wait(second.id, login(app, "tester"))
+            page = app.history.list_sessions(login(app, "tester"), limit=1)
+            self.assertIsNotNone(page.next_cursor)
+            self.assertEqual(page.sessions[0].session_id, second.session_id)
+
+            other = app.get_draft_agent(draft, login(app, "admin"))
+            handle = await other.execute("另一主体的报告", login(app, "admin"))
+            await app.wait(handle.id, login(app, "admin"))
+            self.assertEqual(app.history.list_sessions(login(app, "tester"), limit=1), page)
+            tail = app.history.list_sessions(login(app, "tester"), cursor=page.next_cursor)
+            self.assertEqual([s.session_id for s in tail.sessions], [first.session_id])
+
+    async def test_sqlite_failed_first_commit_preserves_only_audit_and_allows_retry(self) -> None:
+        path = Path(self.enterContext(TemporaryDirectory())) / "rollback.sqlite"
+        submitting = False
+
+        def authorize(action: int, name: str | None, *_: str | None) -> int:
+            nonlocal submitting
+            if action == sqlite3.SQLITE_INSERT and name == "messages":
+                submitting = True
+            if submitting and action == sqlite3.SQLITE_TRANSACTION and name == "COMMIT":
+                submitting = False
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        db = sqlite3.connect(path, isolation_level=None, cached_statements=0)
+        with patch("sqlite3.connect", return_value=db):
+            app = self.open_sqlite(path)
+        with closing(app):
+            draft = configure_agent(app, "simulated", CONFIG)
+            entry = app.get_draft_agent(draft, login(app, "tester"))
+            actor = login(app, "tester")
+            engine = app.runtimes.resolve("simulated")
+            assert isinstance(engine, SimulatedRuntime)
+            db.set_authorizer(authorize)
+            with self.assertRaises(sqlite3.DatabaseError) as caught:
+                await entry.execute("失败材料", actor)
+            self.assertEqual(caught.exception.sqlite_errorcode, sqlite3.SQLITE_AUTH)
+            self.assertEqual(engine.call_count, 0)
+
+        with closing(self.open_sqlite(path)) as reopened:
+            decision, failure = reopened.storage.query_audit(
+                login(reopened, "auditor"), request_id=actor.request_id
+            )
+            self.assertEqual((decision.action, decision.decision), ("run.submit", "allow"))
+            self.assertEqual(
+                (failure.action, failure.result, failure.reason_code),
+                ("run.submit", "failure", "storage_failure"),
+            )
+            self.assertIsNone(failure.session_id)
+            self.assertIsNone(failure.run_id)
+            with reopened.storage.transaction() as tx:
+                self.assertEqual(tx.sessions.list_sessions(), ())
+                self.assertEqual(tx.runs.list_runs(), ())
+                self.assertEqual(tx.sessions.list_messages(), ())
+                self.assertEqual(tx.runs.list_events(), ())
+            retry = reopened.get_draft_agent(draft, login(reopened, "tester"))
+            handle = await retry.execute("重试", login(reopened, "tester"))
+            result = await reopened.wait(handle.id, login(reopened, "tester"))
+            self.assertEqual(result.status, "COMPLETED")

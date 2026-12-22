@@ -224,34 +224,33 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e.run_id for e in records if e.action == "run.history"], [own.id, own.id])
 
     async def test_persistent_decision_failure_blocks_readable_messages(self) -> None:
-        handle = await self.entry.execute("合成历史", login(self.app, "tester"))
-        await self.app.wait(handle.id, login(self.app, "tester"))
         path = Path(self.enterContext(TemporaryDirectory())) / "history.sqlite"
         app = start(
             StorageBackend.SQLITE,
             sqlite_path=path,
             identity_source=MockIdentitySource(),
             require_persistent_audit=True,
+            retain_messages=True,
         )
         self.addCleanup(app.close)
+        draft = configure_agent(app, "simulated", CONFIG)
+        entry = app.get_draft_agent(draft, login(app, "tester"))
+        handle = await entry.execute("合成历史", login(app, "tester"))
+        await app.wait(handle.id, login(app, "tester"))
         transaction = app.storage.transaction
         caller = login(app, "admin")
 
-        # SQLite 的会话存储在 #194 接入。仅借用内存中的合成会话，决定和结果走真实 SQLite 事务。
         @contextmanager
-        def with_history() -> Iterator[Transaction]:
-            with self.app.storage.transaction() as fixture, transaction() as tx:
-                with (
-                    patch.object(type(tx), "sessions", fixture.sessions),
-                    patch.object(tx.audit, "append", wraps=tx.audit.append) as append,
-                ):
+        def fail_decision_commit() -> Iterator[Transaction]:
+            with transaction() as tx:
+                with patch.object(tx.audit, "append", wraps=tx.audit.append) as append:
                     yield tx
                 if append.called:
                     event: AuditEvent = append.call_args.args[0]
                     if event.request_id == caller.request_id and event.decision == "allow":
                         raise OSError("审计提交故障")
 
-        with patch.object(app.storage, "transaction", with_history):
+        with patch.object(app.storage, "transaction", fail_decision_commit):
             page = app.history.list_messages(handle.session_id, login(app, "admin"))
             self.assertEqual(page[0].body, "合成历史")
             with (

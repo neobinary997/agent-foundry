@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import replace
 from unittest.mock import patch
 
 from agent_foundry.framework.audit import AuditEvent
@@ -25,6 +26,16 @@ class TurnLifecycle(SubmissionFixture):
 
     async def test_terminal_commit_rollback_never_delivers_success(self) -> None:
         await self.check_commit_fault("COMPLETED", ["PENDING", "RUNNING", "DELTA", "DELTA"], 1)
+
+    async def test_completed_turn_cannot_accept_a_late_user_message(self) -> None:
+        handle = await self.submit("材料", self.user)
+        await self.app.wait(handle.id, self.user)
+        before = self.snapshot()
+        user, reply = before.messages[-2:]
+        late = replace(user, message_id="late", sequence=reply.sequence + 1)
+        with self.assertRaises(ValueError), self.app.storage.transaction() as tx:
+            tx.sessions.append_message(late)
+        self.assertEqual(self.snapshot(), before)
 
     async def check_commit_fault(self, kind: str, expected: list[str], calls: int) -> None:
         transaction = self.app.storage.transaction
