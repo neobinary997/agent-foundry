@@ -6,20 +6,34 @@ from tempfile import TemporaryDirectory
 
 from agent_foundry.bootstrap import Application, StorageBackend, start
 from agent_foundry.channels import MockIdentitySource
+from agent_foundry.channels.adapters import ChannelRegistry
+from agent_foundry.channels.connections import ChannelOptions
+from agent_foundry.channels.feishu.adapter import FEISHU
 from agent_foundry.framework.channel_credentials import ChannelCredentials, CredentialUnavailable
 from agent_foundry.framework.channel_instances import ChannelView
+from tests.contracts.test_channel_adapters import Loopback
 from tests.mock_accounts import login
+
+
+def offline() -> ChannelOptions:
+    registry = ChannelRegistry()
+    registry.register(FEISHU, Loopback())
+    return ChannelOptions(adapters=registry)
 
 
 class ChannelManagementTests(unittest.TestCase):
     def open_app(
-        self, backend: StorageBackend, key: bytes | None = b"k" * 32
+        self, backend: StorageBackend, key: bytes | None = b"k" * 32, *, real_adapter: bool = False
     ) -> Application[object]:
         path = None
         if backend == StorageBackend.SQLITE:
             path = Path(self.enterContext(TemporaryDirectory())) / "app.sqlite"
         app = start(
-            backend, sqlite_path=path, identity_source=MockIdentitySource(), channel_key=key
+            backend,
+            sqlite_path=path,
+            identity_source=MockIdentitySource(),
+            channel_key=key,
+            channel_options=ChannelOptions() if real_adapter else offline(),
         )
         self.addCleanup(app.close)
         return app
@@ -216,6 +230,7 @@ class ChannelManagementTests(unittest.TestCase):
         app = start(
             StorageBackend.SQLITE,
             sqlite_path=path,
+            channel_options=offline(),
             identity_source=MockIdentitySource(),
             channel_key=b"k" * 32,
         )
@@ -227,7 +242,10 @@ class ChannelManagementTests(unittest.TestCase):
         app.close()
 
         reopened = start(
-            StorageBackend.SQLITE, sqlite_path=path, identity_source=MockIdentitySource()
+            StorageBackend.SQLITE,
+            sqlite_path=path,
+            identity_source=MockIdentitySource(),
+            channel_options=offline(),
         )
         self.addCleanup(reopened.close)
         stopped = reopened.channels.update(
@@ -255,10 +273,21 @@ class ChannelManagementTests(unittest.TestCase):
         for value in (None, "", "not-base64", "YQ=="):
             self.assertIsNone(channel_key(value))
 
+    def test_probe_works_before_binding_and_does_not_change_intent(self) -> None:
+        app = self.open_app(StorageBackend.MEMORY)
+        item = self.create_instance(app)
+        with self.assertRaises(PermissionError):
+            app.channels.test_connection(login(app, "user"), item.instance_id)
+        actor = login(app, "admin")
+        self.assertIsNone(app.channels.test_connection(actor, item.instance_id))
+        self.assertEqual(app.channels.get(actor, item.instance_id), item)
+        events = app.storage.query_audit(login(app, "auditor"), request_id=actor.request_id)
+        self.assertIn(("channel.test", "success"), [(e.action, e.result) for e in events])
+
     def test_rejected_probe_audits_only_the_registered_instance(self) -> None:
         from unittest.mock import patch
 
-        app = self.open_app(StorageBackend.MEMORY)
+        app = self.open_app(StorageBackend.MEMORY, real_adapter=True)
         item = self.create_instance(app)
         actor = login(app, "admin")
         with app.storage.transaction() as tx:

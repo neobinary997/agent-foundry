@@ -25,6 +25,7 @@ class WebHttpCase(unittest.TestCase):
     """启动临时 SQLite 和回环 HTTP，按 OpenAPI 校验请求与响应。"""
 
     application_id = "test-console"
+    channel_key: bytes | None = None
 
     def identity_source(self) -> IdentitySource[object]:
         return MockIdentitySource(
@@ -40,6 +41,7 @@ class WebHttpCase(unittest.TestCase):
             StorageBackend.SQLITE,
             sqlite_path=Path(self.directory.name) / "test.sqlite",
             identity_source=self.identity_source(),
+            channel_key=self.channel_key,
         )
         api = create_app(self.app, Path(self.directory.name), application_id=self.application_id)
         self.server = uvicorn.Server(

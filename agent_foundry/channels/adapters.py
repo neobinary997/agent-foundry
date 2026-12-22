@@ -65,6 +65,7 @@ class ChannelStatus(StrEnum):
 
 class ChannelFailure(StrEnum):
     AUTHENTICATION = "authentication"
+    CONFIGURATION = "configuration"
     DISCONNECTED = "disconnected"
 
 

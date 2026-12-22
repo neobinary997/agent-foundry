@@ -1,4 +1,8 @@
+import hmac
+import json
 import secrets
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Annotated, Protocol
 
@@ -14,7 +18,23 @@ from agent_foundry.channels.identity import (
 from agent_foundry.channels.mock_identity import DEVELOPMENT_ACCOUNTS, Account
 from agent_foundry.framework.authorization import CallContext, PrincipalKind
 
-from .schemas import CreateAgent, CreatedAgent, Error, Login, Logout, Session
+from .schemas import (
+    BindEmployee,
+    ChannelDirectory,
+    ChannelOption,
+    CorrectEmployee,
+    CreateAgent,
+    CreatedAgent,
+    EmployeeMapping,
+    Error,
+    Login,
+    Logout,
+    MappingList,
+    MappingQuery,
+    SelectedMapping,
+    Session,
+    Traced,
+)
 
 WEB_CHANNEL = "web"
 _COOKIE = "foundry_session"
@@ -26,7 +46,47 @@ class AgentResult(Protocol):
     def agent_id(self) -> str: ...
 
 
+class ChannelSummary(Protocol):
+    @property
+    def instance_id(self) -> str: ...
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def channel(self) -> str: ...
+
+    @property
+    def application_id(self) -> str: ...
+
+
+class ChannelReader(Protocol):
+    def list(self, context: CallContext) -> tuple[ChannelSummary, ...]: ...
+
+
+class MappingManager(Protocol):
+    def list(self, context: CallContext, instance_id: str) -> tuple[tuple[str, str], ...]: ...
+
+    def bind(
+        self, context: CallContext, instance_id: str, external_id: str, account: str
+    ) -> None: ...
+
+    def update_selected(
+        self,
+        context: CallContext,
+        instance_id: str,
+        matches: Callable[[str, str], bool],
+        account: str | None,
+    ) -> None: ...
+
+
 class WebApplication(ChannelHost, Protocol):
+    @property
+    def mappings(self) -> MappingManager: ...
+
+    @property
+    def channels(self) -> ChannelReader: ...
+
     def create_agent(self, name: str, context: CallContext) -> AgentResult: ...
 
 
@@ -35,6 +95,13 @@ class WebState:
     host: WebApplication
     application_id: str
     sessions: dict[str, Account] = field(default_factory=dict)
+
+    _mapping_key: bytes = field(default_factory=lambda: secrets.token_bytes(32), repr=False)
+
+    def mapping_id(self, instance_id: str, external_id: str, account: str) -> str:
+        # 防止浏览器取得原始标识，实例或原员工变化后以前的选择也不再适用。
+        row = json.dumps([instance_id, external_id, account]).encode()
+        return hmac.digest(self._mapping_key, row, "sha256").hex()
 
     def identify(self, account: Account, request: Request) -> CallContext:
         identity = ExternalIdentity(WEB_CHANNEL, self.application_id, account.value)
@@ -133,6 +200,120 @@ async def logout(body: Logout, request: Request, response: Response, web: Web) -
 def create_agent(body: CreateAgent, web: Web, context: CurrentUser) -> CreatedAgent:
     draft = web.host.create_agent(body.name, context)
     return CreatedAgent(agent_id=draft.agent_id, request_id=context.request_id)
+
+
+@contextmanager
+def _mapping_operation() -> Iterator[None]:
+    try:
+        yield
+    except LookupError:
+        raise HTTPException(404) from None
+    except ValueError:
+        raise HTTPException(409) from None
+
+
+_mapping_errors: dict[int | str, dict[str, object]] = {
+    **_post_errors,
+    401: _unauthorized,
+    404: {"model": Error, "description": "当前范围内无此实例"},
+    409: {"model": Error, "description": "映射冲突或记录已变更"},
+    500: {"model": Error, "description": "服务暂时不可用"},
+}
+
+
+@router.get(
+    "/channels",
+    operation_id="listChannels",
+    summary="超级管理员查看当前范围内的渠道实例及员工",
+    responses={401: _unauthorized, 403: _forbidden, 500: _mapping_errors[500]},
+)
+def list_channels(web: Web, context: CurrentUser) -> ChannelDirectory:
+    instances = web.host.channels.list(context)
+    return ChannelDirectory(
+        scope=context.scope,
+        accounts=DEVELOPMENT_ACCOUNTS,
+        request_id=context.request_id,
+        instances=tuple(
+            ChannelOption(
+                instance_id=item.instance_id,
+                name=item.name,
+                channel=item.channel,
+                application_id=item.application_id,
+            )
+            for item in instances
+        ),
+    )
+
+
+@router.post(
+    "/channel-mappings/list",
+    operation_id="listMappings",
+    summary="超级管理员查看该实例的脱敏员工映射",
+    responses=_mapping_errors,
+)
+def list_mappings(body: MappingQuery, web: Web, context: CurrentUser) -> MappingList:
+    with _mapping_operation():
+        rows = web.host.mappings.list(context, body.instance_id)
+    return MappingList(
+        request_id=context.request_id,
+        mappings=tuple(
+            EmployeeMapping(
+                mapping_id=web.mapping_id(body.instance_id, external_id, account),
+                external_id_hint=f"{external_id[:3]}…{external_id[-4:]}"
+                if len(external_id) > 8
+                else "••••",
+                account=Account(account),
+            )
+            for external_id, account in rows
+        ),
+    )
+
+
+@router.post(
+    "/channel-mappings/bind",
+    operation_id="bindEmployee",
+    summary="超级管理员登记已核实的外部身份",
+    responses=_mapping_errors,
+)
+def bind_employee(body: BindEmployee, web: Web, context: CurrentUser) -> Traced:
+    with _mapping_operation():
+        web.host.mappings.bind(context, body.instance_id, body.external_id, body.account.value)
+    return Traced(request_id=context.request_id)
+
+
+def _selected(body: SelectedMapping, web: WebState) -> Callable[[str, str], bool]:
+    def matches(external_id: str, account: str) -> bool:
+        return hmac.compare_digest(
+            body.mapping_id, web.mapping_id(body.instance_id, external_id, account)
+        )
+
+    return matches
+
+
+@router.post(
+    "/channel-mappings/change",
+    operation_id="correctEmployee",
+    summary="超级管理员更正选中映射的员工",
+    responses=_mapping_errors,
+)
+def correct_employee(body: CorrectEmployee, web: Web, context: CurrentUser) -> Traced:
+    with _mapping_operation():
+        web.host.mappings.update_selected(
+            context, body.instance_id, _selected(body, web), body.account.value
+        )
+    return Traced(request_id=context.request_id)
+
+
+@router.post(
+    "/channel-mappings/unbind",
+    operation_id="unbindEmployee",
+    summary="超级管理员解除选中的员工映射",
+    responses=_mapping_errors,
+)
+def unbind_employee(body: SelectedMapping, web: Web, context: CurrentUser) -> Traced:
+    with _mapping_operation():
+        web.host.mappings.update_selected(context, body.instance_id, _selected(body, web), None)
+    return Traced(request_id=context.request_id)
 
 
 def build_api() -> FastAPI:

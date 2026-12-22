@@ -58,6 +58,10 @@ class MemoryChannels:
         self._transaction._check_open()
         return tuple(item for item in self._records.instances.values() if item.scope == scope)
 
+    def enabled_instances(self) -> tuple[ChannelInstance, ...]:
+        self._transaction._check_open()
+        return tuple(item for item in self._records.instances.values() if item.enabled)
+
     def find_application(self, channel: str, application_id: str) -> ChannelInstance | None:
         self._transaction._check_open()
         return next(

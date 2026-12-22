@@ -43,3 +43,43 @@ class CreatedAgent(Traced):
 
 class Error(Traced):
     error: Annotated[str, Field(min_length=1)]
+
+
+class ChannelOption(Payload):
+    instance_id: str
+    name: str
+    channel: str
+    application_id: str
+
+
+class ChannelDirectory(Traced):
+    scope: str
+    accounts: tuple[Account, ...]
+    instances: tuple[ChannelOption, ...]
+
+
+class MappingQuery(Payload):
+    instance_id: Annotated[str, Field(pattern=r"^[a-zA-Z0-9_.:-]+$")]
+
+
+class BindEmployee(MappingQuery):
+    external_id: Annotated[str, Field(pattern=r"^\S+$", description="核实后的飞书 open_id")]
+    account: Account
+
+
+class SelectedMapping(MappingQuery):
+    mapping_id: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+class CorrectEmployee(SelectedMapping):
+    account: Account
+
+
+class EmployeeMapping(Payload):
+    mapping_id: str
+    external_id_hint: str
+    account: Account
+
+
+class MappingList(Traced):
+    mappings: tuple[EmployeeMapping, ...]

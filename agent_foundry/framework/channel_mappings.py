@@ -62,6 +62,30 @@ class ChannelMappings:
 
         manage_channel(self._storage, context, AuditAction.MAPPING_CHANGE, instance_id, operation)
 
+    def update_selected(
+        self,
+        context: CallContext,
+        instance_id: str,
+        matches: Callable[[str, str], bool],
+        account: str | None,
+    ) -> None:
+        """在同一事务内核对所选行及原员工，再更正或解除映射。"""
+
+        def operation(tx: Transaction) -> None:
+            self._instance(tx, context, instance_id)
+            if account is not None:
+                self._validate_account(context, account)
+            for external_id, current in tx.channels.list_mappings(context.scope, instance_id):
+                if matches(external_id, current):
+                    tx.channels.change_mapping(
+                        context.scope, instance_id, external_id, expected=current, account=account
+                    )
+                    return
+            raise ValueError("映射不存在或已变更")
+
+        action = AuditAction.MAPPING_UNBIND if account is None else AuditAction.MAPPING_CHANGE
+        manage_channel(self._storage, context, action, instance_id, operation)
+
     def unbind(self, context: CallContext, instance_id: str, external_id: str) -> None:
         def operation(tx: Transaction) -> None:
             self._instance(tx, context, instance_id)

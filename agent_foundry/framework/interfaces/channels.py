@@ -84,6 +84,10 @@ class ChannelStore(Protocol):
 
     def list_instances(self, scope: str) -> tuple[ChannelInstance, ...]: ...
 
+    def enabled_instances(self) -> tuple[ChannelInstance, ...]:
+        """仅供装配入口恢复整个部署内的连接。"""
+        ...
+
     def find_application(self, channel: str, application_id: str) -> ChannelInstance | None:
         """供可信身份源按应用定位实例。管理读取须另按范围隔离。"""
         ...

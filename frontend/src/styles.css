@@ -145,3 +145,16 @@ nav a:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
 @media (pointer: coarse), (max-width: 540px) {
   nav a { min-height: 44px; }
 }
+
+.channel-eyebrow { font-size: 12px; font-weight: 600; color: var(--primary); margin-bottom: 4px; }
+.channel-description { color: var(--muted-foreground); font-size: 13px; margin: 5px 0; overflow-wrap: anywhere; }
+.channel-field { display: grid; gap: 6px; margin: 16px 0; font-weight: 500; min-width: 0; }
+.channel-field input, .channel-field select {
+  width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: 10px;
+  padding: 9px 12px; background: var(--card); color: var(--foreground);
+}
+.channel-field :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.channel-box, .channel-note { margin-top: 18px; padding: 18px; border: 1px solid var(--border); border-radius: 14px; }
+.channel-box h2, .channel-note h2 { font-weight: 600; font-size: 16px; }
+.channel-note { background: var(--accent); overflow-wrap: anywhere; }
+.mapping-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }

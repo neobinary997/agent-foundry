@@ -20,6 +20,7 @@ _MESSAGES = {
     403: "权限不足",
     404: "请求不存在",
     405: "请求方法不支持",
+    409: "映射已存在或发生变化，请刷新后核对",
     500: "服务暂时不可用",
 }
 
@@ -106,6 +107,10 @@ def create_app(
         ):
             return FileResponse(static_dir / "index.html")
         return _error(404, request.state.request_id)
+
+    @api.exception_handler(409)
+    async def conflict(request: Request, error: Exception) -> Response:
+        return _error(409, request.state.request_id)
 
     @api.exception_handler(405)
     async def method_not_allowed(request: Request, error: Exception) -> Response:

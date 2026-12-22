@@ -1,14 +1,30 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
+from typing import Protocol
 from uuid import uuid4
 
-from agent_foundry.framework.audit import AuditAction, AuditEvent, AuditResult, append_audit
+from agent_foundry.framework.audit import (
+    AuditAction,
+    AuditEvent,
+    AuditReason,
+    AuditResult,
+    append_audit,
+    record_audit,
+)
 from agent_foundry.framework.authorization import CallContext
 from agent_foundry.framework.channel_credentials import ChannelCredentials
-from agent_foundry.framework.channel_operations import manage_channel
+from agent_foundry.framework.channel_operations import authorize_channel, manage_channel
 from agent_foundry.framework.interfaces.agents import BotBinding
 from agent_foundry.framework.interfaces.channels import ChannelInstance
 from agent_foundry.framework.interfaces.storage import Storage, Transaction
+
+
+class ChannelLifecycle(Protocol):
+    def apply(self, instance: ChannelInstance, *, reconnect: bool = False) -> None: ...
+
+    def state(self, instance_id: str) -> tuple[str, str | None]: ...
+
+    def probe(self, instance: ChannelInstance) -> str | None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +38,8 @@ class ChannelView:
     enabled: bool
     target: BotBinding | None
     credential_configured: bool
+    status: str = "disabled"
+    failure: str | None = None
 
 
 def _view(tx: Transaction, instance: ChannelInstance) -> ChannelView:
@@ -51,10 +69,16 @@ class ChannelInstances:
         storage: Storage,
         vault: ChannelCredentials,
         validate: Callable[[str, str, Mapping[str, str]], None],
+        connections: ChannelLifecycle,
     ) -> None:
+        self._connections = connections
         self._storage = storage
         self._vault = vault
         self._validate = validate
+
+    def _live(self, view: ChannelView) -> ChannelView:
+        status, failure = self._connections.state(view.instance_id)
+        return replace(view, status=status, failure=failure)
 
     def create(
         self,
@@ -88,16 +112,57 @@ class ChannelInstances:
             context,
             AuditAction.CHANNEL_READ,
             instance_id,
-            lambda tx: _view(tx, _require(tx, context, instance_id)),
+            lambda tx: self._live(_view(tx, _require(tx, context, instance_id))),
         )
 
     def list(self, context: CallContext) -> tuple[ChannelView, ...]:
         def read(tx: Transaction) -> tuple[ChannelView, ...]:
-            return tuple(_view(tx, item) for item in tx.channels.list_instances(context.scope))
+            return tuple(
+                self._live(_view(tx, item)) for item in tx.channels.list_instances(context.scope)
+            )
 
         return manage_channel(
             self._storage, context, AuditAction.CHANNEL_READ, "channel_instances", read
         )
+
+    def test_connection(self, context: CallContext, instance_id: str) -> str | None:
+        action = AuditAction.CHANNEL_TEST
+        with authorize_channel(self._storage, context, action), self._storage.transaction() as tx:
+            instance = _require(tx, context, instance_id)
+        failure = self._connections.probe(instance)
+        reason = (
+            {
+                "authentication": AuditReason.UNAUTHENTICATED,
+                "configuration": AuditReason.INVALID_CONFIG,
+                "disconnected": AuditReason.DISCONNECTED,
+            }.get(failure)
+            if failure
+            else None
+        )
+        record_audit(
+            self._storage.transaction,
+            AuditEvent(
+                context,
+                action,
+                instance_id,
+                result=AuditResult.FAILURE if failure else AuditResult.SUCCESS,
+                reason_code=reason,
+            ),
+        )
+        return failure
+
+    def reconnect(self, context: CallContext, instance_id: str) -> ChannelView:
+        def read(tx: Transaction) -> tuple[ChannelInstance, ChannelView]:
+            instance = _require(tx, context, instance_id)
+            if not instance.enabled:
+                raise ValueError("渠道实例已停用")
+            return instance, _view(tx, instance)
+
+        instance, view = manage_channel(
+            self._storage, context, AuditAction.CHANNEL_RECONNECT, instance_id, read
+        )
+        self._connections.apply(instance, reconnect=True)
+        return self._live(view)
 
     def update(
         self,
@@ -112,7 +177,7 @@ class ChannelInstances:
         enabled: bool | None = None,
         credentials: Mapping[str, str] | None = None,
     ) -> ChannelView:
-        def save(tx: Transaction) -> ChannelView:
+        def save(tx: Transaction) -> tuple[ChannelInstance, ChannelView]:
             previous = _require(tx, context, instance_id)
             if type(revision) is not int or revision != previous.revision:
                 raise ValueError("请基于最新配置修订更新")
@@ -153,6 +218,11 @@ class ChannelInstances:
                         result=AuditResult.SUCCESS,
                     ),
                 )
-            return _view(tx, instance)
+            return instance, _view(tx, instance)
 
-        return manage_channel(self._storage, context, AuditAction.CHANNEL_UPDATE, instance_id, save)
+        action = AuditAction.CHANNEL_UPDATE
+        if enabled is not None:
+            action = AuditAction.CHANNEL_ENABLE if enabled else AuditAction.CHANNEL_DISABLE
+        instance, view = manage_channel(self._storage, context, action, instance_id, save)
+        self._connections.apply(instance)
+        return self._live(view)

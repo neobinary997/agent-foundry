@@ -13,6 +13,10 @@ from agent_foundry.framework.authorization import (
 
 
 class AuditAction(StrEnum):
+    CHANNEL_ENABLE = "channel.enable"
+    CHANNEL_DISABLE = "channel.disable"
+    CHANNEL_RECONNECT = "channel.reconnect"
+    CHANNEL_TEST = "channel.test"
     CHANNEL_CREATE = "channel.create"
     CHANNEL_READ = "channel.read"
     CHANNEL_UPDATE = "channel.update"
@@ -58,6 +62,7 @@ class AuditResult(StrEnum):
 
 
 class AuditReason(StrEnum):
+    DISCONNECTED = "disconnected"
     UNAUTHENTICATED = "unauthenticated"
     PERMISSION_DENIED = "permission_denied"
     QUEUE_CLOSED = "queue_closed"

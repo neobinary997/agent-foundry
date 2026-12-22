@@ -11,6 +11,7 @@ from .applications.direct_chat import ChatDebug
 from .applications.models import ModelManagement
 from .channels import ExternalIdentity, IdentitySource, MockIdentitySource, dispatch
 from .channels.adapters import ChannelRegistry
+from .channels.connections import ChannelConnections, ChannelOptions, ManagedEndpoint
 from .channels.feishu import FeishuTransport
 from .channels.feishu.adapter import FEISHU
 from .channels.identity import DenialReason, validate_channel
@@ -20,7 +21,7 @@ from .framework.agents.bots import BotBindings
 from .framework.audit import AuditAction, AuditDecision, AuditEvent, AuditReason, record_audit
 from .framework.authorization import CallContext, PrincipalKind
 from .framework.authorization.service import GrantService
-from .framework.channel_credentials import ChannelCredentials
+from .framework.channel_credentials import ChannelCredentials, CredentialUnavailable
 from .framework.channel_instances import ChannelInstances
 from .framework.channel_mappings import ChannelMappings
 from .framework.execution import RuntimeRegistry
@@ -65,11 +66,17 @@ class Application[Host]:
     _credentials: ChannelCredentials = field(
         default_factory=lambda: ChannelCredentials(None), repr=False
     )
-    adapters: ChannelRegistry = field(default_factory=ChannelRegistry, init=False, repr=False)
+    _channel_options: ChannelOptions = field(default_factory=ChannelOptions, repr=False)
+    adapters: ChannelRegistry = field(init=False, repr=False)
+    _connections: ChannelConnections = field(init=False, repr=False)
     chats: ChatDebug = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        self.adapters.register(FEISHU, FeishuTransport(record_denial=self._record_adapter_denial))
+        adapters = self._channel_options.adapters
+        if adapters is None:
+            adapters = ChannelRegistry()
+            adapters.register(FEISHU, FeishuTransport(record_denial=self._record_adapter_denial))
+        object.__setattr__(self, "adapters", adapters)
         if isinstance(self.identity_source, MockIdentitySource):
             source = self.identity_source.with_mappings(self._lookup_employee)
             object.__setattr__(self, "identity_source", source)
@@ -81,6 +88,29 @@ class Application[Host]:
             ),
         )
         object.__setattr__(self, "chats", chats)
+        connections = ChannelConnections(self._load_credentials, adapters, self._channel_options)
+        object.__setattr__(self, "_connections", connections)
+        with self.storage.transaction() as tx:
+            instances = tx.channels.enabled_instances()
+        for instance in instances:
+            connections.apply(instance)
+
+    def _load_credentials(self, endpoint: ManagedEndpoint) -> dict[str, str]:
+        with self.storage.transaction() as tx:
+            instance = tx.channels.find_application(endpoint.channel, endpoint.application_id)
+            if (
+                instance is None
+                or instance.instance_id != endpoint.instance_id
+                or instance.credential_ref != endpoint.credential_ref
+                or instance.method != endpoint.method
+                or instance.enabled != endpoint.enabled
+            ):
+                raise ValueError("实例配置已变更")
+            instance.resolve_target(tx.agents)
+            try:
+                return self._credentials.load(tx.channels, instance)
+            except CredentialUnavailable:
+                raise ValueError("渠道凭据不可用") from None
 
     def _lookup_employee(self, identity: ExternalIdentity) -> tuple[str, str | None] | None:
         with self.storage.transaction() as tx:
@@ -101,7 +131,9 @@ class Application[Host]:
 
     @property
     def channels(self) -> ChannelInstances:
-        return ChannelInstances(self.storage, self._credentials, self._validate_channel)
+        return ChannelInstances(
+            self.storage, self._credentials, self._validate_channel, self._connections
+        )
 
     @property
     def mappings(self) -> ChannelMappings:
@@ -184,12 +216,14 @@ class Application[Host]:
 
     def close(self) -> None:
         """停止接收执行，最后一轮清理完毕后关闭资源。"""
+        self._connections.close()
         shutdown = self._pending.close(self._close_resources)
         if shutdown.done():
             shutdown.result()
 
     async def aclose(self) -> None:
         """等待所有执行及其工作目录清理完毕，再返回。"""
+        self._connections.close()
         shutdown = self._pending.close(self._close_resources)
         await asyncio.shield(asyncio.wrap_future(shutdown))
 
@@ -259,6 +293,7 @@ def start(
     run_timeout: float = 300.0,
     provider_credentials: Mapping[str, str] | None = None,
     channel_key: bytes | None = None,
+    channel_options: ChannelOptions | None = None,
 ) -> Application[object]: ...
 
 
@@ -276,6 +311,7 @@ def start[Host](
     run_timeout: float = 300.0,
     provider_credentials: Mapping[str, str] | None = None,
     channel_key: bytes | None = None,
+    channel_options: ChannelOptions | None = None,
     identity_source: IdentitySource[Host],
 ) -> Application[Host]: ...
 
@@ -293,6 +329,7 @@ def start[Host](
     run_timeout: float = 300.0,
     provider_credentials: Mapping[str, str] | None = None,
     channel_key: bytes | None = None,
+    channel_options: ChannelOptions | None = None,
     identity_source: IdentitySource[Host] | None = None,
 ) -> Application[Host]:
     pending = PendingRuns(
@@ -343,4 +380,5 @@ def start[Host](
         pending,
         require_persistent_audit,
         ChannelCredentials(channel_key),
+        channel_options or ChannelOptions(),
     )

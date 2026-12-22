@@ -8,9 +8,10 @@ import {
 } from '@hugeicons/core-free-icons';
 import { sessionApi, type Account, type Session } from './session';
 import {
-  createRootRoute, createRoute, createRouter, Link, Outlet, RouterProvider, useNavigate,
+  createRootRoute, createRoute, createRouter, Link, Outlet, RouterProvider, useLocation, useNavigate,
 } from '@tanstack/react-router';
 import { RequestError } from './RequestError';
+import { Channels } from './Channels';
 import './styles.css';
 
 const roles = {
@@ -72,6 +73,7 @@ function useSession() {
 
 function App() {
   const navigate = useNavigate();
+  const channelPage = useLocation({ select: location => location.pathname === '/channels' });
   const [session, setSession] = useState<Session>();
   const [pending, setPending] = useState<Action | null>('current');
   const [error, setError] = useState<{ action: Action; message: string }>();
@@ -100,12 +102,13 @@ function App() {
     <SessionContext.Provider value={{ session, pending, update }}>
       <Header />
       <main className="flex flex-1 items-center justify-center px-4 pt-4 pb-16">
-        <section className="panel w-full max-w-[448px]" aria-busy={pending !== null}>
+        <section className={session?.account === 'admin' && channelPage ? "panel w-full max-w-4xl" : "panel w-full max-w-[448px]"} aria-busy={pending !== null}>
           {session?.account ? (
             <>
-              <nav aria-label="后台导航" className="mb-6 flex gap-1">
+              <nav aria-label="后台导航" className="mb-6 flex flex-wrap gap-1">
                 <Link to="/" activeOptions={{ exact: true }}>我的账号</Link>
                 <Link to="/accounts">切换账号</Link>
+                {session.account === 'admin' && <Link to="/channels">渠道管理</Link>}
               </nav>
               <Outlet />
             </>
@@ -181,10 +184,16 @@ function AccountPicker() {
   );
 }
 
+function ChannelPage() {
+  const { session } = useSession();
+  return session?.account === 'admin' ? <Channels roles={roles} /> : <p role="alert">仅超级管理员可访问渠道管理。</p>;
+}
+
 const root = createRootRoute({ component: App, notFoundComponent: () => <p>页面不存在，请返回我的账号。</p> });
 const routeTree = root.addChildren([
   createRoute({ getParentRoute: () => root, path: '/', component: AccountDetails }),
   createRoute({ getParentRoute: () => root, path: '/accounts', component: AccountPicker }),
+  createRoute({ getParentRoute: () => root, path: '/channels', component: ChannelPage }),
 ]);
 const router = createRouter({ routeTree });
 

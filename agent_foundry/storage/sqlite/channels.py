@@ -96,6 +96,12 @@ class SQLiteChannels:
         )
         return tuple(_instance(row) for row in rows)
 
+    def enabled_instances(self) -> tuple[ChannelInstance, ...]:
+        rows = self._transaction.connection.execute(
+            "SELECT * FROM channel_instances WHERE enabled = 1 ORDER BY rowid"
+        )
+        return tuple(_instance(row) for row in rows)
+
     def find_application(self, channel: str, application_id: str) -> ChannelInstance | None:
         row = self._transaction.connection.execute(
             "SELECT * FROM channel_instances WHERE channel = ? AND application_id = ?",
