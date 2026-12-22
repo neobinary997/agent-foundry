@@ -75,6 +75,7 @@ class SQLiteRuns:
     def __init__(self, transaction: "_Transaction") -> None:
         self._transaction = transaction
         self._submitted: dict[str, tuple[Session, CallContext]] = {}
+        self._started: dict[str, str] = {}
         self._releases: set[str] = set()
 
     def check_capacity(self, capacity: int) -> None:
@@ -113,6 +114,9 @@ class SQLiteRuns:
         return submission is not None and submission[0].session_id == session_id
 
     def validate_commit(self) -> None:
+        for session_id in self._started.values():
+            if self._transaction.sessions.get_recovery_mapping(session_id) is not None:
+                raise ValueError("启动追问时须使用原生映射")
         for run_id, (session, actor) in self._submitted.items():
             if self.get_event(run_id, 1) is None:
                 raise ValueError("执行须关联首事件")
@@ -153,6 +157,10 @@ class SQLiteRuns:
     def start_run(self, run_id: str, at: datetime) -> None:
         run = self._active_run(run_id, "PENDING")
         self._advance(replace(run, started_at=at), at)
+        self._started[run_id] = run.session_id
+
+    def started_for(self, run_id: str, session_id: str) -> bool:
+        return self._started.get(run_id) == session_id
 
     def finish_run(
         self, run_id: str, at: datetime, *, error_code: AuditReason | None = None

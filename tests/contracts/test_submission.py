@@ -180,6 +180,10 @@ class SQLiteTurnLifecycleTests(execution_contract.TurnLifecycle):
     backend = StorageBackend.SQLITE
 
 
+class SQLiteResumeTests(resume_contract.ResumeContract):
+    backend = StorageBackend.SQLITE
+
+
 class MemoryResumeTests(resume_contract.ResumeContract):
     async def test_stale_claim_cannot_commit_after_another_turn_releases_the_session(self) -> None:
         with self.assertRaises(SessionConflict), self.app.storage.transaction() as stale:

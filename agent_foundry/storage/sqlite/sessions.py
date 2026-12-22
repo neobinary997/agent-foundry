@@ -11,6 +11,7 @@ from agent_foundry.framework.interfaces.submission import (
     RecoveryMapping,
     Run,
     Session,
+    SessionConflict,
     SessionCursor,
 )
 
@@ -65,6 +66,7 @@ SESSION_SCHEMA = {
 class SQLiteSessions:
     def __init__(self, transaction: "_Transaction") -> None:
         self._transaction = transaction
+        self._claims: dict[str, str] = {}
 
     @staticmethod
     def _session(row: sqlite3.Row) -> Session:
@@ -116,10 +118,33 @@ class SQLiteSessions:
         )
 
     def claim_session(self, mapping: RecoveryMapping, run_id: str) -> None:
-        raise NotImplementedError("SQLite 暂不支持追问")
+        if run_id in self._claims or self._transaction.runs.get_run(run_id) is not None:
+            raise ValueError("执行 ID 重复")
+        # BEGIN IMMEDIATE 保证复核原生历史位置到占用会话之间没有其他写者。
+        if self.get_recovery_mapping(mapping.session_id) != mapping:
+            raise SessionConflict("原生历史已变化")
+        claimed = self._transaction.connection.execute(
+            """UPDATE sessions SET active_run_id = ?
+            WHERE session_id = ? AND active_run_id IS NULL""",
+            (run_id, mapping.session_id),
+        )
+        if claimed.rowcount != 1:
+            raise SessionConflict("会话已被占用")
+        self._claims[run_id] = mapping.session_id
+
+    def validate_commit(self) -> None:
+        for run_id, session_id in self._claims.items():
+            if not self._transaction.runs.submitted_for(run_id, session_id):
+                raise ValueError("会话须关联执行")
 
     def consume_mapping(self, session_id: str, run_id: str) -> None:
-        raise NotImplementedError("SQLite 暂不支持追问")
+        if not self._transaction.runs.started_for(run_id, session_id):
+            raise ValueError("须随本轮启动使用原生映射")
+        deleted = self._transaction.connection.execute(
+            "DELETE FROM session_mappings WHERE session_id = ?", (session_id,)
+        )
+        if deleted.rowcount != 1:
+            raise SessionConflict("原生历史已变化")
 
     def get_recovery_mapping(self, session_id: str) -> RecoveryMapping | None:
         row = self._transaction.connection.execute(

@@ -77,6 +77,7 @@ class SQLiteStorage(AuditedStorage):
                 tx = _Transaction(connection)
                 try:
                     yield tx
+                    tx.sessions.validate_commit()
                     tx.runs.validate_commit()
                 finally:
                     tx.close()
