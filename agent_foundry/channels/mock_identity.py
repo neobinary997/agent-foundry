@@ -74,11 +74,9 @@ class MockIdentitySource:
             return
         self._identities = {}
         for account, permissions in _PERMISSIONS.items():
-            employee = TrustedIdentity(
+            self._identities[account.value] = TrustedIdentity(
                 PrincipalKind.USER, account.value, DEVELOPMENT_SCOPE, permissions
             )
-            for prefix in ("", "web:", "feishu:"):
-                self._identities[prefix + account] = employee
 
     def identify(self, host_context: object, /) -> TrustedIdentity | None:
         if isinstance(host_context, ExternalIdentity):

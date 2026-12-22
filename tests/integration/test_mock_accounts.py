@@ -5,11 +5,18 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from agent_foundry.bootstrap import StorageBackend, start
-from agent_foundry.channels import ExternalIdentity, MockIdentitySource, resolve_call_context
+from agent_foundry.channels import ExternalIdentity, MockIdentitySource
 from agent_foundry.channels.mock_identity import Account
 from agent_foundry.framework.authorization import AgentAction
 from tests.contracts.provider_contract import CONFIG
-from tests.mock_accounts import configure_agent, grant_tester, login
+from tests.mock_accounts import (
+    FEISHU_TESTER,
+    TESTER_BINDINGS,
+    WEB_TESTER,
+    configure_agent,
+    grant_tester,
+    login,
+)
 
 
 class EmployeeTests(unittest.IsolatedAsyncioTestCase):
@@ -17,8 +24,7 @@ class EmployeeTests(unittest.IsolatedAsyncioTestCase):
         for backend in (StorageBackend.MEMORY, StorageBackend.SQLITE):
             with self.subTest(backend=backend), TemporaryDirectory() as root:
                 path = Path(root) / "test.sqlite" if backend == StorageBackend.SQLITE else None
-                sender = ExternalIdentity("feishu", "bot", "ou_test")
-                source = MockIdentitySource(bindings=[(sender, Account.TESTER)])
+                source = MockIdentitySource(bindings=TESTER_BINDINGS)
                 with closing(start(backend, sqlite_path=path, identity_source=source)) as app:
                     admin, developer, tester, user, auditor = (
                         login(app, name)
@@ -64,30 +70,38 @@ class EmployeeTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(app.list_agents(user), ())
                     with self.assertRaisesRegex(LookupError, "无正式版本"):
                         app.get_agent(draft.agent_id, user)
-                    mobile = resolve_call_context(app.identity_source, sender)
-                    with self.assertRaises(PermissionError):
-                        app.get_draft_agent(draft, mobile)
+                    callers = (login(app, WEB_TESTER), login(app, FEISHU_TESTER))
+                    for caller in callers:
+                        with self.assertRaises(PermissionError):
+                            app.get_draft_agent(draft, caller)
                     grant_tester(app, draft.agent_id)
                     other = app.create_agent("另一个", admin)
                     with self.assertRaises(PermissionError):
                         app.get_draft_agent(other, tester)
-                    self.assertEqual(app.get_draft_agent(draft, mobile).agent_id, draft.agent_id)
+                    for caller in callers:
+                        self.assertEqual(
+                            app.get_draft_agent(draft, caller).agent_id, draft.agent_id
+                        )
                     app.grants.revoke(
                         admin, draft.agent_id, tester.principal_kind, tester.principal_id
                     )
-                    with self.assertRaises(PermissionError):
-                        app.get_draft_agent(draft, mobile)
+                    for caller in callers:
+                        with self.assertRaises(PermissionError):
+                            app.get_draft_agent(draft, caller)
 
     async def test_debug_and_history_permissions_are_independent_for_the_same_employee(
         self,
     ) -> None:
         app = start(
-            StorageBackend.MEMORY, identity_source=MockIdentitySource(), retain_messages=True
+            StorageBackend.MEMORY,
+            identity_source=MockIdentitySource(bindings=TESTER_BINDINGS),
+            retain_messages=True,
         )
         self.addCleanup(app.close)
         draft = configure_agent(app, "simulated", CONFIG)
-        tester = login(app, "web:tester")
-        first = await app.get_draft_agent(draft, tester).execute("首轮", tester)
+        tester = login(app, WEB_TESTER)
+        web_entry = app.get_draft_agent(draft, tester)
+        first = await web_entry.execute("首轮", tester)
         result = await app.wait(first.id, tester)
         self.assertEqual(result.reply, "合成回复")
 
@@ -104,7 +118,7 @@ class EmployeeTests(unittest.IsolatedAsyncioTestCase):
             )
 
         regrant(AgentAction.DEBUG)
-        mobile = login(app, "feishu:tester")
+        mobile = login(app, FEISHU_TESTER)
         with self.subTest(operation="events"), self.assertRaises(PermissionError):
             await anext(app.events(first.id, mobile, after_sequence=2))
         with self.subTest(operation="get_run"), self.assertRaises(PermissionError):
@@ -112,7 +126,8 @@ class EmployeeTests(unittest.IsolatedAsyncioTestCase):
         with self.subTest(operation="wait"), self.assertRaises(PermissionError):
             await app.wait(first.id, mobile)
 
-        live = await app.get_draft_agent(draft, mobile).execute("新调试", mobile)
+        mobile_entry = app.get_draft_agent(draft, mobile)
+        live = await mobile_entry.execute("新调试", mobile)
         stream = app.events(live.id, tester)
         self.assertEqual((await anext(stream)).kind, "PENDING")
         self.assertEqual((await app.wait(live.id, mobile)).reply, "合成回复")
@@ -121,6 +136,9 @@ class EmployeeTests(unittest.IsolatedAsyncioTestCase):
         regrant(AgentAction.READ_OWN_HISTORY)
         with self.assertRaises(PermissionError):
             app.get_draft_agent(draft, tester)
+        for entry, identity in ((web_entry, WEB_TESTER), (mobile_entry, FEISHU_TESTER)):
+            with self.subTest(channel=identity.channel), self.assertRaises(PermissionError):
+                await entry.execute("撤权后调试", login(app, identity))
         self.assertEqual(app.get_run(first.id, tester), result)
         self.assertEqual(await app.wait(first.id, mobile), result)
         replay = app.events(first.id, mobile, after_sequence=2)
@@ -130,7 +148,11 @@ class EmployeeTests(unittest.IsolatedAsyncioTestCase):
             await anext(replay)
 
     async def test_admin_uses_own_authority_and_preserves_the_employee_session(self) -> None:
-        source = MockIdentitySource()
+        web_admin = ExternalIdentity("web", "console", "admin")
+        feishu_admin = ExternalIdentity("feishu", "test-app", "ou_admin")
+        source = MockIdentitySource(
+            bindings=[*TESTER_BINDINGS, (web_admin, Account.ADMIN), (feishu_admin, Account.ADMIN)]
+        )
         app = start(
             StorageBackend.MEMORY,
             identity_source=source,
@@ -141,10 +163,10 @@ class EmployeeTests(unittest.IsolatedAsyncioTestCase):
 
         admin = login(app, "admin")
         developer = login(app, "developer")
-        tester = login(app, "web:tester")
+        tester = login(app, WEB_TESTER)
         draft = configure_agent(app, "simulated", CONFIG)
         first = await app.get_draft_agent(draft, tester).execute("首轮", tester)
-        mobile = login(app, "feishu:tester")
+        mobile = login(app, FEISHU_TESTER)
         self.assertEqual((await app.wait(first.id, mobile)).status, "COMPLETED")
         user = login(app, "user")
         app.grants.grant(
@@ -169,14 +191,14 @@ class EmployeeTests(unittest.IsolatedAsyncioTestCase):
             app.get_run(first.id, mobile)
         self.assertEqual(app.get_run(first.id, admin).reply, "合成回复")
         self.assertEqual([e.kind async for e in app.events(first.id, admin)][-1], "COMPLETED")
-        follow = app.get_session_agent(first.session_id, login(app, "web:admin"))
+        follow = app.get_session_agent(first.session_id, login(app, web_admin))
         with self.assertRaises(PermissionError):
             await follow.resume(first.session_id, "借用管理员入口", developer)
         with self.assertRaises(PermissionError):
             await follow.resume(
                 first.session_id, "失去管理权限", replace(admin, permissions=developer.permissions)
             )
-        actor = login(app, "feishu:admin")
+        actor = login(app, feishu_admin)
         second = await follow.resume(first.session_id, "管理员追问", actor)
         self.assertEqual(second.session_id, first.session_id)
         self.assertEqual((await app.wait(second.id, admin)).status, "COMPLETED")

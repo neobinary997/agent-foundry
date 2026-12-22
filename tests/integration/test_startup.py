@@ -73,13 +73,11 @@ class StartupTests(unittest.TestCase):
                 app.dispatch(host, spoofed, lambda ctx, _: ctx)
                 for host in (
                     account,
-                    f"web:{account}",
-                    f"feishu:{account}",
                     ExternalIdentity("web", "console", account),
                     ExternalIdentity("feishu", "bot", f"ou_{account}"),
                 )
             ]
-            self.assertEqual(len({c.request_id for c in callers}), 5)
+            self.assertEqual(len({c.request_id for c in callers}), 3)
             self.assertEqual(
                 {(c.principal_kind, c.principal_id, c.scope) for c in callers},
                 {(PrincipalKind.USER, account, "development")},
@@ -88,6 +86,9 @@ class StartupTests(unittest.TestCase):
             self.assertEqual(
                 "audit.read" in callers[0].permissions, account in {"admin", "auditor"}
             )
+            for alias in (f"web:{account}", f"feishu:{account}"):
+                with self.subTest(alias=alias), self.assertRaises(IdentityRejected):
+                    app.dispatch(alias, spoofed, lambda *_: self.fail("旧渠道别名进入业务处理"))
         for unknown in (None, "", "guest", "web:unknown", "email:admin", "web:feishu:admin"):
             with self.assertRaises(IdentityRejected):
                 app.dispatch(unknown, spoofed, lambda ctx, _: ctx)

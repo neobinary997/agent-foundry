@@ -15,14 +15,14 @@ from agent_foundry.framework.interfaces.submission import RunEvent
 from agent_foundry.framework.sessions import HistoryService
 from agent_foundry.runtimes.simulated import SimulatedRuntime, SimulationPlan
 from tests.contracts.provider_contract import CONFIG
-from tests.mock_accounts import configure_agent, login
+from tests.mock_accounts import FEISHU_TESTER, TESTER_BINDINGS, WEB_TESTER, configure_agent, login
 
 
 class HistoryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.app = start(
             StorageBackend.MEMORY,
-            identity_source=MockIdentitySource(),
+            identity_source=MockIdentitySource(bindings=TESTER_BINDINGS),
             retain_messages=True,
             retain_native_history=True,
         )
@@ -37,13 +37,15 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
         app = self.app
         self.engine.enqueue(SimulationPlan(chunks=("20", "件"), reply="20 件"))
         self.engine.enqueue(SimulationPlan(chunks=("8", "件"), reply="8 件"))
-        first = await self.entry.execute("一组 12 件，二组 8 件。合计多少？", login(app, "tester"))
+        first = await self.entry.execute(
+            "一组 12 件，二组 8 件。合计多少？", login(app, WEB_TESTER)
+        )
         await app.wait(first.id, login(app, "tester"))
         follow = app.get_session_agent(first.session_id, login(app, "tester"))
         second = await follow.resume(first.session_id, "二组多少？", login(app, "tester"))
         await app.wait(second.id, login(app, "tester"))
 
-        reader = login(app, "feishu:tester")
+        reader = login(app, FEISHU_TESTER)
         page = app.history.list_messages(first.session_id, reader, limit=3)
         self.assertEqual([m.sequence for m in page], [1, 2, 3])
         tail = app.history.list_messages(
@@ -75,7 +77,7 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_event_pages_are_scoped_to_each_run_and_match_committed_replay(self) -> None:
         app = self.app
-        first = await self.entry.execute("首问", login(app, "tester"))
+        first = await self.entry.execute("首问", login(app, WEB_TESTER))
         await app.wait(first.id, login(app, "tester"))
         follow = app.get_session_agent(first.session_id, login(app, "tester"))
         self.engine.enqueue(SimulationPlan(chunks=("一", "二", "三"), reply="合成结果"))
@@ -86,7 +88,7 @@ class HistoryTests(unittest.IsolatedAsyncioTestCase):
             actual: list[RunEvent] = []
             sequence = 0
             while page := app.history.list_events(
-                handle.id, login(app, "feishu:tester"), after_sequence=sequence, limit=2
+                handle.id, login(app, FEISHU_TESTER), after_sequence=sequence, limit=2
             ):
                 self.assertGreater(page[0].sequence, sequence)
                 self.assertLessEqual(len(page), 2)

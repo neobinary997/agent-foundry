@@ -6,7 +6,7 @@ from agent_foundry.bootstrap import StorageBackend, start
 from agent_foundry.channels import MockIdentitySource
 from agent_foundry.framework.interfaces.resources import ProviderConfig
 from tests.contracts.test_sdk import Loopback
-from tests.mock_accounts import configure_agent, login
+from tests.mock_accounts import FEISHU_TESTER, TESTER_BINDINGS, WEB_TESTER, configure_agent, login
 
 
 class SDKTests(unittest.IsolatedAsyncioTestCase):
@@ -21,7 +21,7 @@ class SDKTests(unittest.IsolatedAsyncioTestCase):
                     protocol, "deepseek-flash", "https://invalid.test", "env:UNTRUSTED"
                 )
                 draft = configure_agent(app, engine, config)
-                user = login(app, "web:tester")
+                user = login(app, "tester")
                 first = await app.get_draft_agent(draft, user).execute("首问", user)
                 view = await app.wait(first.id, user)
                 self.assertEqual(
@@ -38,18 +38,18 @@ class SDKTests(unittest.IsolatedAsyncioTestCase):
                     StorageBackend.MEMORY,
                     retain_messages=True,
                     retain_native_history=True,
-                    identity_source=MockIdentitySource(),
+                    identity_source=MockIdentitySource(bindings=TESTER_BINDINGS),
                     provider_credentials={config.endpoint: config.credential_ref},
                 )
                 self.addCleanup(app.close)
                 draft = configure_agent(app, engine, config)
-                user = login(app, "web:tester")
+                user = login(app, WEB_TESTER)
                 first = await app.get_draft_agent(draft, user).execute("首轮标记XYZ", user)
                 self.assertEqual((await app.wait(first.id, user)).reply, "合成报告")
                 app.resources.save_provider(
                     login(app, "admin"), engine, engine, replace(config, model="other-model")
                 )
-                caller = login(app, "feishu:tester")
+                caller = login(app, FEISHU_TESTER)
                 second = await app.get_session_agent(first.session_id, caller).resume(
                     first.session_id, "追问ABC", caller
                 )

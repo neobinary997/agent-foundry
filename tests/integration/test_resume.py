@@ -9,7 +9,7 @@ from agent_foundry.channels import MockIdentitySource
 from agent_foundry.framework.interfaces.runtime import NativeHistoryUnavailable, Request
 from agent_foundry.runtimes.simulated import SimulatedRuntime, SimulationPlan
 from tests.contracts.provider_contract import CONFIG
-from tests.mock_accounts import configure_agent, login
+from tests.mock_accounts import FEISHU_TESTER, TESTER_BINDINGS, WEB_TESTER, configure_agent, login
 
 
 class ResumeTests(unittest.IsolatedAsyncioTestCase):
@@ -169,7 +169,7 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
     async def test_two_turns_share_pinned_configuration_and_history_only(self) -> None:
         app = start(
             StorageBackend.MEMORY,
-            identity_source=MockIdentitySource(),
+            identity_source=MockIdentitySource(bindings=TESTER_BINDINGS),
             retain_messages=True,
             retain_native_history=True,
             pending_capacity=1,
@@ -181,7 +181,7 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
         runtime.enqueue(SimulationPlan(reply="来自附录"))
         app.runtimes.register("report", runtime)
         app.handlers.register("report-v1", Handler("整理{}".format, "核验{}".format))
-        user = login(app, "web:tester")
+        user = login(app, WEB_TESTER)
         draft = app.save_draft(
             configure_agent(app, "simulated", CONFIG),
             {"engine": "report", "application_revision": "report-v1"},
@@ -200,7 +200,7 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
         )
         follow = app.get_session_agent(first.session_id, user)
         self.assertEqual(follow.configuration_fingerprint, entry.configuration_fingerprint)
-        caller = login(app, "feishu:tester")
+        caller = login(app, FEISHU_TESTER)
         second = await follow.resume(first.session_id, "依据", caller)
         self.assertEqual(second.session_id, first.session_id)
         self.assertNotEqual(first.id, second.id)
@@ -253,7 +253,7 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
                     retain_native_history=history,
                 )
                 self.addCleanup(app.close)
-                user = login(app, "web:tester")
+                user = login(app, "tester")
                 first = await app.get_draft_agent(
                     configure_agent(app, "simulated", CONFIG), user
                 ).execute("材料", user)

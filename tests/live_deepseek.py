@@ -9,7 +9,7 @@ from uuid import uuid4
 from agent_foundry.bootstrap import StorageBackend, start
 from agent_foundry.channels import MockIdentitySource
 from agent_foundry.framework.interfaces.resources import ProviderConfig
-from tests.mock_accounts import configure_agent, login
+from tests.mock_accounts import FEISHU_TESTER, TESTER_BINDINGS, WEB_TESTER, configure_agent, login
 
 
 class DeepSeekLive(unittest.IsolatedAsyncioTestCase):
@@ -29,12 +29,12 @@ class DeepSeekLive(unittest.IsolatedAsyncioTestCase):
             StorageBackend.MEMORY,
             retain_messages=True,
             retain_native_history=True,
-            identity_source=MockIdentitySource(),
+            identity_source=MockIdentitySource(bindings=TESTER_BINDINGS),
             provider_credentials={endpoint: config.credential_ref},
         )
         self.addCleanup(app.close)
         draft = configure_agent(app, engine, config, "按用户要求只输出答案，不加解释。")
-        user = login(app, "web:tester")
+        user = login(app, WEB_TESTER)
         code = uuid4().hex[:8].upper()
         first = await app.get_draft_agent(draft, user).execute(
             f"本次报告代号为 {code}。一组 12 件，二组 8 件。请只输出合计数字。", user
@@ -43,7 +43,7 @@ class DeepSeekLive(unittest.IsolatedAsyncioTestCase):
         print(f"{engine} {version(package)} {one.model} {one.run_id} {one.status}", flush=True)
         self.assertEqual((one.status, one.model), ("COMPLETED", config.model))
         self.assertTrue(one.reply and one.reply.strip() == "20", "首轮合计不符")
-        caller = login(app, "feishu:tester")
+        caller = login(app, FEISHU_TESTER)
         second = await app.get_session_agent(first.session_id, caller).resume(
             first.session_id, "上一轮报告的代号是什么？只输出代号。", caller
         )

@@ -10,14 +10,14 @@ from agent_foundry.framework.interfaces.runtime import NativeHistoryUnavailable
 from agent_foundry.framework.interfaces.submission import CapacityExceeded, SessionConflict
 from agent_foundry.runtimes.simulated import SimulatedRuntime, SimulationPause, SimulationPlan
 from tests.contracts.provider_contract import CONFIG
-from tests.mock_accounts import configure_agent, login
+from tests.mock_accounts import FEISHU_TESTER, TESTER_BINDINGS, WEB_TESTER, configure_agent, login
 
 
 class CancelTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.app = start(
             StorageBackend.MEMORY,
-            identity_source=MockIdentitySource(),
+            identity_source=MockIdentitySource(bindings=TESTER_BINDINGS),
             retain_messages=True,
             retain_native_history=True,
             pending_capacity=1,
@@ -162,7 +162,7 @@ class CancelTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cancel_requires_current_debug_grant_and_session_ownership(self) -> None:
         app = self.app
-        owner = login(app, "tester")
+        owner = login(app, WEB_TESTER)
         pause = SimulationPause()
         self.engine.enqueue(SimulationPlan(pause=pause))
         handle = await self.entry.execute("材料", owner)
@@ -186,7 +186,7 @@ class CancelTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(app.get_run(handle.id, owner).status, "RUNNING")
             self.assertEqual(self.engine.call_count, 1)
-            self.assertTrue(await app.cancel(handle.id, login(app, "feishu:tester")))
+            self.assertTrue(await app.cancel(handle.id, login(app, FEISHU_TESTER)))
             other = await self.entry.execute("其他会话", login(app, "tester"))
             async with asyncio.timeout(1):
                 self.assertEqual((await app.wait(other.id, owner)).status, "COMPLETED")

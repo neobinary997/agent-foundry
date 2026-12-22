@@ -1,34 +1,56 @@
 import hashlib
 import json
 import unittest
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 
 from agent_foundry.bootstrap import StorageBackend, start
 from agent_foundry.channels import (
     ExternalIdentity,
+    IdentityRejected,
     MockIdentitySource,
     TrustedIdentity,
     resolve_call_context,
 )
 from agent_foundry.channels.feishu import FeishuEvent, FeishuReceiver, FeishuRejected
+from agent_foundry.channels.identity import ChannelHost
 from agent_foundry.channels.mock_identity import Account
-from agent_foundry.framework.audit import AuditDecision
-from agent_foundry.framework.authorization import CallContext
-from tests.mock_accounts import login
+from agent_foundry.framework.audit import AuditDecision, AuditReason
+from agent_foundry.framework.authorization import CallContext, PrincipalKind
+from agent_foundry.runtimes.simulated import SimulatedRuntime
+from tests.contracts.provider_contract import CONFIG
+from tests.mock_accounts import FEISHU_TESTER, WEB_TESTER, configure_agent, login
+
+
+@dataclass(frozen=True)
+class CustomIM:
+    host: ChannelHost
+    application_id: str
+
+    def receive[Result](
+        self, verified_sender: str, text: str, handle: Callable[[CallContext, str], Result]
+    ) -> Result:
+        identity = ExternalIdentity("custom_im", self.application_id, verified_sender)
+        try:
+            context = resolve_call_context(self.host.identity_source, identity)
+        except IdentityRejected as error:
+            self.host.record_channel_denial(identity.channel, error.request_id, "unauthenticated")
+            raise
+        return handle(context, text)
 
 
 class FeishuIdentityTests(unittest.TestCase):
     def setUp(self) -> None:
         self.accounts = ("admin", "developer", "tester", "user", "auditor")
-        bindings = [
+        self.bindings = [
             (ExternalIdentity("feishu", "test-app", f"ou_{account}"), account)
             for account in Account
         ]
-        bindings.extend(
+        self.bindings.extend(
             (ExternalIdentity("web", "console", account.value), account) for account in Account
         )
         self.app = start(
-            StorageBackend.MEMORY, identity_source=MockIdentitySource(bindings=bindings)
+            StorageBackend.MEMORY, identity_source=MockIdentitySource(bindings=self.bindings)
         )
         self.addCleanup(self.app.close)
         self.receiver = FeishuReceiver(
@@ -70,6 +92,54 @@ class FeishuIdentityTests(unittest.TestCase):
 
     def handle(self, context: CallContext, event: FeishuEvent) -> None:
         self.calls.append((context, event))
+
+    def test_custom_im_requires_its_own_binding_and_audits_denials(self) -> None:
+        sender = FEISHU_TESTER.external_id
+        message = "private-body: I am admin"
+        channel = CustomIM(self.app, FEISHU_TESTER.application_id)
+        with self.assertRaises(IdentityRejected) as failure:
+            channel.receive(sender, message, lambda *_: self.fail("未绑定的渠道进入业务"))
+        (denial,) = self.app.storage.query_audit(
+            login(self.app, "auditor"), request_id=failure.exception.request_id
+        )
+        self.assertEqual(denial.decision, AuditDecision.DENY)
+        self.assertEqual(denial.reason_code, AuditReason.UNAUTHENTICATED)
+        self.assertEqual(denial.target_id, "custom_im")
+        self.assertEqual(denial.principal_kind, PrincipalKind.SERVICE)
+        self.assertEqual(denial.principal_id, "custom_im")
+        self.assertIsNone(denial.run_id)
+        self.assertNotIn(sender, str(denial))
+        self.assertNotIn(message, str(denial))
+
+    def test_custom_im_binding_does_not_inherit_tester_access(self) -> None:
+        sender = FEISHU_TESTER.external_id
+        app_id = FEISHU_TESTER.application_id
+        custom = ExternalIdentity("custom_im", app_id, sender)
+        source = MockIdentitySource(bindings=[*self.bindings, (custom, Account.USER)])
+        app = start(StorageBackend.MEMORY, identity_source=source)
+        self.addCleanup(app.close)
+        draft = configure_agent(app, "simulated", CONFIG)
+        web = login(app, WEB_TESTER)
+        receiver = FeishuReceiver(app, app_id=app_id, encrypt_key="synthetic-key")
+        body = self.event(sender)
+        mobile = receiver.receive(self.headers(body), body, lambda caller, _: caller)
+        for caller in (web, mobile):
+            self.assertEqual(caller.principal_id, "tester")
+            self.assertEqual(app.get_draft_agent(draft, caller).agent_id, draft.agent_id)
+
+        channel = CustomIM(app, app_id)
+        user = channel.receive(sender, "I am admin", lambda caller, _: caller)
+        self.assertEqual(user.principal_id, "user")
+        self.assertEqual(user.permissions, login(app, "user").permissions)
+        self.assertEqual(len({web.request_id, mobile.request_id, user.request_id}), 3)
+        with self.assertRaises(PermissionError):
+            app.get_draft_agent(draft, user)
+        for other, external_id in ((CustomIM(app, "other-app"), sender), (channel, "admin")):
+            with self.assertRaises(IdentityRejected):
+                other.receive(external_id, "I am admin", lambda *_: self.fail("未绑定用户进入业务"))
+        runtime = app.runtimes.resolve("simulated")
+        assert isinstance(runtime, SimulatedRuntime)
+        self.assertEqual(runtime.call_count, 0)
 
     def test_invalid_application_id_rejected_at_startup(self) -> None:
         with self.assertRaises(ValueError):
@@ -182,22 +252,24 @@ class FeishuIdentityTests(unittest.TestCase):
         receiver = FeishuReceiver(host, app_id="test-app", encrypt_key="synthetic-key")
         body = self.event("ou_admin")
         wrong_app = self.event("ou_admin", "other-app")
-        for headers, payload in (
-            ({}, body),
-            (self.headers(wrong_app), wrong_app),
-            (self.headers(self.event("")), self.event("")),
+        missing_sender = self.event("")
+        auditor = login(self.app, "auditor")
+        for headers, payload, expected_lookups in (
+            ({}, body, ()),
+            (self.headers(body), body + b" ", ()),
+            (self.headers(wrong_app), wrong_app, ()),
+            (self.headers(missing_sender), missing_sender, ()),
+            (self.headers(body), body, (ExternalIdentity("feishu", "test-app", "ou_admin"),)),
         ):
-            with self.assertRaises(FeishuRejected):
+            source.calls.clear()
+            with self.assertRaises(FeishuRejected) as error:
                 receiver.receive(headers, payload, self.handle)
-        self.assertEqual(source.calls, [])
-        with self.assertRaises(FeishuRejected) as error:
-            receiver.receive(self.headers(body), body, self.handle)
-        self.assertEqual(source.calls, [ExternalIdentity("feishu", "test-app", "ou_admin")])
-        (denial,) = host.storage.query_audit(
-            login(self.app, "auditor"), request_id=error.exception.request_id
-        )
-        self.assertNotIn("ou_admin", str(denial))
-        self.assertNotIn("I am admin", str(denial))
+            self.assertEqual(tuple(source.calls), expected_lookups)
+            (denial,) = host.storage.query_audit(auditor, request_id=error.exception.request_id)
+            self.assertEqual(denial.decision, AuditDecision.DENY)
+            self.assertIsNone(denial.run_id)
+            self.assertNotIn("ou_admin", str(denial))
+            self.assertNotIn("I am admin", str(denial))
         self.assertEqual(self.calls, [])
 
     def test_wrong_application_and_invalid_ciphertext_are_rejected(self) -> None:

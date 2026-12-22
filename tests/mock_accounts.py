@@ -1,13 +1,19 @@
 """通过开发身份入口准备联调数据，每次操作使用独立请求身份。"""
 
 from agent_foundry.bootstrap import Application
+from agent_foundry.channels import ExternalIdentity
+from agent_foundry.channels.mock_identity import Account
 from agent_foundry.framework.agents import Draft
 from agent_foundry.framework.authorization import AgentAction, CallContext
 from agent_foundry.framework.interfaces.resources import ProviderConfig
 
+WEB_TESTER = ExternalIdentity("web", "console", "tester")
+FEISHU_TESTER = ExternalIdentity("feishu", "test-app", "ou_tester")
+TESTER_BINDINGS = ((WEB_TESTER, Account.TESTER), (FEISHU_TESTER, Account.TESTER))
 
-def login(app: Application[object], account: str) -> CallContext:
-    return app.dispatch(account, None, lambda caller, _: caller)
+
+def login(app: Application[object], identity: str | ExternalIdentity) -> CallContext:
+    return app.dispatch(identity, None, lambda caller, _: caller)
 
 
 def grant_tester(app: Application[object], agent_id: str) -> None:

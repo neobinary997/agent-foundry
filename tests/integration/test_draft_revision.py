@@ -9,14 +9,14 @@ from agent_foundry.framework.authorization import AgentAction
 from agent_foundry.framework.interfaces.runtime import NativeHistoryUnavailable, Request
 from agent_foundry.runtimes.simulated import SimulatedRuntime
 from tests.contracts.provider_contract import CONFIG
-from tests.mock_accounts import configure_agent, login
+from tests.mock_accounts import FEISHU_TESTER, TESTER_BINDINGS, WEB_TESTER, configure_agent, login
 
 
 class DraftRevisionTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         app = start(
             StorageBackend.MEMORY,
-            identity_source=MockIdentitySource(),
+            identity_source=MockIdentitySource(bindings=TESTER_BINDINGS),
             retain_messages=True,
             retain_native_history=True,
         )
@@ -32,7 +32,7 @@ class DraftRevisionTests(unittest.IsolatedAsyncioTestCase):
             login(app, "developer"),
         )
         self.old = app.get_draft_agent(original, login(app, "tester"))
-        self.first = await self.old.execute("材料", login(app, "web:tester"))
+        self.first = await self.old.execute("材料", login(app, WEB_TESTER))
         result = await app.wait(self.first.id, login(app, "tester"))
         self.assertEqual((result.model, result.reply), ("model-1", "旧核验：合成回复"))
 
@@ -58,7 +58,7 @@ class DraftRevisionTests(unittest.IsolatedAsyncioTestCase):
     async def test_follow_up_and_new_session_use_their_own_revision_and_history(self) -> None:
         app = self.app
         sid = self.first.session_id
-        follow = app.get_session_agent(sid, login(app, "feishu:tester"))
+        follow = app.get_session_agent(sid, login(app, FEISHU_TESTER))
         other = login(app, "user")
         app.grants.grant(
             login(app, "admin"),
@@ -71,7 +71,7 @@ class DraftRevisionTests(unittest.IsolatedAsyncioTestCase):
             app.get_session_agent(sid, login(app, "user"))
         with self.assertRaises(PermissionError):
             await follow.resume(sid, "借用会话", login(app, "user"))
-        resumed = await follow.resume(sid, "追问", login(app, "feishu:tester"))
+        resumed = await follow.resume(sid, "追问", login(app, FEISHU_TESTER))
         old_result = await app.wait(resumed.id, login(app, "tester"))
         self.assertEqual((old_result.model, old_result.reply), ("model-1", "旧核验：合成回复"))
 
