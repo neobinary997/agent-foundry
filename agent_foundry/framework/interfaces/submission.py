@@ -55,7 +55,7 @@ class Run:
     status: RunStatus = field(init=False, default="PENDING")
 
     @property
-    def requires_cleanup(self) -> bool:
+    def defers_session_release(self) -> bool:
         return self.started_at is not None and self.status in ("CANCELLED", "TIMEOUT")
 
     def __post_init__(self) -> None:
@@ -137,7 +137,9 @@ class SessionStore(Protocol):
         *,
         reply: str | None,
         mapping: RecoveryMapping | None,
-    ) -> None: ...
+    ) -> None:
+        """通常随终态释放。运行中取消或超时须等引擎和工作目录清理完再单独释放。"""
+        ...
 
     def insert_session(self, session: Session) -> None: ...
 
@@ -175,7 +177,9 @@ class RunStore(Protocol):
         at: datetime,
         *,
         error_code: AuditReason | None = None,
-    ) -> None: ...
+    ) -> None:
+        """按原状态提交唯一终态和事件。排队时只可取消或排队超时。"""
+        ...
 
     def append_event(self, event: RunEvent) -> None: ...
 

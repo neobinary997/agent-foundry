@@ -344,7 +344,7 @@ class _Transaction:
         )
         if run is None:
             run = self._expect_run(run_id, "CANCELLED", "TIMEOUT")
-            if not run.requires_cleanup:
+            if not run.defers_session_release:
                 raise ValueError("执行未进入清理阶段")
         if run.ended_at is None or run.session_id != session_id:
             raise ValueError("释放会话须与本轮终态一起提交")
@@ -384,7 +384,7 @@ class _Transaction:
                     raise ValueError("启动追问时须使用原生映射")
             if (
                 change.after.ended_at is not None
-                and not change.after.requires_cleanup
+                and not change.after.defers_session_release
                 and change.after.run_id not in self._releases
             ):
                 raise ValueError("执行终态须与会话释放一起提交")

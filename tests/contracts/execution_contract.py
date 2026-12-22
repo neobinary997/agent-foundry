@@ -1,13 +1,15 @@
 import asyncio
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from unittest.mock import patch
 
 from agent_foundry.framework.audit import AuditEvent
-from agent_foundry.framework.authorization import CallContext
+from agent_foundry.framework.authorization import AgentAction, CallContext
 from agent_foundry.framework.execution.submission import RunHandle, RunInterrupted
 from agent_foundry.framework.interfaces.storage import Transaction
 from agent_foundry.framework.interfaces.submission import SessionConflict
+from agent_foundry.runtimes.simulated import SimulationPause, SimulationPlan
 from tests.contracts.audit_contract import context
 from tests.contracts.submission_contract import SubmissionFixture
 
@@ -102,6 +104,60 @@ class TurnLifecycle(SubmissionFixture):
 
 
 class ExecutionContract(TurnLifecycle):
+    async def test_cancel_after_commit_before_dispatch_does_not_restart_the_run(self) -> None:
+        transaction = self.app.storage.transaction
+        cancelled: list[bool] = []
+
+        @contextmanager
+        def cancel_on_commit() -> Iterator[Transaction]:
+            with transaction() as tx:
+                before = tx.runs.list_runs()
+                yield tx
+                after = tx.runs.list_runs()
+            if len(after) > len(before):
+                cancel = self.app.cancel(after[-1].run_id, context("debug"))
+                with ThreadPoolExecutor(1) as pool:
+                    cancelled.append(pool.submit(asyncio.run, cancel).result(timeout=2))
+
+        with patch.object(self.app.storage, "transaction", cancel_on_commit):
+            handle = await self.submit("材料", self.user)
+        self.assertEqual(cancelled, [True])
+        self.assertEqual((await self.app.wait(handle.id, self.user)).status, "CANCELLED")
+        self.assertEqual(self.runtime.call_count, 0)
+        self.assertEqual([e.kind for e in self.snapshot().events], ["PENDING", "CANCELLED"])
+        audit = self.app.storage.query_audit(context("audit.read"))
+        self.assertFalse([e for e in audit if e.action == "run.execute"])
+
+    async def test_debug_grant_in_another_scope_cannot_cancel_owners_run(self) -> None:
+        other = context("debug", "team-b")
+        self.app.grants.grant(
+            context("grant.manage", other.scope),
+            self.draft.agent_id,
+            other.principal_kind,
+            other.principal_id,
+            frozenset({AgentAction.DEBUG}),
+        )
+        pause = SimulationPause()
+        self.runtime.enqueue(SimulationPlan(pause=pause))
+        handle = await self.entry.execute("材料", self.user)
+        try:
+            await asyncio.wait_for(pause.reached.wait(), 1)
+            before = self.snapshot()
+            with self.assertRaises(PermissionError):
+                await self.app.cancel(handle.id, other)
+            self.assertEqual(self.snapshot(), before)
+            audit = self.app.storage.query_audit(
+                context("audit.read", other.scope), request_id=other.request_id
+            )
+            self.assertEqual(
+                [(e.action, e.decision, e.run_id) for e in audit],
+                [("run.cancel", "deny", handle.id)],
+            )
+            self.assertTrue(await self.app.cancel(handle.id, context("debug")))
+        finally:
+            pause.release.set()
+        self.assertEqual((await self.app.wait(handle.id, self.user)).status, "CANCELLED")
+
     async def test_wait_delivers_only_after_terminal_commit(self) -> None:
         transaction = self.app.storage.transaction
         observed: list[tuple[str, int, bool]] = []

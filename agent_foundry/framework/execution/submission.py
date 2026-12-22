@@ -63,8 +63,8 @@ class _Pending:
     environment: Environment
     runtime: Runtime
     request: Request
-    directory: TemporaryDirectory[str]
-    terminal: Future[None] = field(default_factory=Future)
+    cleanup: Callable[[], None]
+    terminal: Future[None]
     changed: Future[None] = field(default_factory=Future)
 
 
@@ -105,13 +105,13 @@ class PendingRuns:
         self._items: dict[str, _Pending] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._lock = Condition()
-        self._submitting = 0
+        self._submitting: dict[str, Future[None]] = {}
         self._closed = False
 
     def close(self) -> None:
         with self._lock:
             self._closed = True
-            self._lock.wait_for(lambda: self._submitting == 0)
+            self._lock.wait_for(lambda: not self._submitting)
             items, self._items = self._items, {}
             tasks, self._tasks = self._tasks, {}
         for task in tasks.values():
@@ -122,7 +122,7 @@ class PendingRuns:
                 item.changed.set_result(None)
                 if not item.terminal.done():
                     item.terminal.set_result(None)
-                cleanup.callback(item.directory.cleanup)
+                cleanup.callback(item.cleanup)
 
     @contextmanager
     def slot(self) -> Iterator[Future[None]]:
@@ -156,16 +156,17 @@ class PendingRuns:
         tx.runs.check_capacity(self._capacity)
 
     @contextmanager
-    def _submitting_turn(self) -> Iterator[None]:
+    def _submitting_turn(self, run_id: str) -> Iterator[Future[None]]:
         # 关闭时等待在途提交完成移交，存储事务之间仍可并发。
         with self._lock:
             self._check_open()
-            self._submitting += 1
+            terminal: Future[None] = Future()
+            self._submitting[run_id] = terminal
         try:
-            yield
+            yield terminal
         finally:
             with self._lock:
-                self._submitting -= 1
+                del self._submitting[run_id]
                 self._lock.notify_all()
 
     def submit[T: DraftBinding](
@@ -181,7 +182,7 @@ class PendingRuns:
     ) -> RunHandle:
         retained = redact(prepared) if self._retain_messages else None
         handle = RunHandle(uuid4().hex, uuid4().hex if mapping is None else mapping.session_id)
-        with self._submitting_turn(), ExitStack() as cleanup:
+        with self._submitting_turn(handle.id) as terminal, ExitStack() as cleanup:
             directory = TemporaryDirectory(prefix="agent-foundry-")
             cleanup.callback(directory.cleanup)
             environment = Environment(owner, handle.session_id, Path(directory.name))
@@ -208,9 +209,10 @@ class PendingRuns:
                     tx, binding, context, handle, retained, resolved.provider.model, mapping
                 )
             with self._lock:
-                item = _Pending(environment, runtime, request, directory)
+                if terminal.done():
+                    return handle
+                item = _Pending(environment, runtime, request, cleanup.pop_all().close, terminal)
                 self._items[handle.id] = item
-                cleanup.pop_all()
                 task = asyncio.create_task(self._run(storage, item, verify, context, deadline))
                 self._tasks[handle.id] = task
                 task.add_done_callback(lambda finished: self._release(handle.id, finished))
@@ -224,7 +226,7 @@ class PendingRuns:
             item = self._items.pop(run_id, None)
         if item is not None:
             try:
-                item.directory.cleanup()
+                item.cleanup()
             finally:
                 item.changed.set_result(None)
                 if not item.terminal.done():
@@ -255,6 +257,7 @@ class PendingRuns:
                 retain_messages=self._retain_messages,
                 notify=lambda: self._notify(item.request.run_id),
                 stopped=item.terminal.done,
+                cleanup=item.cleanup,
                 timed_out=lambda: self._notify(item.request.run_id, stopped=True),
             )
             await turn.execute(
@@ -303,6 +306,12 @@ class PendingRuns:
         access.authorize()
         with self._lock:
             task = self._tasks.get(run_id)
+            # 其他线程可在 PENDING 已提交、调度任务尚未登记时拿到执行 ID。
+            if task is None and run_id in self._submitting:
+                if not access.cancel():
+                    return False
+                self._submitting[run_id].set_result(None)
+                return True
         # 与启动、终态提交在同一事件循环串行处理，避免跨线程直接操作 Task。
         if task is not None and task.get_loop() is not asyncio.get_running_loop():
             result = asyncio.run_coroutine_threadsafe(self._cancel(access, task), task.get_loop())
@@ -327,8 +336,9 @@ class PendingRuns:
         access.authorize()
         with self._lock:
             item = self._items.get(run_id)
-        if item is not None:
-            await asyncio.shield(asyncio.wrap_future(item.terminal))
+            terminal = item.terminal if item is not None else self._submitting.get(run_id)
+        if terminal is not None:
+            await asyncio.shield(asyncio.wrap_future(terminal))
         return access.read()
 
     def _write(

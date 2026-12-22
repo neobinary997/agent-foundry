@@ -37,6 +37,7 @@ class Turn:
     verify: Callable[[str, str], str]
     retain_messages: bool
     notify: Callable[[], None]
+    cleanup: Callable[[], None]
     stopped: Callable[[], bool]
     timed_out: Callable[[], None]
 
@@ -57,6 +58,7 @@ class Turn:
                 finally:
                     # 引擎可能忽略取消并继续产出。仅在它退出后释放已终止的会话。
                     if self.stopped():
+                        self.cleanup()
                         with storage.transaction() as tx:
                             tx.sessions.release_session(
                                 request.session_id, request.run_id, reply=None, mapping=None
@@ -122,10 +124,10 @@ class Turn:
     async def _invoke_runtime(self, deadline: float) -> _Outcome:
         access, runtime, request = self.access, self.runtime, self.request
 
-        def stopped() -> bool:
+        def discard_result() -> bool:
             return self.stopped() or asyncio.get_running_loop().time() >= deadline
 
-        if stopped():
+        if discard_result():
             return _Outcome(AuditReason.CANCELLED)
         try:
             with access.storage.transaction() as tx:
@@ -142,7 +144,7 @@ class Turn:
         redactor = StreamRedactor()
 
         async def emit(event: Event) -> None:
-            if stopped():
+            if discard_result():
                 return
             text = redactor.fragment(event.text) if stream_text else None
             try:
@@ -154,7 +156,7 @@ class Turn:
 
         try:
             result = await runtime.execute(request, emit)
-            if stopped():
+            if discard_result():
                 return _Outcome(AuditReason.CANCELLED)
             native = result.native_session_id
             mapping = None
@@ -169,7 +171,7 @@ class Turn:
         except Exception:
             return _Outcome(AuditReason.ENGINE_FAILURE)
 
-        if stopped():
+        if discard_result():
             return _Outcome(AuditReason.CANCELLED)
         try:
             reply = self.verify(request.application_revision, result.reply)

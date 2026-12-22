@@ -1,6 +1,6 @@
 import asyncio
 import unittest
-from dataclasses import replace
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from agent_foundry.bootstrap import StorageBackend, start
@@ -45,19 +45,22 @@ class CancelTests(unittest.IsolatedAsyncioTestCase):
 
     async def check_queued_stop(self, expected: str) -> None:
         app = self.app
-        first = await self.entry.execute("首问", login(app, "tester"))
-        await app.wait(first.id, login(app, "tester"))
-        follow = app.get_session_agent(first.session_id, login(app, "tester"))
         for failure in (None, "迟到失败"):
             with self.subTest(failure=failure):
+                first = await self.entry.execute("首问", login(app, "tester"))
+                await app.wait(first.id, login(app, "tester"))
+                follow = app.get_session_agent(first.session_id, login(app, "tester"))
                 pause = SimulationPause()
-                self.engine.enqueue(SimulationPlan(pause=pause, failure=failure))
+                self.engine.enqueue(SimulationPlan(pause=pause))
                 blocker = await self.entry.execute("独立会话", login(app, "tester"))
                 try:
                     await asyncio.wait_for(pause.reached.wait(), 1)
                     calls = self.engine.call_count
+                    # 迟到的名额不能让已结束的追问消耗下一次成功或失败的引擎计划。
+                    self.engine.enqueue(SimulationPlan(reply="仅重试可见", failure=failure))
                     queued = await follow.resume(first.session_id, "排队", login(app, "tester"))
                     await asyncio.sleep(0)
+                    self.assertEqual(app.get_run(queued.id, login(app, "tester")).status, "PENDING")
                     if expected == "TIMEOUT":
                         self.advance(21)
                     else:
@@ -80,17 +83,22 @@ class CancelTests(unittest.IsolatedAsyncioTestCase):
                     pause.release.set()
                 self.assertEqual(
                     (await app.wait(blocker.id, login(app, "tester"))).status,
-                    "FAILED" if failure else "COMPLETED",
+                    "COMPLETED",
                 )
-                self.assertEqual(
-                    (await app.wait(retry.id, login(app, "tester"))).status, "COMPLETED"
-                )
+                retried = await app.wait(retry.id, login(app, "tester"))
+                self.assertEqual(retried.status, "FAILED" if failure else "COMPLETED")
+                self.assertEqual(retried.reply, None if failure else "仅重试可见")
+                self.assertEqual(app.get_run(queued.id, login(app, "tester")), result)
+                self.assertIsNone(result.reply)
                 self.assertEqual(self.engine.call_count, calls + 1)
                 self.assertFalse(await app.cancel(queued.id, login(app, "tester")))
-                self.assertEqual(
-                    [e.kind async for e in app.events(queued.id, login(app, "tester"))],
-                    ["PENDING", expected],
-                )
+                await self.assert_events(queued.id, ["PENDING", expected])
+
+    async def assert_events(self, run_id: str, expected: list[str]) -> None:
+        app = self.app
+        self.assertEqual([e.kind async for e in app.events(run_id, login(app, "tester"))], expected)
+        tail = app.events(run_id, login(app, "tester"), after_sequence=len(expected))
+        self.assertEqual([e async for e in tail], [])
 
     async def test_running_cancel_holds_session_and_slot_until_late_result(self) -> None:
         for actor, failure in (("tester", None), ("admin", "迟到失败")):
@@ -146,11 +154,9 @@ class CancelTests(unittest.IsolatedAsyncioTestCase):
             pause.release.set()
         self.assertEqual((await app.wait(other.id, login(app, "tester"))).status, "COMPLETED")
         self.assertEqual(app.get_run(handle.id, login(app, "tester")), result)
+        self.assertEqual(app.get_run(first.id, login(app, "tester")).reply, "合成回复")
         self.assertFalse(await app.cancel(handle.id, login(app, "tester")))
-        self.assertEqual(
-            [e.kind async for e in app.events(handle.id, login(app, "tester"))],
-            ["PENDING", "RUNNING", "DELTA", expected],
-        )
+        await self.assert_events(handle.id, ["PENDING", "RUNNING", "DELTA", expected])
         with self.assertRaises(NativeHistoryUnavailable):
             app.get_session_agent(first.session_id, login(app, "tester"))
 
@@ -162,24 +168,24 @@ class CancelTests(unittest.IsolatedAsyncioTestCase):
         handle = await self.entry.execute("材料", owner)
         try:
             await asyncio.wait_for(pause.reached.wait(), 1)
-            for caller in (login(app, "user"), replace(login(app, "tester"), scope="other")):
-                app.grants.grant(
-                    replace(login(app, "admin"), scope=caller.scope),
-                    self.entry.agent_id,
-                    caller.principal_kind,
-                    caller.principal_id,
-                    frozenset({AgentAction.DEBUG}),
-                )
+            user = login(app, "user")
+            app.grants.grant(
+                login(app, "admin"),
+                self.entry.agent_id,
+                user.principal_kind,
+                user.principal_id,
+                frozenset({AgentAction.DEBUG}),
+            )
+            for caller in (login(app, "user"), login(app, "auditor")):
                 with self.assertRaises(PermissionError):
                     await app.cancel(handle.id, caller)
-                logs = app.storage.query_audit(
-                    replace(login(app, "auditor"), scope=caller.scope), request_id=caller.request_id
-                )
+                logs = app.storage.query_audit(login(app, "auditor"), request_id=caller.request_id)
                 self.assertEqual(
                     [(e.action, e.decision, e.run_id) for e in logs],
                     [("run.cancel", "deny", handle.id)],
                 )
                 self.assertEqual(app.get_run(handle.id, owner).status, "RUNNING")
+            self.assertEqual(self.engine.call_count, 1)
             self.assertTrue(await app.cancel(handle.id, login(app, "feishu:tester")))
             other = await self.entry.execute("其他会话", login(app, "tester"))
             async with asyncio.timeout(1):
@@ -212,10 +218,7 @@ class CancelTests(unittest.IsolatedAsyncioTestCase):
                 result = await asyncio.wait_for(app.wait(handle.id, login(app, "tester")), 1)
                 self.assertEqual(result.error_code, "run_timeout")
                 self.assertIsNone(result.reply)
-                self.assertEqual(
-                    [e.kind async for e in app.events(handle.id, login(app, "tester"))],
-                    ["PENDING", "RUNNING", "TIMEOUT"],
-                )
+                await self.assert_events(handle.id, ["PENDING", "RUNNING", "TIMEOUT"])
 
     async def test_revocation_blocks_cancel_even_if_history_access_restored(self) -> None:
         app = self.app
@@ -242,3 +245,30 @@ class CancelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await app.wait(handle.id, login(app, "admin"))).status, "COMPLETED")
         with self.assertRaises(PermissionError):
             await app.cancel(handle.id, login(app, "tester"))
+
+    async def test_workspace_cleanup_still_owns_the_cancelled_session(self) -> None:
+        app = self.app
+        pause = SimulationPause()
+        self.engine.enqueue(SimulationPlan(pause=pause))
+        cleanup = TemporaryDirectory.cleanup
+        observed: list[str | None] = []
+        cleaned = asyncio.Event()
+
+        def observe(directory: TemporaryDirectory[str]) -> None:
+            with app.storage.transaction() as tx:
+                session = tx.sessions.get_session(handle.session_id)
+                assert session is not None
+                self.assertEqual(session.principal_id, "tester")
+                observed.append(session.active_run_id)
+            cleanup(directory)
+            cleaned.set()
+
+        with patch.object(TemporaryDirectory, "cleanup", observe):
+            handle = await self.entry.execute("材料", login(app, "tester"))
+            try:
+                await asyncio.wait_for(pause.reached.wait(), 1)
+                await app.cancel(handle.id, login(app, "admin"))
+                await asyncio.wait_for(cleaned.wait(), 1)
+            finally:
+                pause.release.set()
+        self.assertEqual(observed, [handle.id])
