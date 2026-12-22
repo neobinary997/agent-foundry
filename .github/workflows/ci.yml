@@ -37,3 +37,22 @@ jobs:
       # 构建会重新生成类型，先检查提交的文件是否与契约一致。
       - run: bun run api --check
       - run: bun run build
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.12.1"
+          python-version: "3.12"
+      - name: Verify local service lifecycle
+        working-directory: .
+        run: |
+          uv sync --locked
+          trap 'make stop' EXIT
+          make start
+          make restart
+          curl -fsS http://127.0.0.1:3000/ >/dev/null
+          make stop
+          for port in 3000 8765; do
+            if curl -s --max-time 2 "http://127.0.0.1:$port/api/session" >/dev/null; then
+              echo "Port $port still responds after make stop"
+              exit 1
+            fi
+          done
