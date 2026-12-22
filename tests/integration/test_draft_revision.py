@@ -2,7 +2,7 @@ import unittest
 from dataclasses import replace
 
 from agent_foundry.applications import Handler, HandlerRegistry
-from agent_foundry.bootstrap import StorageBackend, start
+from agent_foundry.bootstrap import Application, StorageBackend, start
 from agent_foundry.channels import MockIdentitySource
 from agent_foundry.framework.agents import DraftConfigurationError
 from agent_foundry.framework.authorization import AgentAction
@@ -50,6 +50,11 @@ class DraftRevisionTests(unittest.IsolatedAsyncioTestCase):
         )
         app.handlers.register("report-v2", Handler("新输入：{}".format, "新核验：{}".format))
 
+    def app_with_only_handler(self, revision: str) -> Application[object]:
+        handlers = HandlerRegistry()
+        handlers.register(revision, self.app.handlers.resolve(revision))
+        return replace(self.app, handlers=handlers)
+
     async def test_follow_up_and_new_session_use_their_own_revision_and_history(self) -> None:
         app = self.app
         sid = self.first.session_id
@@ -88,20 +93,30 @@ class DraftRevisionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [r.message for r in self.requests], ["旧输入：材料", "旧输入：追问", "新输入：材料"]
         )
-        for session_id, entry, turns, revision, instructions, resource in (
-            (sid, self.old, (first, second), "report-v1", "按组汇总", ("1", "model-1")),
-            (fresh.session_id, current, (third,), "report-v2", "按月汇总", ("2", "model-2")),
+        self.assertEqual(
+            (self.old.application_revision, current.application_revision),
+            ("report-v1", "report-v2"),
+        )
+        self.assertEqual((self.old.provider_revision, current.provider_revision), (1, 2))
+        self.assertEqual(
+            [r.instructions for r in self.requests], ["按组汇总", "按组汇总", "按月汇总"]
+        )
+        self.assertEqual(
+            [r.provider.model for r in self.requests], ["model-1", "model-1", "model-2"]
+        )
+        for session_id, entry, turns in (
+            (sid, self.old, (first, second)),
+            (fresh.session_id, current, (third,)),
         ):
             session = sessions[session_id]
             self.assertEqual(session.version, entry.version)
-            self.assertEqual(session.application_revision, revision)
+            self.assertEqual(session.application_revision, entry.application_revision)
             self.assertEqual(session.configuration_fingerprint, entry.configuration_fingerprint)
             for request in turns:
                 self.assertEqual(request.session_id, session_id)
                 self.assertEqual(request.agent_revision, str(entry.version))
-                self.assertEqual(request.application_revision, revision)
-                self.assertEqual(request.instructions, instructions)
-                self.assertEqual((request.provider_revision, request.provider.model), resource)
+                self.assertEqual(request.application_revision, entry.application_revision)
+                self.assertEqual(request.provider_revision, str(entry.provider_revision))
                 self.assertEqual(request.configuration_fingerprint, entry.configuration_fingerprint)
         self.assertTrue(first.native_session_id is None and third.native_session_id is None)
         native = second.native_session_id
@@ -112,9 +127,7 @@ class DraftRevisionTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_original_handler_blocks_resume_without_replacing_the_session(
         self,
     ) -> None:
-        current = HandlerRegistry()
-        current.register("report-v2", self.app.handlers.resolve("report-v2"))
-        app = replace(self.app, handlers=current)
+        app = self.app_with_only_handler("report-v2")
         sid = self.first.session_id
         caller = login(app, "tester")
         before = app.history.list_sessions(login(app, "tester"))
@@ -151,9 +164,7 @@ class DraftRevisionTests(unittest.IsolatedAsyncioTestCase):
     async def test_lost_native_history_cannot_fall_back_to_another_session(self) -> None:
         app = self.app
         sid = self.first.session_id
-        previous = HandlerRegistry()
-        previous.register("report-v1", app.handlers.resolve("report-v1"))
-        old_only = replace(app, handlers=previous)
+        old_only = self.app_with_only_handler("report-v1")
         with self.assertRaises(DraftConfigurationError) as error:
             old_only.get_draft_agent(self.updated, login(app, "tester"))
         self.assertEqual(error.exception.reason, "handler_unavailable")
