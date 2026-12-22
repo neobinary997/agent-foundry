@@ -61,3 +61,11 @@ test('management links keep exact versions and reject incomplete or invalid sele
     assert.deepEqual(modelSearch({ resource_id: 'm', revision: value }), { resource_id: 'm', revision: 0 });
   }
 });
+
+test('granted accounts can access the debug workspace', () => {
+  for (const account of ['tester', 'user', 'auditor']) {
+    assert.equal(resolvePage('/agents', account, false, true)?.title, 'Agent 试调');
+    assert.ok(visiblePages(account, true).some(page => page.path === '/agents'));
+    assert.equal(resolvePage('/agents', account, false, false), undefined);
+  }
+});

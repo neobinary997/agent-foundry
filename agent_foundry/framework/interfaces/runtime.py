@@ -49,6 +49,10 @@ class RuntimeFailure(RuntimeError):
     """适配器报告的执行失败。"""
 
 
+class ProviderUnavailable(RuntimeFailure):
+    """部署未授权选定的服务配置，尚未调用模型。"""
+
+
 class NativeHistoryUnavailable(RuntimeFailure):
     """原映射的引擎历史不可访问。"""
 

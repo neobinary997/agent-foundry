@@ -42,10 +42,10 @@ const pageIcons = {
   '/account': ShieldUserIcon, '/accounts': Exchange01Icon,
 };
 
-function Navigation({ account, compact = false, close }: {
-  account: Account; compact?: boolean; close?: () => void;
+function Navigation({ account, debuggable, compact = false, close }: {
+  account: Account; debuggable: boolean; compact?: boolean; close?: () => void;
 }) {
-  const pages = visiblePages(account);
+  const pages = visiblePages(account, debuggable);
   return (
     <nav className="cs-nav" aria-label="后台导航">
       {pages.map(({ path, title, group }, index) => (
@@ -63,7 +63,7 @@ function Navigation({ account, compact = false, close }: {
   );
 }
 
-function MobileNavigation({ account }: { account: Account }) {
+function MobileNavigation({ account, debuggable }: { account: Account; debuggable: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
@@ -75,7 +75,7 @@ function MobileNavigation({ account }: { account: Account }) {
         <Dialog.Popup className="cs-drawer">
           <Dialog.Title className="sr-only">后台导航</Dialog.Title>
           <Brand />
-          <Navigation account={account} close={() => setOpen(false)} />
+          <Navigation account={account} debuggable={debuggable} close={() => setOpen(false)} />
           <Dialog.Close className="cs-close">关闭导航</Dialog.Close>
         </Dialog.Popup>
       </Dialog.Portal>
@@ -107,15 +107,15 @@ function PersonalMenu({ account, devLogin, logout }: MenuProps) {
   );
 }
 
-export function ConsoleShell({ account, page, devLogin, logout, children }: MenuProps & {
-  page: Pick<Page, 'title' | 'group'>; children: ReactNode;
+export function ConsoleShell({ account, debuggable, page, devLogin, logout, children }: MenuProps & {
+  debuggable: boolean; page: Pick<Page, 'title' | 'group'>; children: ReactNode;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   return (
     <div className={collapsed ? 'cs-layout cs-collapsed' : 'cs-layout'}>
       <aside className="cs-sidebar">
         <Brand />
-        <Navigation account={account} compact={collapsed} />
+        <Navigation account={account} debuggable={debuggable} compact={collapsed} />
       </aside>
       <div className="cs-body">
         <header className="cs-top">
@@ -123,7 +123,7 @@ export function ConsoleShell({ account, page, devLogin, logout, children }: Menu
             aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
             <HugeiconsIcon icon={SidebarLeft01Icon} size={20} />
           </Button>
-          <MobileNavigation account={account} />
+          <MobileNavigation account={account} debuggable={debuggable} />
           <div className="cs-crumb">
             {page.group && <><span>{page.group}</span><span aria-hidden="true">/</span></>}
             <strong>{page.title}</strong>

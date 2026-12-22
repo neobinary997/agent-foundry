@@ -1,6 +1,7 @@
 import logging
+from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from threading import Condition, Timer
 from typing import Protocol
 from uuid import UUID
@@ -52,6 +53,7 @@ class _Attempt:
     delay: float = 0
     task: Scheduled | None = None
     connection: ChannelConnection | None = None
+    pending: deque[ChannelEvent] = field(default_factory=deque, repr=False)
 
     def stop(self) -> None:
         if self.task is not None:
@@ -64,16 +66,23 @@ class _Attempt:
                 _logger.error("渠道连接释放失败 instance_id=%s", self.instance.instance_id)
 
 
+type EventHandler = Callable[[ChannelEvent, ChannelConnection, Callable[[], bool]], None]
+
+
 class ChannelConnections:
     def __init__(
         self,
         credentials: Callable[[ManagedEndpoint], dict[str, str]],
         adapters: ChannelRegistry,
         options: ChannelOptions,
+        handlers: dict[str, EventHandler],
+        enabled: Callable[[ManagedEndpoint], bool],
     ) -> None:
         self._credentials = credentials
         self._adapters = adapters
         self._options = options
+        self._handlers = handlers
+        self._enabled = enabled
         self._attempts: dict[str, _Attempt] = {}
         self._guard = Condition()
         self._closed = False
@@ -105,7 +114,7 @@ class ChannelConnections:
                 return
             if not instance.enabled:
                 attempt = _Attempt(instance, ChannelStatus.DISABLED)
-            elif self._options.receive is None:
+            elif self._options.receive is None and instance.channel not in self._handlers:
                 # 未装配业务处理入口时不能订阅，否则会确认并丢弃消息。
                 attempt = _Attempt(instance, ChannelStatus.FAILED, ChannelFailure.CONFIGURATION)
             else:
@@ -139,24 +148,61 @@ class ChannelConnections:
                 lambda update: self._notify(attempt, update),
             )
             with self._guard:
-                if self._current(attempt):
-                    attempt.connection = connection
-                    return
-            attempt.connection = connection
-            attempt.stop()
+                attempt.connection = connection
+                current = self._current(attempt)
+                pending = bool(attempt.pending)
+            if not current:
+                attempt.stop()
+                return
         except Exception as error:
             self._notify(attempt, ChannelUpdate(ChannelStatus.FAILED, _failure(error)))
+            return
         finally:
             with self._guard:
                 self._running -= 1
                 self._guard.notify_all()
+        # 业务回调可能触发整个应用关闭，不能再被当作待关闭的握手。
+        if pending:
+            self._drain(attempt, connection)
 
     def _receive(self, attempt: _Attempt, event: ChannelEvent) -> None:
         with self._guard:
             if not self._current(attempt) or attempt.status != ChannelStatus.CONNECTED:
                 return
-        if self._options.receive is not None:
-            self._options.receive(event)
+            # 首帧可能先于握手返回。处理中的帧留在队首，后续消息必须等它建好会话。
+            attempt.pending.append(event)
+            connection = attempt.connection
+            if connection is None or len(attempt.pending) > 1:
+                return
+        self._drain(attempt, connection)
+
+    def _drain(self, attempt: _Attempt, connection: ChannelConnection) -> None:
+        def active() -> bool:
+            # 先读已提交配置，避免在持有连接锁时等待管理事务。
+            if not self._enabled(attempt.instance):
+                return False
+            with self._guard:
+                return self._current(attempt) and attempt.status == ChannelStatus.CONNECTED
+
+        while True:
+            with self._guard:
+                if not self._current(attempt) or attempt.status != ChannelStatus.CONNECTED:
+                    return
+                event = attempt.pending[0]
+            try:
+                if self._options.receive is not None:
+                    self._options.receive(event)
+                else:
+                    self._handlers[attempt.instance.channel](event, connection, active)
+            except Exception:
+                self._notify(
+                    attempt, ChannelUpdate(ChannelStatus.FAILED, ChannelFailure.DISCONNECTED)
+                )
+                raise
+            with self._guard:
+                attempt.pending.popleft()
+                if not attempt.pending:
+                    return
 
     def _notify(self, attempt: _Attempt, update: ChannelUpdate) -> None:
         with self._guard:
@@ -178,6 +224,11 @@ class ChannelConnections:
                     replacement.delay, lambda: self._connect(replacement)
                 )
         attempt.stop()
+
+    @property
+    def closed(self) -> bool:
+        with self._guard:
+            return self._closed
 
     def close(self) -> None:
         with self._guard:

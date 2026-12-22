@@ -6,20 +6,28 @@ from pathlib import Path
 from typing import Never, overload
 
 from .applications import Handler, HandlerRegistry
-from .applications.debug import DebugService
+from .applications.debug import DebugResult, DebugService
 from .applications.direct_chat import ChatDebug
 from .applications.drafts import DraftManagement
 from .applications.models import ModelManagement
 from .channels import ExternalIdentity, IdentitySource, MockIdentitySource, dispatch
 from .channels.adapters import ChannelRegistry
-from .channels.connections import ChannelConnections, ChannelOptions, ManagedEndpoint
-from .channels.feishu import FeishuTransport
+from .channels.connections import ChannelConnections, ChannelOptions, EventHandler, ManagedEndpoint
+from .channels.feishu import FeishuEventDeduplicator, FeishuTransport
 from .channels.feishu.adapter import FEISHU
+from .channels.feishu.chat import FeishuChat
 from .channels.identity import DenialReason, validate_channel
 from .channels.mock_identity import DEVELOPMENT_SCOPE
 from .framework.agents import AgentFactory, AgentService, Draft, DraftAgent, SessionAgent
 from .framework.agents.bots import BotBindings
-from .framework.audit import AuditAction, AuditDecision, AuditEvent, AuditReason, record_audit
+from .framework.audit import (
+    AuditAction,
+    AuditDecision,
+    AuditEvent,
+    AuditReason,
+    AuditResult,
+    record_audit,
+)
 from .framework.authorization import CallContext, PrincipalKind
 from .framework.authorization.service import GrantService
 from .framework.channel_credentials import ChannelCredentials, CredentialUnavailable
@@ -29,6 +37,7 @@ from .framework.execution import RuntimeRegistry
 from .framework.execution.recovery import recover_interrupted_runs
 from .framework.execution.submission import PendingRuns
 from .framework.interfaces.agents import DEFAULT_APPLICATION_REVISION, DraftChanges
+from .framework.interfaces.channels import ChannelInstance
 from .framework.interfaces.storage import Storage
 from .framework.interfaces.submission import ExecutorUnconfirmed, RunEvent, RunView
 from .framework.resources import ResourceCatalog
@@ -71,12 +80,15 @@ class Application[Host]:
     adapters: ChannelRegistry = field(init=False, repr=False)
     _connections: ChannelConnections = field(init=False, repr=False)
     chats: ChatDebug = field(init=False, repr=False, compare=False)
+    feishu_events: FeishuEventDeduplicator = field(
+        default_factory=FeishuEventDeduplicator, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         adapters = self._channel_options.adapters
         if adapters is None:
             adapters = ChannelRegistry()
-            adapters.register(FEISHU, FeishuTransport(record_denial=self._record_adapter_denial))
+            adapters.register(FEISHU, FeishuTransport(record_denial=self.record_adapter_denial))
         object.__setattr__(self, "adapters", adapters)
         if isinstance(self.identity_source, MockIdentitySource):
             source = self.identity_source.with_mappings(self._lookup_employee)
@@ -89,23 +101,48 @@ class Application[Host]:
             ),
         )
         object.__setattr__(self, "chats", chats)
-        connections = ChannelConnections(self._load_credentials, adapters, self._channel_options)
+        receivers: dict[str, EventHandler] = {}
+        if isinstance(self.identity_source, MockIdentitySource) and self._pending.can_deliver_reply:
+            chat = FeishuChat(
+                self.identity_source,
+                chats,
+                self.debug,
+                self.feishu_events,
+                self.record_adapter_denial,
+                self._record_delivery,
+            )
+            receivers[FEISHU.channel] = self._pending.reading()(chat.receive)
+        connections = ChannelConnections(
+            self._load_credentials,
+            adapters,
+            self._channel_options,
+            receivers,
+            self._channel_enabled,
+        )
         object.__setattr__(self, "_connections", connections)
         with self.storage.transaction() as tx:
             instances = tx.channels.enabled_instances()
         for instance in instances:
             connections.apply(instance)
 
+    @staticmethod
+    def _matches(endpoint: ManagedEndpoint, instance: ChannelInstance) -> bool:
+        return (
+            instance.instance_id == endpoint.instance_id
+            and instance.credential_ref == endpoint.credential_ref
+            and instance.method == endpoint.method
+            and instance.enabled == endpoint.enabled
+        )
+
+    def _channel_enabled(self, endpoint: ManagedEndpoint) -> bool:
+        with self.storage.transaction() as tx:
+            instance = tx.channels.find_application(endpoint.channel, endpoint.application_id)
+            return instance is not None and instance.enabled and self._matches(endpoint, instance)
+
     def _load_credentials(self, endpoint: ManagedEndpoint) -> dict[str, str]:
         with self.storage.transaction() as tx:
             instance = tx.channels.find_application(endpoint.channel, endpoint.application_id)
-            if (
-                instance is None
-                or instance.instance_id != endpoint.instance_id
-                or instance.credential_ref != endpoint.credential_ref
-                or instance.method != endpoint.method
-                or instance.enabled != endpoint.enabled
-            ):
+            if instance is None or not self._matches(endpoint, instance):
                 raise ValueError("实例配置已变更")
             instance.resolve_target(tx.agents)
             try:
@@ -174,22 +211,47 @@ class Application[Host]:
 
     @property
     def models(self) -> ModelManagement:
-        return ModelManagement(self.resources)
+        return ModelManagement(self.resources, self.runtimes)
 
     @property
     def debug(self) -> DebugService:
         return DebugService(self.get_draft_agent, self.get_session_agent, self.wait)
 
-    def _record_adapter_denial(
-        self, channel: str, request_id: str, reason: DenialReason, application_id: str
+    def _record_delivery(
+        self, actor: CallContext, instance_id: str, run: DebugResult, sent: bool
+    ) -> None:
+        record_audit(
+            self.storage.transaction,
+            AuditEvent(
+                actor,
+                AuditAction.CHANNEL_ACCESS,
+                instance_id,
+                result=AuditResult.SUCCESS if sent else AuditResult.FAILURE,
+                reason_code=None if sent else AuditReason.REPLY_UNAVAILABLE,
+                session_id=run.session_id,
+                run_id=run.run_id,
+            ),
+        )
+
+    def record_adapter_denial(
+        self,
+        channel: str,
+        request_id: str,
+        reason: DenialReason,
+        application_id: str,
+        context: CallContext | None = None,
     ) -> None:
         # 应用标识来自适配器的可信配置，不能从被拒事件中提取。
+        if context is None and self._connections.closed:
+            return
         with self.storage.transaction() as tx:
             instance = tx.channels.find_application(channel, application_id)
         if instance is None:
             self.record_channel_denial(channel, request_id, reason)
             return
-        actor = CallContext(PrincipalKind.SERVICE, channel, instance.scope, frozenset(), request_id)
+        actor = context or CallContext(
+            PrincipalKind.SERVICE, channel, instance.scope, frozenset(), request_id
+        )
         self.record_channel_denial(
             channel, request_id, reason, actor, instance_id=instance.instance_id
         )

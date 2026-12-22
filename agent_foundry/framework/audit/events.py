@@ -48,6 +48,7 @@ class AuditAction(StrEnum):
     RUN_RECOVER = "run.recover"
     RUN_SUBMIT = "run.submit"
     AUDIT_READ = "audit.read"
+    PROVIDER_TEST = "provider.test"
     PROVIDER_SAVE = "provider.save"
     PROVIDER_READ = "provider.read"
 

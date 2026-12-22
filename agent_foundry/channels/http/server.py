@@ -8,6 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from agent_foundry.applications.debug import DebugRejected
 from agent_foundry.channels.identity import DenialReason, IdentityRejected
 
 from .passwords import load_hashes
@@ -103,6 +104,25 @@ def create_app(
     async def forbidden(request: Request, error: PermissionError) -> Response:
         # 业务层已按同一请求 ID 记录权限决定。
         return _error(403, request.state.request_id)
+
+    @api.exception_handler(DebugRejected)
+    async def debug_rejected(request: Request, error: DebugRejected) -> Response:
+        if error.reason == "access_denied":
+            return _error(403, error.request_id)
+        if error.reason == "draft_unavailable":
+            return _error(404, error.request_id, "该草稿版本不存在，请刷新后重试。")
+        message = {
+            "missing_instructions": "草稿缺少指令，请联系编辑人员补充。",
+            "engine_unavailable": "尚未选择引擎或引擎不可用。",
+            "model_required": "草稿尚未绑定模型服务。",
+            "model_unavailable": "绑定的模型服务版本不可用。",
+            "protocol_mismatch": "模型服务与引擎不兼容。",
+            "reply_unavailable": "当前未开启消息留存，无法返回试调回复。",
+            "capacity_exceeded": "当前试调任务过多，请稍后重试。",
+            "queue_closed": "服务正在关闭，请稍后重试。",
+            "run_interrupted": "执行中断，请凭请求 ID 核对结果。",
+        }.get(error.reason, "无法完成试调，请凭请求 ID 联系管理员。")
+        return _error(409, error.request_id, message)
 
     @api.exception_handler(404)
     async def not_found(request: Request, error: Exception) -> Response:

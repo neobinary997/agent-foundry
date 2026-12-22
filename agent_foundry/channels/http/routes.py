@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Respons
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import APIKeyCookie
 
+from agent_foundry.applications.debug import DebugService
 from agent_foundry.applications.drafts import DraftManagement
 from agent_foundry.applications.models import ModelManagement, ProviderRevision
 from agent_foundry.channels.adapters import ChannelFailure, ChannelRegistry
@@ -37,6 +38,8 @@ from .schemas import (
     CreateAgent,
     CreatedAgent,
     CreateInstance,
+    DebugRequest,
+    DebugResponse,
     DraftKey,
     DraftOption,
     DraftResult,
@@ -174,6 +177,9 @@ class MappingManager(Protocol):
 
 
 class WebApplication(ChannelHost, Protocol):
+    @property
+    def debug(self) -> DebugService: ...
+
     @property
     def models(self) -> ModelManagement: ...
 
@@ -825,6 +831,57 @@ def grant_agent_debug(body: ChangeGrant, web: Web, context: CurrentUser) -> Gran
 )
 def revoke_agent_debug(body: ChangeGrant, web: Web, context: CurrentUser) -> GrantDirectory:
     return _change_debug(body, web, context, False)
+
+
+@router.get(
+    "/agents/debuggable",
+    operation_id="listDebuggableAgents",
+    summary="仅列出当前员工可试调的 Agent 名称、标识和草稿版本",
+    responses={401: _unauthorized, 403: _forbidden, 500: _management_errors[500]},
+)
+def list_debuggable_agents(web: Web, context: CurrentUser) -> AgentCatalog:
+    return AgentCatalog(
+        request_id=context.request_id,
+        agents=tuple(
+            AgentSummary(agent_id=key, name=name, versions=versions)
+            for key, name, versions in web.host.drafts.debuggable(context)
+        ),
+    )
+
+
+@router.post(
+    "/agents/debug",
+    operation_id="debugDraft",
+    summary="以当前员工身份在独立会话试调指定版本并等待终态",
+    responses={
+        **_management_errors,
+        409: {"model": Error, "description": "试调未完成，返回脱敏原因"},
+    },
+)
+async def debug_draft(
+    body: DebugRequest, web: Web, context: CurrentUser, request: Request
+) -> DebugResponse:
+    debug = web.host.debug
+    submitted = await debug.submit(
+        context, body.agent_id, body.version, body.message, require_reply=True
+    )
+    result = await debug.wait(context, submitted.run_id)
+    if web.sessions.get(request.cookies.get(_COOKIE, "")) is None:
+        raise HTTPException(401)
+    if result.status in ("PENDING", "RUNNING"):
+        raise RuntimeError("试调未提交终态")
+    return DebugResponse(
+        request_id=result.request_id,
+        session_id=result.session_id,
+        run_id=result.run_id,
+        status=result.status,
+        reply=result.reply if result.status == "COMPLETED" else None,
+        reason={
+            "FAILED": "执行失败，请凭请求 ID 联系管理员。",
+            "CANCELLED": "执行已取消。",
+            "TIMEOUT": "执行超时。",
+        }.get(result.status),
+    )
 
 
 def build_api() -> FastAPI:

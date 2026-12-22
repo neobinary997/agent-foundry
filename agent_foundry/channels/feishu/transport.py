@@ -88,10 +88,10 @@ class FeishuTransport:
         self,
         *,
         record_denial: Callable[[str, str, DenialReason, str], None],
-        connect: Callable[[str, str], Socket] = SdkSocket,
+        connect: Callable[[str, str], Socket] | None = None,
     ) -> None:
         self._deny = record_denial
-        self._connect = connect
+        self._connect = connect if connect is not None else SdkSocket
 
     def test_connection(self, method: str, fields: Mapping[str, str]) -> None:
         FEISHU.validate(method, fields)
@@ -144,6 +144,7 @@ class FeishuTransport:
 
         def deliver(body: bytes) -> None:
             if not connection.active:
+                self._deny("feishu", uuid4().hex, "unauthenticated", app_id)
                 return
             try:
                 event = _parse_event(app_id, _object(json.loads(body)))

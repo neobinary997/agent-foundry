@@ -1,3 +1,5 @@
+import { useDebugAccess } from './DebugAccess';
+import { RequestError } from './RequestError';
 import { Button } from '@base-ui/react/button';
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react';
 import {
@@ -85,7 +87,9 @@ export function AccountDetails({ session, refresh }: { session: Session; refresh
 }
 
 export function Workbench({ account }: { account: Account }) {
-  const pages = visiblePages(account);
+  const access = useDebugAccess();
+  const manage = account === 'admin' || account === 'developer';
+  const pages = visiblePages(account, access.agents.length > 0);
   const channels = pages.some(page => page.path === '/channels');
   return (
     <>
@@ -95,11 +99,12 @@ export function Workbench({ account }: { account: Account }) {
       </p>
       <section className="mt-7" aria-labelledby="workbench-actions">
         <h2 id="workbench-actions" className="mb-3 font-semibold">常用操作</h2>
+        {access.error && <RequestError message={access.error} retry={access.retry} />}
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {pages.some(page => page.path === '/agents') && (
             <Link to="/agents" className="account">
               <span className="role-icon developer"><HugeiconsIcon icon={CodeIcon} size={21} /></span>
-              <span><strong>Agent 管理</strong><span className="description">创建 Agent，编辑草稿和查看版本</span></span>
+              <span><strong>{manage ? 'Agent 管理' : 'Agent 试调'}</strong><span className="description">{manage ? '创建 Agent，编辑草稿和查看版本' : '试调已获授权的 Agent 版本'}</span></span>
               <HugeiconsIcon className="arrow" icon={ArrowRight01Icon} size={18} />
             </Link>
           )}

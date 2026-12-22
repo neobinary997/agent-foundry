@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from agent_foundry.framework.interfaces.runtime import (
     Event,
     NativeHistoryUnavailable,
+    ProviderUnavailable,
     Request,
     Result,
     RuntimeCapabilities,
@@ -84,10 +85,10 @@ class SDKRuntime:
                 and not (url.scheme == "http" and url.hostname in {"127.0.0.1", "::1"})
             )
         ):
-            raise RuntimeFailure("模型服务未获准使用此凭据或协议")
+            raise ProviderUnavailable("模型服务未获准使用此凭据或协议")
         credential = os.environ.get(config.credential_ref.removeprefix("env:"))
         if not credential:
-            raise RuntimeFailure("模型服务凭据不可用")
+            raise ProviderUnavailable("模型服务凭据不可用")
         if request.native_session_id is not None:
             if not request.retain_native_history or not await self.has_native_history(
                 request.session_id, request.native_session_id

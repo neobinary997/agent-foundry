@@ -13,6 +13,9 @@ class DraftManagement:
     def list(self, context: CallContext) -> tuple[tuple[str, str, tuple[int, ...]], ...]:
         return self._agents.list_drafts(context)
 
+    def debuggable(self, context: CallContext) -> tuple[tuple[str, str, tuple[int, ...]], ...]:
+        return self._agents.list_debuggable(context)
+
     def get(self, context: CallContext, agent_id: str, version: int) -> DraftOverview:
         return self._agents.read_draft(context, agent_id, version)
 

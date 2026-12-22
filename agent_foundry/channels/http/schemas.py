@@ -282,3 +282,15 @@ class GrantDirectory(Traced):
     agent_id: str
     scope: str
     employees: tuple[EmployeeAccess, ...]
+
+
+class DebugRequest(DraftKey):
+    message: Annotated[str, Field(pattern=r"\S", repr=False)]
+
+
+class DebugResponse(Traced):
+    session_id: str
+    run_id: str
+    status: Literal["COMPLETED", "FAILED", "TIMEOUT", "CANCELLED"]
+    reply: str | None = Field(repr=False)
+    reason: str | None

@@ -92,6 +92,21 @@ class AgentService:
                 if agent.enabled and (versions := self._versions(tx, context, agent.agent_id))
             )
 
+    def list_debuggable(self, context: CallContext) -> tuple[tuple[str, str, tuple[int, ...]], ...]:
+        # 只列出本人能调试的版本，不能通过此入口读取指令和模型配置。
+        record_audit(
+            self._storage.transaction,
+            AuditEvent(context, AuditAction.DRAFT_READ, "debuggable", decision=AuditDecision.ALLOW),
+        )
+        with self._storage.transaction() as tx:
+            return tuple(
+                (agent.agent_id, agent.name, versions)
+                for agent in tx.agents.list_agents()
+                if agent.enabled
+                and has_agent_action(tx.grants, context, agent.agent_id, AgentAction.DEBUG)
+                and (versions := self._versions(tx, context, agent.agent_id))
+            )
+
     def read_draft(self, context: CallContext, agent_id: str, version: int) -> DraftOverview:
         self._authorize_read(context, agent_id)
         with self._storage.transaction() as tx:

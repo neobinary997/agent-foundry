@@ -25,3 +25,9 @@ class RuntimeRegistry:
             return self._runtimes[name]
         except KeyError:
             raise KeyError(f"未知 Runtime：{name}") from None
+
+    def for_protocol(self, protocol: str) -> Runtime:
+        for runtime in self._runtimes.values():
+            if protocol in runtime.capabilities.protocols:
+                return runtime
+        raise LookupError("模型协议没有可用引擎")

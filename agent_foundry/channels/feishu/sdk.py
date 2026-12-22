@@ -2,9 +2,10 @@
 
 import asyncio
 import multiprocessing
+import os
 from collections.abc import Callable
 from importlib import import_module
-from multiprocessing.connection import Connection
+from multiprocessing.connection import Connection, wait
 from threading import Thread
 from urllib.parse import parse_qs, urlsplit
 
@@ -119,6 +120,16 @@ class SdkSocket(_SdkProcess):
         super().__init__(app_id, secret, worker=worker, probe=False)
 
     def listen(self, receive: Callable[[bytes], None], disconnected: Callable[[], None]) -> None:
+        # 读线程可能还在等待模型。单独监测 SDK 退出，不让断线前的请求继续交付。
+        sentinel = os.dup(self.process.sentinel)
+
+        def monitor() -> None:
+            try:
+                wait([sentinel])
+            finally:
+                os.close(sentinel)
+            disconnected()
+
         def read() -> None:
             try:
                 while True:
@@ -132,6 +143,7 @@ class SdkSocket(_SdkProcess):
                 disconnected()
 
         Thread(target=read, daemon=True).start()
+        Thread(target=monitor, daemon=True).start()
 
     def stop(self) -> None:
         try:

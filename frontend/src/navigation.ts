@@ -18,18 +18,19 @@ const pages: Page[] = [
   { path: '/accounts', title: '切换账号', personal: true },
 ];
 
-function canVisit(page: Page, account: Account) {
-  if (page.path === '/agents') return account === 'admin' || account === 'developer';
+function canVisit(page: Page, account: Account, debuggable = false) {
+  if (page.path === '/agents') return account === 'admin' || account === 'developer' || debuggable;
   return !page.adminOnly || account === 'admin';
 }
 
-export function visiblePages(account: Account) {
-  return pages.filter(page => !page.personal && canVisit(page, account));
+export function visiblePages(account: Account, debuggable = false) {
+  return pages.filter(page => !page.personal && canVisit(page, account, debuggable))
+    .map(page => page.path === '/agents' && account !== 'admin' && account !== 'developer' ? { ...page, title: 'Agent 试调' } : page);
 }
 
-export function resolvePage(pathname: string, account: Account, devLogin: boolean) {
+export function resolvePage(pathname: string, account: Account, devLogin: boolean, debuggable = false) {
   if (pathname === '/accounts' && !devLogin) return undefined;
-  return pages.find(page => page.path === pathname && canVisit(page, account));
+  return [...visiblePages(account, debuggable), ...pages.filter(page => page.personal && canVisit(page, account))].find(page => page.path === pathname);
 }
 
 function versionNumber(value: unknown) {

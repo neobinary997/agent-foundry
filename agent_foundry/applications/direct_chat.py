@@ -59,6 +59,16 @@ class ChatDebug:
         except LookupError:
             raise DebugRejected(context.request_id, "bot_unavailable") from None
 
+    async def submit(self, context: CallContext, chat: DirectChat, message: str) -> DebugSubmission:
+        """仅首次对话新建会话，续聊被拒时保留原路由。"""
+        if _Route.for_caller(context, chat) in self._sessions:
+            return await self.resume(context, chat, message)
+        return await self.start(context, chat, message)
+
+    def can_deliver(self, context: CallContext, chat: DirectChat, session_id: str) -> bool:
+        sessions = self._sessions.get(_Route.for_caller(context, chat), {})
+        return sessions.get(session_id) == self._current_target(context, chat).agent_id
+
     async def start(self, context: CallContext, chat: DirectChat, message: str) -> DebugSubmission:
         binding = self._current_target(context, chat)
         run = await self._debug.submit(

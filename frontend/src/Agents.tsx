@@ -9,6 +9,8 @@ import type { Account } from './session';
 import { AdminDialog } from './AdminDialog';
 import { RequestError } from './RequestError';
 import { AgentGrants } from './AgentGrants';
+import { AgentDebug } from './AgentDebug';
+import { useDebugAccess } from './DebugAccess';
 import './agents.css';
 
 type Schema = components['schemas'];
@@ -20,10 +22,14 @@ function message(error: Schema['Error']) {
 }
 
 export function Agents(props: { account: Account; refreshSession: (action: 'current') => void }) {
+  if (props.account !== 'admin' && props.account !== 'developer') {
+    return <DebugWorkspace key={props.account} refreshSession={props.refreshSession} />;
+  }
   return <AgentWorkspace key={props.account} account={props.account} refreshSession={props.refreshSession} />;
 }
 
 function AgentWorkspace({ account, refreshSession }: { account: Account; refreshSession: (action: 'current') => void }) {
+  const [debug, setDebug] = useState<{ agent: Schema['AgentSummary']; version?: number }>();
   const search = useSearch({ from: '/agents' });
   const navigate = useNavigate();
   const active = useRef(true);
@@ -75,8 +81,11 @@ function AgentWorkspace({ account, refreshSession }: { account: Account; refresh
         <Link className="action w-fit" to="/agents" search={{}}>返回 Agent 列表</Link>
       </section>;
     }
-    return <DraftEditor key={`${search.agent_id}:${search.version}`} agentId={search.agent_id}
-      version={search.version} account={account} refreshSession={refreshSession} updated={reload} />;
+    return <><DraftEditor key={`${search.agent_id}:${search.version}`} agentId={search.agent_id}
+      version={search.version} account={account} refreshSession={refreshSession} updated={reload}
+      openDebug={(agent, version) => setDebug({ agent, version })} />
+      {debug && <AgentDebug agent={debug.agent} initialVersion={debug.version} refreshSession={refreshSession} close={() => setDebug(undefined)} />}
+    </>;
   }
 
   const filtered = catalog?.agents.filter(agent =>
@@ -101,11 +110,16 @@ function AgentWorkspace({ account, refreshSession }: { account: Account; refresh
       {filtered.map(agent => <div className="agents-row" key={agent.agent_id}>
         <div><strong>{agent.name}</strong><small>{agent.agent_id}</small></div>
         <span>{agent.versions.length} 个版本</span>
-        {!!agent.versions.length && <Link className="action" to="/agents"
-          search={{ agent_id: agent.agent_id, version: Math.max(...agent.versions) }}>编辑草稿</Link>}
+        <div className="agents-row-actions">
+          {!!agent.versions.length && <Link className="action" to="/agents"
+            search={{ agent_id: agent.agent_id, version: Math.max(...agent.versions) }}>编辑草稿</Link>}
+          {agent.versions.length > 0 &&
+            <Button className="action" onClick={() => setDebug({ agent })}>试调</Button>}
+        </div>
       </div>)}
       {!filtered.length && <p className="agents-empty">{query ? '没有符合搜索条件的 Agent。' : '暂无 Agent。点击新增开始创建。'}</p>}
     </div>}
+    {debug && <AgentDebug agent={debug.agent} initialVersion={debug.version} refreshSession={refreshSession} close={() => setDebug(undefined)} />}
     {creating && <AdminDialog title="新增 Agent" description="创建后可编辑第一个草稿版本。" busy={busy}
       cancel={() => setCreating(false)}>
       <form onSubmit={create}>
@@ -122,7 +136,8 @@ function AgentWorkspace({ account, refreshSession }: { account: Account; refresh
   </section>;
 }
 
-function DraftEditor({ agentId, version, account, refreshSession, updated }: {
+function DraftEditor({ agentId, version, account, refreshSession, updated, openDebug }: {
+  openDebug: (agent: Schema['AgentSummary'], version: number) => void;
   agentId: string; version: number; account: Account; refreshSession: (action: 'current') => void; updated: () => void;
 }) {
   const navigate = useNavigate();
@@ -197,12 +212,15 @@ function DraftEditor({ agentId, version, account, refreshSession, updated }: {
     {!draft && !error && <p role="status">正在读取草稿…</p>}
     {draft && <>
       <div className="agents-detail-title"><div><h2>{draft.agent.name}</h2><small>{agentId}</small></div>
+        <div className="agents-version-controls">
         <label className="channel-field">草稿版本
           <select value={version} disabled={busy} onChange={e => void navigate({ to: '/agents',
             search: { agent_id: agentId, version: Number(e.target.value) } })}>
             {draft.agent.versions.map(v => <option key={v} value={v}>版本 {v}{v === latest ? ' · 最新' : ''}</option>)}
           </select>
         </label>
+        <Button className="action" disabled={busy} onClick={() => openDebug(draft.agent, version)}>试调已保存版本</Button>
+        </div>
       </div>
       {readonly && <p className="channel-note">历史版本为只读。</p>}
       <form className="agents-editor" onSubmit={save}>
@@ -246,5 +264,27 @@ function DraftEditor({ agentId, version, account, refreshSession, updated }: {
       </form>
       {account === 'admin' && <AgentGrants agentId={agentId} refreshSession={refreshSession} />}
     </>}
+  </section>;
+}
+
+function DebugWorkspace({ refreshSession }: { refreshSession: (action: 'current') => void }) {
+  const { agents, error, loading, retry } = useDebugAccess();
+  const [debug, setDebug] = useState<Schema['AgentSummary']>();
+  return <section className="agents-page">
+    <div className="agents-toolbar"><h1>Agent 试调</h1>
+      <Button className="action" onClick={() => { setDebug(undefined); retry(); }}>刷新</Button>
+    </div>
+    {error && <RequestError message={error} retry={retry} />}
+    {loading && <p role="status">正在读取授权列表…</p>}
+    {!loading && !error && <div className="agents-table">
+      <div className="agents-table-head"><span>Agent</span><span>已授权版本</span><span>操作</span></div>
+      {agents.map(agent => <div className="agents-row" key={agent.agent_id}>
+        <div><strong>{agent.name}</strong><small>{agent.agent_id}</small></div>
+        <span>{agent.versions.length} 个版本</span>
+        <Button className="action" disabled={!agent.versions.length} onClick={() => setDebug(agent)}>试调</Button>
+      </div>)}
+      {!agents.length && <p className="agents-empty">暂无获准试调的 Agent。</p>}
+    </div>}
+    {debug && <AgentDebug agent={debug} refreshSession={refreshSession} close={() => setDebug(undefined)} />}
   </section>;
 }

@@ -33,10 +33,7 @@ class ResourceCatalog:
         provider = resources.get_provider(scope, *binding)
         return provider if provider is not None and provider.enabled else None
 
-    @contextmanager
-    def _operation(
-        self, context: CallContext, action: AuditAction, resource_id: str
-    ) -> Iterator[ResourceStore]:
+    def _authorize(self, context: CallContext, action: AuditAction, resource_id: str) -> None:
         allowed = "resource.manage" in context.permissions
         valid_id = isinstance(resource_id, str) and re.fullmatch(r"[a-zA-Z0-9_.:-]+", resource_id)
         target = resource_id if valid_id else "providers"
@@ -52,9 +49,26 @@ class ResourceCatalog:
         )
         if not allowed:
             raise PermissionError("缺少 resource.manage 权限")
+        if not valid_id:
+            record_audit(
+                self._storage.transaction,
+                AuditEvent(
+                    context,
+                    action,
+                    target,
+                    result=AuditResult.FAILURE,
+                    reason_code=AuditReason.INVALID_CONFIG,
+                ),
+            )
+            raise InvalidConfig("模型服务标识无效")
+
+    @contextmanager
+    def _operation(
+        self, context: CallContext, action: AuditAction, resource_id: str
+    ) -> Iterator[ResourceStore]:
+        self._authorize(context, action, resource_id)
+        target = resource_id
         try:
-            if not valid_id:
-                raise InvalidConfig("模型服务标识无效")
             with self._storage.transaction() as tx:
                 yield tx.resources
                 tx.audit.append(AuditEvent(context, action, target, result=AuditResult.SUCCESS))
@@ -94,6 +108,23 @@ class ResourceCatalog:
         )
         resources.append_provider(provider)
         return provider
+
+    def authorize_test(self, context: CallContext, resource_id: str) -> None:
+        self._authorize(context, AuditAction.PROVIDER_TEST, resource_id)
+
+    def finish_test(
+        self, context: CallContext, resource_id: str, reason: AuditReason | None
+    ) -> None:
+        record_audit(
+            self._storage.transaction,
+            AuditEvent(
+                context,
+                AuditAction.PROVIDER_TEST,
+                resource_id,
+                result=AuditResult.SUCCESS if reason is None else AuditResult.FAILURE,
+                reason_code=reason,
+            ),
+        )
 
     def save_provider(
         self, context: CallContext, resource_id: str, name: str, config: ProviderConfig

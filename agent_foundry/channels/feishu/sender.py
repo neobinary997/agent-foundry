@@ -13,6 +13,10 @@ class FeishuSendError(RuntimeError):
         super().__init__("feishu_send_failed")
 
 
+def failure_notice(context: CallContext) -> str:
+    return f"请求未能完成，请稍后重试。参考编号：{context.request_id}"
+
+
 class FeishuSender:
     """仅接收来源已认证的单聊事件。调用方确认交付权限后传入最终正文。"""
 
@@ -77,4 +81,4 @@ class FeishuSender:
         return message_id
 
     def send_failure(self, event: FeishuEvent, context: CallContext) -> str:
-        return self.send_final(event, f"请求未能完成，请稍后重试。参考编号：{context.request_id}")
+        return self.send_final(event, failure_notice(context))

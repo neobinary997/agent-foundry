@@ -27,6 +27,12 @@ def main() -> None:
     )
     parser.add_argument("--web", action="store_true", help="启动本机开发后台")
     parser.add_argument("--port", type=int, default=8765, help="开发后台端口")
+    parser.add_argument(
+        "--retain-messages", action="store_true", help="允许留存消息正文，供后台试调和渠道回复"
+    )
+    parser.add_argument(
+        "--retain-native-history", action="store_true", help="允许留存引擎原生历史以支持连续追问"
+    )
     login = parser.add_mutually_exclusive_group()
     login.add_argument("--dev-login", action="store_true", help="仅在隔离开发环境允许免密选择账号")
     login.add_argument("--password-file", type=Path, help="Web 账号密码哈希 JSON 文件")
@@ -53,6 +59,8 @@ def main() -> None:
             sqlite_path=args.sqlite_path,
             require_persistent_audit=audit,
             identity_source=MockIdentitySource(bindings=bindings),
+            retain_messages=args.retain_messages,
+            retain_native_history=args.retain_native_history,
             # 取出后不再由后续启动的 SDK 子进程继承。
             channel_key=channel_key(os.environ.pop("AGENT_FOUNDRY_CHANNEL_KEY", None)),
         )

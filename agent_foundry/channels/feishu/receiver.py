@@ -5,6 +5,8 @@ import hmac
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from threading import Lock
+from typing import Protocol
 from uuid import uuid4
 
 from cryptography.hazmat.primitives import padding
@@ -12,6 +14,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from agent_foundry.channels.identity import (
     ChannelHost,
+    DenialReason,
     ExternalIdentity,
     IdentityRejected,
     resolve_call_context,
@@ -45,6 +48,15 @@ class FeishuEventDeduplicator:
 
     def __init__(self) -> None:
         self._dispatched: set[tuple[str, str]] = set()
+        self._lock = Lock()
+
+    def claim(self, app_id: str, event_id: str) -> bool:
+        key = (app_id, event_id)
+        with self._lock:
+            if key in self._dispatched:
+                return False
+            self._dispatched.add(key)
+            return True
 
     def dispatch[Result](
         self,
@@ -52,11 +64,18 @@ class FeishuEventDeduplicator:
         event: FeishuEvent,
         handle: Callable[[CallContext, FeishuEvent], Result],
     ) -> Result | None:
-        key = (event.app_id, event.event_id)
-        if key in self._dispatched:
+        if not self.claim(event.app_id, event.event_id):
             return None
-        self._dispatched.add(key)
         return handle(context, event)
+
+
+class FeishuHost(ChannelHost, Protocol):
+    @property
+    def feishu_events(self) -> FeishuEventDeduplicator: ...
+
+    def record_adapter_denial(
+        self, channel: str, request_id: str, reason: DenialReason, application_id: str
+    ) -> None: ...
 
 
 def _object(value: object) -> dict[str, object]:
@@ -76,7 +95,7 @@ class FeishuReceiver:
 
     def __init__(
         self,
-        host: ChannelHost,
+        host: FeishuHost,
         *,
         app_id: str,
         encrypt_key: str,
@@ -87,7 +106,7 @@ class FeishuReceiver:
         self._app_id = app_id
         self._encrypt_key = encrypt_key
         self._host = host
-        self._deduplicator = deduplicator if deduplicator is not None else FeishuEventDeduplicator()
+        self._deduplicator = deduplicator if deduplicator is not None else host.feishu_events
 
     def receive[Result](
         self,
@@ -100,7 +119,9 @@ class FeishuReceiver:
             identity = ExternalIdentity(_CHANNEL, verified.app_id, verified.sender_open_id)
             context = resolve_call_context(self._host.identity_source, identity)
         except (FeishuRejected, IdentityRejected) as error:
-            self._host.record_channel_denial(_CHANNEL, error.request_id, "unauthenticated")
+            self._host.record_adapter_denial(
+                _CHANNEL, error.request_id, "unauthenticated", self._app_id
+            )
             raise FeishuRejected(error.request_id) from None
         return handle(context, verified)
 

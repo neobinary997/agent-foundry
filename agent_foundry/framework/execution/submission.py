@@ -337,7 +337,8 @@ class PendingRuns:
                 changed.set_result(None)
 
     @contextmanager
-    def _reading(self) -> Iterator[None]:
+    def reading(self) -> Iterator[None]:
+        """等待结果及交付审计结束后才允许关闭存储。"""
         # 通知只唤醒等待者，实际读取终态和写入访问审计仍需要存储。
         with self._lock:
             if self._shutdown.running() or self._shutdown.done():
@@ -359,7 +360,7 @@ class PendingRuns:
         opening = True
         while True:
             # 不跨 yield 持有读取资格，调用方停止拉取不能阻碍应用关闭。
-            with self._reading():
+            with self.reading():
                 if opening:
                     access.authorize()
                 while True:
@@ -412,7 +413,7 @@ class PendingRuns:
         return access.read()
 
     async def wait(self, storage: Storage, run_id: str, context: CallContext) -> RunView:
-        with self._reading():
+        with self.reading():
             access = RunAccess(storage, context, run_id, AuditAction.RUN_WAIT)
             access.authorize()
             with self._lock:

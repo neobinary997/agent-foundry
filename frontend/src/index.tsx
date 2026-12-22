@@ -4,6 +4,7 @@ import {
   createRootRoute, createRoute, createRouter, Link, Outlet, RouterProvider, useLocation, useNavigate,
 } from '@tanstack/react-router';
 import './styles.css';
+import { DebugAccessContext, useDebugAccessLoader } from './DebugAccess';
 import { AccountDetails, AccountPicker, roles, Workbench } from './Accounts';
 import { Agents } from './Agents';
 import { Models } from './Models';
@@ -34,6 +35,7 @@ function useSession() {
 function App() {
   const navigate = useNavigate();
   const pathname = useLocation({ select: location => location.pathname });
+  const locationKey = useLocation({ select: location => location.href });
   const [session, setSession] = useState<Session>();
   const [pending, setPending] = useState<Action | null>('current');
   const [error, setError] = useState<{ action: Action; message: string }>();
@@ -75,15 +77,17 @@ function App() {
   }, [update]);
 
   const account = session?.account;
+  const debugAccess = useDebugAccessLoader(account, locationKey, update);
+  const debuggable = debugAccess.agents.length > 0;
   const devLogin = !!session?.accounts.length;
   const detailKey = useLocation({ select: ({ search }) =>
     Object.hasOwn(search, 'instance_id') ? 'instance'
       : Object.hasOwn(search, 'agent_id') || Object.hasOwn(search, 'version') ? 'agent'
       : Object.hasOwn(search, 'resource_id') || Object.hasOwn(search, 'revision') ? 'model' : 'list',
   });
-  const current = account && resolvePage(pathname, account, devLogin);
+  const current = account && resolvePage(pathname, account, devLogin, debuggable);
   const detail = current?.path === '/channel-instances' && detailKey === 'instance' ? '实例详情'
-    : current?.path === '/agents' && detailKey === 'agent' ? '草稿详情'
+    : current?.path === '/agents' && detailKey === 'agent' && (account === 'admin' || account === 'developer') ? '草稿详情'
     : current?.path === '/models' && detailKey === 'model' ? '模型服务详情'
     : undefined;
   const page = current && detail ? { ...current, title: detail, group: current.title } : current;
@@ -108,17 +112,21 @@ function App() {
     );
   }
   return (
-    <SessionContext.Provider value={{ session, account, update }}>
-      <ConsoleShell account={account} devLogin={devLogin} page={page ?? { title }} logout={() => update('logout')}>
-        {page ? <Outlet /> : (
-          <>
-            <h1>页面不可用</h1>
-            <p className="my-4" role="alert">页面不存在或当前账号无权访问。</p>
-            <Link className="action w-fit" to="/">返回工作台</Link>
-          </>
-        )}
-      </ConsoleShell>
-    </SessionContext.Provider>
+    <DebugAccessContext.Provider value={debugAccess}>
+      <SessionContext.Provider value={{ session, account, update }}>
+        <ConsoleShell account={account} debuggable={debuggable} devLogin={devLogin} page={page ?? { title }} logout={() => update('logout')}>
+          {pathname === '/agents' && debugAccess.loading ? <p role="status">正在读取试调权限…</p>
+            : pathname === '/agents' && debugAccess.error ? <RequestError message={debugAccess.error} retry={debugAccess.retry} />
+            : page ? <Outlet /> : (
+            <>
+              <h1>页面不可用</h1>
+              <p className="my-4" role="alert">页面不存在或当前账号无权访问。</p>
+              <Link className="action w-fit" to="/">返回工作台</Link>
+            </>
+          )}
+        </ConsoleShell>
+      </SessionContext.Provider>
+    </DebugAccessContext.Provider>
   );
 }
 
