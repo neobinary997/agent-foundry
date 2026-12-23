@@ -27,7 +27,7 @@ flowchart LR
 
 ## 后续规划
 
-- **二期**　补齐后台身份验证，评估企微、钉钉、Slack、外部 CLI 执行器、上下文压缩、大结果处理和高风险工具人工确认。
+- **二期**　按[控制台认证契约](design/console-auth.md)接入[服务端 Session](decisions/0001-login-session.md)，评估企微、钉钉、Slack、外部 CLI 执行器、上下文压缩、大结果处理和高风险工具人工确认。
 - **三期**　评估按规则分发消息、多 Agent 协作、集群调度与细粒度 RBAC。
 
 多租户、本地 `stdio` MCP 和群聊静默旁听均不在 MVP 范围内。
