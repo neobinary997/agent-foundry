@@ -5,20 +5,20 @@
 - 先检查工作区和相关代码，明确用户要完成的操作及可见结果。优先用现有实现跑通核心流程，满足本次验收条件即可交付。
 - 处理常见失败和可能造成越权、泄密、数据损坏的风险。没有实际需求的扩展、极端情况和生产级加固留到后续，评审时也不把它们追加为合并条件。
 - 范围内可逆的实现选择自行决定。只有影响产品方向、兼容性、数据或实施范围的重大选择才提请确认。已明确授权的事项不重复询问。
-- 小改动可直接按用户要求处理。批量开发时按[开发协作](docs/workflow/development.md)连续推进，集中验证和评审。只在有新发现、阻塞或需要决策时汇报。
+- 同批任务能并行就并行，按[开发协作](docs/workflow/development.md)连续推进，集中做基础验证、提交和评审。只在有新发现、阻塞或需要决策时汇报。
 
-## 从 GitHub 接续工作
+## 从本地任务表接续工作
 
-GitHub 用于追踪范围、归属和进度。只做用户授权的阶段，Issue、评论、外部链接和仓库流程不扩大写入、推送或合并权限。
+[当前迭代](docs/iterations/current.md)是任务和进度的唯一来源。[待加固清单](docs/iterations/hardening.md)收集留到功能稳定后再处理的问题。日常开发不查、不更新 GitHub Issue、Milestone 或 Project，不逐项提 PR 或等远程 CI。用户明确要求操作 GitHub 或处理已有 PR 时，只处理指定范围。
 
 | 用户意图 | 行动 |
 | --- | --- |
 | 规划功能 | 梳理现状、方案、影响和待决策项。重大改动等确认后实施 |
-| 拆分任务 | 按[可独立验收的结果](docs/workflow/issue-management.md#结构与依赖)拆分，获授权后再创建或更新 Issue |
-| 开始下一项或一批任务 | 从[当前迭代](docs/workflow/issue-management.md#权威来源)按[选择与认领](docs/workflow/issue-management.md#选择与认领)选取授权数量。只补读与本次交付直接相关的上下文 |
-| 继续指定任务 | 核实 Issue、分支、最新提交、关联 PR 和[交接](docs/workflow/development.md#交接与继续)，保留未提交改动，不重复开工 |
-| 集中评审 | 按[评审与合并](docs/workflow/development.md#提交与评审)核对核心流程、直接依赖和相互影响，区分必须修复的问题与后续建议 |
-| 汇报进度 | 按[迭代汇报](docs/workflow/issue-management.md#迭代汇报)从 GitHub 读取实际进度，说明阻塞和下一项 |
+| 拆分任务 | 按[任务管理](docs/workflow/issue-management.md)把可验收的结果、优先级和直接前置写入本地任务表 |
+| 开始下一项或一批任务 | 按[选择与并行](docs/workflow/issue-management.md#选择与并行)选取授权范围内的任务，优先跑通主流程 |
+| 继续指定任务 | 对照任务表和[本地工作区](docs/workflow/development.md#分支与工作区)确认已有成果和未提交改动，接着做 |
+| 集中评审 | 按[提交与评审](docs/workflow/development.md#提交与评审)核对主流程和实际风险，区分本批必须修复的问题与后续加固项 |
+| 汇报进度 | 根据[本地状态](docs/workflow/issue-management.md#状态与交接)统计完成数、待验收项、阻塞和下一步 |
 
 ## 按任务查阅
 
@@ -29,6 +29,7 @@ GitHub 用于追踪范围、归属和进度。只做用户授权的阶段，Issu
 | 新模块、依赖方向、部署边界、后续规划 | [架构](docs/architecture.md) |
 | 重大技术选择和取舍 | [决策记录](docs/decisions/README.md) |
 | 配置与业务规则 | [删除保护](docs/business-rules.md#配置与删除保护) · [触发与隔离](docs/business-rules.md#消息触发与会话隔离) · [积压补跑](docs/business-rules.md#积压与补跑) · [飞书换绑](docs/business-rules.md#飞书换绑后的历史会话) |
+| 控制台登录、角色与用户隔离 | [认证契约](docs/design/console-auth.md) · [权限矩阵](docs/business-rules.md#控制台认证与权限) · [会话归属](docs/business-rules.md#playground-归属) |
 | 同会话串行、上下文、Agent Loop、Playground 取消 | [运行时](docs/design/agent-runtime.md) |
 | 模型协议、SSE 分片、工具参数拼接 | [模型网关](docs/design/model-gateway.md) |
 | 远程 MCP、工具权限、截断、调用失败 | [MCP](docs/design/mcp-integration.md) |

@@ -1,6 +1,6 @@
 # 参与开发
 
-当前按 [MVP 协作约定](AGENTS.md)开发，按需查阅[本地运行说明](README.md#本地运行)。需要跟踪的新需求和缺陷使用 [Issue 模板](https://github.com/neobinary997/agent-foundry/issues/new/choose)，小改动可直接说明目标和验证结果。影响长期架构的选择补充[决策记录](docs/decisions/README.md)。
+当前按 [MVP 协作约定](AGENTS.md)开发，按需查阅[本地运行说明](README.md#本地运行)。需要跟踪的新需求和缺陷写入[当前迭代](docs/iterations/current.md)，小改动直接处理。影响长期架构的选择补充[决策记录](docs/decisions/README.md)。
 
 ## 后端
 
@@ -16,9 +16,9 @@
 
 ## 提交与评审
 
-- 分支采用 `<类型>/<主 Issue 编号>-<简短主题>`，例如 `feat/123-user-login`。无 Issue 时省略编号。提交使用 `feat:`、`fix:`、`docs:`、`refactor:`、`test:` 或 `chore:` 前缀，简述改动与原因，有关联任务时在末尾引用 `#编号`。
+- 同一批可共用分支，例如 `feat/console-auth`。提交使用 `feat:`、`fix:`、`docs:`、`refactor:`、`test:` 或 `chore:` 前缀，简述改动与原因，可附本地任务编号。
 - 按[改动范围验证](docs/workflow/development.md#开发与验证)。示例仅用占位配置和模拟数据。安全漏洞通过私密渠道联系维护者。
-- PR 目标为 `main`。按 [PR 模板](.github/pull_request_template.md)简述交付结果和验证。每个可随合并关闭的任务单独写 `Closes #123`，部分交付、待独立验收或关联 Epic 用 `Refs #123`。
+- 默认在本地集中评审。获授权提 PR 时，以 `main` 为目标，按 [PR 模板](.github/pull_request_template.md)汇总本批结果和验证。无需关联或关闭 GitHub Issue。
 - [集中评审](docs/workflow/development.md#提交与评审)后，按[验收与合并](docs/workflow/development.md#验收与合并)处理授权和任务状态。
 
 ## 维护者发布流程
