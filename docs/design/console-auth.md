@@ -35,9 +35,10 @@
 }
 ```
 
-1. 页面加载时用 `me` 恢复身份。`mustChangePassword=true` 时只进入改密流程，不恢复业务页面。账号切换、退出或登录失效时清除用户与对话缓存。
+1. 页面加载时用 `me` 恢复身份。`mustChangePassword=true` 时只进入改密流程，不恢复业务页面。账号切换、退出或登录失效时清除用户与对话缓存。跨标签页只通知状态变化，各页重新查询本人身份，丢弃旧身份下的待处理写入结果。
 2. 登录前获取 CSRF 信息。所有写请求均带返回的请求头，包括登录、退出、`POST /api/playground/chat/stream` 和取消。按 [Spring Security 的 CSRF 生命周期](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)，登录、退出或本人改密成功后丢弃旧值，下次写入前重新获取。令牌仅存于内存。
 3. 匿名用户仅可访问 `POST /api/auth/login`、`GET /api/auth/csrf` 和 `GET /api/health/ready`。已登录用户按[权限矩阵](../business-rules.md#控制台认证与权限)访问，强制改密期间也可刷新 CSRF 令牌。探针仅报告就绪或不可用（200 或 503）。SSE 建流前完成全部校验，失败返回 JSON，不重定向。前端先检查状态和内容类型，不自动重放写请求或对话。
+4. [过滤链](../../backend/src/main/java/com/agentfoundry/auth/AuthSecurityConfig.java)按方法与路径授权。控制器通过 `@AuthenticationPrincipal CurrentUser` 读取登录身份。写请求只接受 CSRF 请求头，拒绝跨域来源。代理保留外部主机名和端口，TLS 终止配置见[部署说明](../deployment.md#托管静态页面与流式接口)。
 
 ### 用户管理与日志查询
 

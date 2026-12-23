@@ -127,6 +127,7 @@ server {
     location /api/ {
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
         proxy_buffering off;
         proxy_cache off;
         proxy_read_timeout 3600s;
@@ -138,7 +139,9 @@ server {
 }
 ```
 
-保留 `/api/` 前缀，确保 `POST /api/playground/chat/stream` 到达后端。Vite 的 5173 端口和开发代理不参与发布。
+控制台和 API 使用同一来源。各级代理保留浏览器的 `Host`（含非默认端口）、`Origin` 和 `/api/` 前缀，确保 `POST /api/playground/chat/stream` 到达后端。后端不采信客户端转发头。开发时通过 Vite 访问相对路径，发布时不使用 Vite。
+
+入口终止 TLS、后端使用 HTTP 时，在后端或 Compose 设置 `SERVER_SERVLET_SESSION_COOKIE_SECURE=true`，仅开放 HTTPS 入口。后端据此按 HTTPS 核对来源并为会话 Cookie 设置 `Secure`。本机 HTTP 开发保持默认值。启动后从入口检查 `GET /api/auth/csrf` 的 Cookie 属性及登录结果，不记录 Cookie 和响应体。
 
 ## 开放入口前的检查
 

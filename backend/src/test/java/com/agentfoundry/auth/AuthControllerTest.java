@@ -3,14 +3,19 @@ package com.agentfoundry.auth;
 import com.agentfoundry.common.api.RequestIdFilter;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.GlobalExceptionHandler;
+import com.agentfoundry.config.WebCorsConfig;
 import com.agentfoundry.persistence.entity.SysUserEntity;
 import com.agentfoundry.persistence.mapper.SysUserMapper;
+import com.agentfoundry.playground.PlaygroundCancelResponse;
+import com.agentfoundry.playground.PlaygroundController;
+import com.agentfoundry.playground.PlaygroundService;
 import jakarta.servlet.Filter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.*;
 import org.springframework.context.event.EventListener;
+import org.springframework.http.HttpMethod;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
@@ -21,10 +26,10 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.*;
@@ -48,10 +53,11 @@ class AuthControllerTest {
     @EnableWebMvc
     @EnableWebSecurity
     @Import({AuthSecurityConfig.class, AuthController.class, AccountAuthentication.class, PasswordCodec.class,
-            LoginEvents.class, GlobalExceptionHandler.class, ExampleApi.class})
+            LoginEvents.class, GlobalExceptionHandler.class, ExampleApi.class, WebCorsConfig.class, PlaygroundController.class})
     static class Config {
         @Bean @Primary Clock testClock() { return mock(Clock.class); }
         @Bean SysUserMapper users() { return mock(SysUserMapper.class); }
+        @Bean PlaygroundService playground() { return mock(PlaygroundService.class); }
         @Bean ObjectMapper json() { return new ObjectMapper(); }
         @Bean LoginSessions sessions(Clock clock) {
             return new LoginSessions(clock, Duration.ofMinutes(10), Duration.ofMinutes(25));
@@ -62,8 +68,16 @@ class AuthControllerTest {
 
     @RestController
     static class ExampleApi {
-        @GetMapping({"/api/admin/channels", "/api/admin/channels/2/inbox", "/api/admin/models", "/api/health/ready"})
+        @GetMapping({"/api/admin/channels", "/api/admin/channels/2/inbox", "/api/admin/models", "/api/health/ready",
+                "/api/admin/users", "/api/admin/login-logs", "/api/admin/unknown", "/api/playground/unknown"})
         String sample() { return "OK"; }
+
+        @PostMapping({"/api/admin/users/2/reset-password", "/api/admin/login-logs"})
+        String write() { return "OK"; }
+
+        @RequestMapping(path = {"/api/admin/models/2", "/api/admin/models/2/enabled"},
+                method = {RequestMethod.PUT, RequestMethod.PATCH, RequestMethod.DELETE})
+        String modify() { return "OK"; }
     }
 
     @Autowired WebApplicationContext context;
@@ -72,6 +86,7 @@ class AuthControllerTest {
     @Autowired SysUserMapper users;
     @Autowired PasswordCodec passwords;
     @Autowired LoginSessions sessions;
+    @Autowired PlaygroundService playground;
 
     private MockMvc mvc;
     private SysUserEntity user;
@@ -81,6 +96,7 @@ class AuthControllerTest {
         mvc = MockMvcBuilders.webAppContextSetup(context)
                 .addFilters(new RequestIdFilter(), context.getBean("springSecurityFilterChain", Filter.class)).build();
         config.events.clear();
+        reset(playground);
         when(clock.getZone()).thenReturn(ZoneOffset.UTC);
         minutes(0);
         user = new SysUserEntity();
@@ -96,6 +112,102 @@ class AuthControllerTest {
         when(users.findByIdForUpdate(7L)).thenReturn(user);
         when(users.updateLoginState(any())).thenReturn(1);
         when(users.updatePassword(any())).thenReturn(1);
+    }
+
+    @Test
+    void onlySuperAdminCanManageUsersAndReadLogsAndUndeclaredRoutesStayClosed() throws Exception {
+        var admin = login();
+        user.setRole("SUPER_ADMIN");
+        var root = login();
+        for (String path : List.of("/api/admin/users", "/api/admin/login-logs")) {
+            mvc.perform(get(path).session(admin)).andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+            mvc.perform(get(path).session(root)).andExpect(status().isOk());
+        }
+        for (String path : List.of("/api/admin/unknown", "/api/playground/unknown", "/api/health/other")) {
+            mvc.perform(get(path).session(root)).andExpect(status().isForbidden());
+        }
+        String reset = "/api/admin/users/2/reset-password";
+        mvc.perform(post(reset).session(admin)).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("CSRF_INVALID"));
+        mvc.perform(post(reset).session(admin).header("X-CSRF-TOKEN", csrf(admin)))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mvc.perform(post(reset).session(root).header("X-CSRF-TOKEN", csrf(root))).andExpect(status().isOk());
+        mvc.perform(post("/api/admin/login-logs").session(root).header("X-CSRF-TOKEN", csrf(root)))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void businessWritesRequireHeaderAndAllowBothRoles() throws Exception {
+        when(playground.cancelRun(7L)).thenReturn(new PlaygroundCancelResponse(true));
+        for (String role : List.of("ADMIN", "SUPER_ADMIN")) {
+            user.setRole(role);
+            var client = login();
+            String token = csrf(client);
+            for (HttpMethod method : List.of(HttpMethod.PUT, HttpMethod.PATCH, HttpMethod.DELETE)) {
+                String path = "/api/admin/models/2" + (method == HttpMethod.PATCH ? "/enabled" : "");
+                mvc.perform(request(method, path).session(client)).andExpect(status().isForbidden())
+                        .andExpect(jsonPath("$.code").value("CSRF_INVALID"));
+                mvc.perform(request(method, path).session(client).header("X-CSRF-TOKEN", token))
+                        .andExpect(status().isOk());
+            }
+            mvc.perform(post("/api/playground/runs/7/cancel").session(client).header("X-CSRF-TOKEN", token))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.cancelled").value(true));
+        }
+        verify(playground, times(2)).cancelRun(7L);
+    }
+
+    @Test
+    void rejectsInvalidStreamAndCancelBeforeCallingPlayground() throws Exception {
+        var admin = login();
+        user.setMustChangePassword(true);
+        var forced = login();
+        for (String path : List.of("/api/playground/chat/stream", "/api/playground/runs/7/cancel")) {
+            mvc.perform(post(path).accept("text/event-stream").header("X-Request-Id", "stream-test"))
+                    .andExpect(status().isUnauthorized()).andExpect(request().asyncNotStarted())
+                    .andExpect(content().contentTypeCompatibleWith("application/json"))
+                    .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"))
+                    .andExpect(jsonPath("$.requestId").value("stream-test"));
+            mvc.perform(post(path).session(admin).param("_csrf", csrf(admin)).contentType("application/json")
+                            .content("{\"agentId\":3,\"message\":\"sample\"}"))
+                    .andExpect(status().isForbidden()).andExpect(request().asyncNotStarted())
+                    .andExpect(jsonPath("$.code").value("CSRF_INVALID"));
+            mvc.perform(post(path).session(forced).header("X-CSRF-TOKEN", csrf(forced)))
+                    .andExpect(status().isForbidden()).andExpect(request().asyncNotStarted())
+                    .andExpect(jsonPath("$.code").value("PASSWORD_CHANGE_REQUIRED"));
+        }
+        verifyNoInteractions(playground);
+    }
+
+    @Test
+    void authorizedStreamCompletesAfterLogoutWithoutDispatchingAnotherRun() throws Exception {
+        var admin = login();
+        var emitter = new SseEmitter();
+        when(playground.streamChat(any())).thenReturn(emitter);
+        String token = csrf(admin);
+        var result = mvc.perform(post("/api/playground/chat/stream").session(admin).header("X-CSRF-TOKEN", token)
+                        .contentType("application/json").accept("text/event-stream")
+                        .content("{\"agentId\":3,\"message\":\"sample\"}"))
+                .andExpect(request().asyncStarted()).andReturn();
+        emitter.send("sample");
+        write(admin, "/logout", token, "").andExpect(status().isOk());
+        emitter.complete();
+        mvc.perform(asyncDispatch(result)).andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith("text/event-stream"))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("data:sample")));
+        verify(playground).streamChat(any());
+        verifyNoMoreInteractions(playground);
+    }
+
+    @Test
+    void crossOriginRequestsCannotReadTokensOrUseForwardedHeadersToChangeOrigin() throws Exception {
+        mvc.perform(get("/api/auth/csrf").header("Host", "console.test").header("Origin", "http://localhost:5173")
+                        .header("X-Forwarded-Host", "localhost:5173"))
+                .andExpect(status().isForbidden()).andExpect(header().doesNotExist("Access-Control-Allow-Origin"))
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mvc.perform(get("/api/auth/csrf").secure(true).header("Host", "console.test")
+                        .header("Origin", "https://console.test"))
+                .andExpect(status().isOk()).andExpect(header().doesNotExist("Access-Control-Allow-Origin"));
     }
 
     @Test

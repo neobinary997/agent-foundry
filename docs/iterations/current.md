@@ -2,7 +2,7 @@
 
 **目标**　管理员使用个人账号登录。超级管理员可管理账号和查看登录日志。两种角色的 Playground 对话按用户隔离，飞书独立运行。员工门户、SSO、MFA、复杂 RBAC 和通用审计不在本轮范围内。
 
-**下一批建议**　先评审 #258，同时修正 #263。确认 #258 的实现可用后，在包含它的工作分支继续 #259。#259 通过后可并行推进 #262、#260、#261。#264 和 #265 各自的前置满足后可并行，最后由 #266 统一验收。
+**下一批建议**　已完成 6/12。在本地 `feat/console-auth` 上优先推进 #262，同批可并行做 #260、#261。#264 和 #265 各自的前置满足后可并行，最后由 #266 统一验收。
 
 ## 任务表
 
@@ -13,24 +13,22 @@
 | [#255](https://github.com/neobinary997/agent-foundry/issues/255) | 明确认证接口、角色和错误码。V2 新增用户、登录日志和会话及 Run 归属，保留旧数据 | 高 | — | 已完成 | [PR #268](https://github.com/neobinary997/agent-foundry/pull/268) 已合并 `c509a88` |
 | [#256](https://github.com/neobinary997/agent-foundry/issues/256) | 本地与 Compose 改用只读就绪探针，应用及数据库可用返回 200，否则返回 503 | 高 | — | 已完成 | [PR #269](https://github.com/neobinary997/agent-foundry/pull/269) 已合并 `59e1d07` |
 | [#257](https://github.com/neobinary997/agent-foundry/issues/257) | 规范账号名，使用 BCrypt。空表时初始化首位超级管理员，缺参安全失败，重复启动不覆盖账号 | 高 | #255 | 已完成 | [PR #271](https://github.com/neobinary997/agent-foundry/pull/271) 已合并 `95e91cb` |
-| [#258](https://github.com/neobinary997/agent-foundry/issues/258) | 登录、恢复身份、退出、强制改密。会话轮换、超时、失败限流、按用户撤销和认证事件可用 | 高 | #257 | 待验收 | [PR #273](https://github.com/neobinary997/agent-foundry/pull/273) 待评审 |
-| [#259](https://github.com/neobinary997/agent-foundry/issues/259) | 统一保护管理 API 与 Playground。按角色和强制改密状态授权，写请求校验 CSRF，非法 SSE 在建流前拒绝 | 高 | #256、#258 | 待做 | — |
+| [#258](https://github.com/neobinary997/agent-foundry/issues/258) | 登录、恢复身份、退出、强制改密。会话轮换、超时、失败限流、按用户撤销和认证事件可用 | 高 | #257 | 已完成 | 本地 `e2340fc` 已修正。[PR #273](https://github.com/neobinary997/agent-foundry/pull/273) 未同步 |
+| [#259](https://github.com/neobinary997/agent-foundry/issues/259) | 统一保护管理 API 与 Playground。按角色和强制改密状态授权，写请求校验 CSRF，非法 SSE 在建流前拒绝 | 高 | #256、#258 | 已完成 | 本地 `feat/console-auth` 已验收。资源归属由 #262 完成 |
 | [#260](https://github.com/neobinary997/agent-foundry/issues/260) | 超级管理员可分页查询、创建、编辑、启停和重置账号。保护本人及最后一位可用超级管理员，及时撤销旧会话 | 中 | #259 | 待做 | — |
 | [#261](https://github.com/neobinary997/agent-foundry/issues/261) | 登录、失败、限流和退出各记一次。仅超级管理员可按账号、结果和时间分页查询脱敏日志 | 中 | #259 | 待做 | — |
 | [#262](https://github.com/neobinary997/agent-foundry/issues/262) | 按真实用户隔离 Playground、运行记录与取消操作。两个角色都不能读写他人对话、查看无归属历史或取消飞书任务 | 高 | #259 | 待做 | — |
-| [#263](https://github.com/neobinary997/agent-foundry/issues/263) | 替换占位登录。支持个人菜单、改密、站内回跳、身份恢复和退出，普通请求与流式请求统一处理认证和失效 | 高 | #255 | 待验收 | [PR #272](https://github.com/neobinary997/agent-foundry/pull/272) 已评审，待修正，暂不合并 |
+| [#263](https://github.com/neobinary997/agent-foundry/issues/263) | 替换占位登录。支持个人菜单、改密、站内回跳、身份恢复和退出，普通请求与流式请求统一处理认证和失效 | 高 | #255 | 已完成 | 本地 `b5ed83a` 已修正。[PR #272](https://github.com/neobinary997/agent-foundry/pull/272) 保持开放，暂不合并 |
 | [#264](https://github.com/neobinary997/agent-foundry/issues/264) | 用户管理页支持查询、创建、编辑、启停和重置密码，提示会话失效。普通管理员不可见且不能通过深链接进入 | 中 | #260、#263 | 待做 | — |
 | [#265](https://github.com/neobinary997/agent-foundry/issues/265) | 登录日志页只读，支持条件筛选、清空与分页。普通管理员无权查看，换号不残留旧数据 | 中 | #261、#263 | 待做 | — |
 | [#266](https://github.com/neobinary997/agent-foundry/issues/266) | 联调新装、升级、账号权限和用户隔离，回归飞书、探针、代理和 SSE，核实部署与回滚说明 | 中 | #262、#264、#265 | 待做 | — |
 
 ## 在途工作
 
-迁入时 `main` 为 `95e91cb`。#255～#258 和 #263 原负责人为 `neobinary997`，其余任务尚未分配。两条在途分支 CI 均通过，尚未合并。继续时先看本地分支差异，不要从头开发。
+本批前后端已汇总到主工作区的本地分支 `feat/console-auth`，未推送或合入 `main`。原工作区保留。#262 完成前不要对外开放。
 
-- **#258 后端**　`feat/258-auth-session` · `11dbaa1` · `.run/worktrees/issue-258`。116 项测试通过。已提供基础过滤链和 CSRF 接口，#259 在此基础上完善权限矩阵、HTTPS Cookie、跨域和异步派发。数据库并发使用模拟行锁，真实验证留到 #266。旧版占位登录无法访问这版后端，不能单独上线。
-- **#263 前端**　`feat/263-console-auth` · `eb4f6c4` · `.run/worktrees/issue-263`。21 项测试和构建通过，浏览器使用模拟响应。PR #272 按要求保持开放。换号及令牌恢复问题修正前不验收，前后端需配套交付。
-  - 多标签页退出或换号时，各页应立即清除旧身份、对话和 CSRF，重新确认身份。不能让旧页借用新账号提交操作。
-  - 登录收到 `CSRF_INVALID` 后，匿名 `me` 的 401 会覆盖原错误。应重新获取令牌，提示用户重试，不自动重放登录或对话。
+- **#258、#259 后端**　同一会话并发登录、连续失败计数、回滚事件、角色权限、写入及 SSE 拦截已回归。嵌入式服务验证了代理终止 TLS 时的 Cookie 属性。#266 再验真实数据库行锁和完整 HTTPS 代理链。
+- **#263 前端**　双标签页浏览器验证使用模拟响应，覆盖令牌失效提示、手动重试、同步登录和退出。自动化测试覆盖连续换号和迟到响应，真实账号联调留到 #266。
 
 ## 联调与收尾
 
