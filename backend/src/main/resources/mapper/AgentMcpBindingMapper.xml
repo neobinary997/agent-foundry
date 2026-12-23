@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agentfoundry.persistence.mapper.AgentMcpBindingMapper">
+
+    <resultMap id="AgentMcpBindingResultMap" type="com.agentfoundry.persistence.entity.AgentMcpBindingEntity">
+        <id property="id" column="id"/>
+        <result property="agentId" column="agent_id"/>
+        <result property="mcpServerId" column="mcp_server_id"/>
+        <result property="allowedToolsJson" column="allowed_tools_json"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="mcpServerName" column="mcp_server_name"/>
+        <result property="mcpServerTransportType" column="mcp_server_transport_type"/>
+        <result property="mcpServerSyncStatus" column="mcp_server_sync_status"/>
+        <result property="mcpServerEnabled" column="mcp_server_enabled"/>
+    </resultMap>
+
+    <sql id="SelectColumns">
+        b.id,
+        b.agent_id,
+        b.mcp_server_id,
+        b.allowed_tools_json,
+        b.created_at,
+        s.name AS mcp_server_name,
+        s.transport_type AS mcp_server_transport_type,
+        s.sync_status AS mcp_server_sync_status,
+        s.enabled AS mcp_server_enabled
+    </sql>
+
+    <select id="findByAgentId" resultMap="AgentMcpBindingResultMap">
+        SELECT
+            <include refid="SelectColumns"/>
+        FROM agent_mcp_binding b
+        LEFT JOIN mcp_server s ON s.id = b.mcp_server_id
+        WHERE b.agent_id = #{agentId}
+        ORDER BY b.id ASC
+    </select>
+
+    <select id="findByAgentIds" resultMap="AgentMcpBindingResultMap">
+        SELECT
+            <include refid="SelectColumns"/>
+        FROM agent_mcp_binding b
+        LEFT JOIN mcp_server s ON s.id = b.mcp_server_id
+        WHERE b.agent_id IN
+        <foreach collection="agentIds" item="agentId" open="(" separator="," close=")">
+            #{agentId}
+        </foreach>
+        ORDER BY b.agent_id ASC, b.id ASC
+    </select>
+
+    <select id="countByMcpServerId" resultType="long">
+        SELECT COUNT(1)
+        FROM agent_mcp_binding
+        WHERE mcp_server_id = #{mcpServerId}
+    </select>
+
+    <insert id="insert" parameterType="com.agentfoundry.persistence.entity.AgentMcpBindingEntity"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO agent_mcp_binding (
+            agent_id,
+            mcp_server_id,
+            allowed_tools_json
+        ) VALUES (
+            #{agentId},
+            #{mcpServerId},
+            #{allowedToolsJson}
+        )
+    </insert>
+
+    <delete id="deleteByAgentId">
+        DELETE FROM agent_mcp_binding
+        WHERE agent_id = #{agentId}
+    </delete>
+
+    <delete id="deleteByMcpServerId">
+        DELETE FROM agent_mcp_binding
+        WHERE mcp_server_id = #{mcpServerId}
+    </delete>
+
+</mapper>

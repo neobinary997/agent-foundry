@@ -1,0 +1,72 @@
+package com.agentfoundry.admin.controller;
+
+import com.agentfoundry.admin.dto.ModelView;
+import com.agentfoundry.admin.dto.SaveModelRequest;
+import com.agentfoundry.admin.dto.ToggleEnabledRequest;
+import com.agentfoundry.admin.service.ModelAdminService;
+import com.agentfoundry.common.api.ApiResponse;
+import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/admin/models")
+public class ModelAdminController {
+
+    private final ModelAdminService modelAdminService;
+
+    public ModelAdminController(ModelAdminService modelAdminService) {
+        this.modelAdminService = modelAdminService;
+    }
+
+    @GetMapping
+    public ApiResponse<List<ModelView>> list(
+            @RequestParam(required = false) Long providerId,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Boolean enabled
+    ) {
+        return ApiResponse.ok(modelAdminService.list(providerId, keyword, enabled));
+    }
+
+    @GetMapping("/{id}")
+    public ApiResponse<ModelView> getById(@PathVariable Long id) {
+        return ApiResponse.ok(modelAdminService.getById(id));
+    }
+
+    @PostMapping
+    public ApiResponse<ModelView> create(@Valid @RequestBody SaveModelRequest request) {
+        return ApiResponse.ok(modelAdminService.create(request));
+    }
+
+    @PutMapping("/{id}")
+    public ApiResponse<ModelView> update(
+            @PathVariable Long id,
+            @Valid @RequestBody SaveModelRequest request
+    ) {
+        return ApiResponse.ok(modelAdminService.update(id, request));
+    }
+
+    @PatchMapping("/{id}/enabled")
+    public ApiResponse<ModelView> toggleEnabled(
+            @PathVariable Long id,
+            @Valid @RequestBody ToggleEnabledRequest request
+    ) {
+        return ApiResponse.ok(modelAdminService.toggleEnabled(id, request.enabled()));
+    }
+
+    @DeleteMapping("/{id}")
+    public ApiResponse<Void> delete(@PathVariable Long id) {
+        modelAdminService.delete(id);
+        return ApiResponse.ok();
+    }
+}

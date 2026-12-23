@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agentfoundry.persistence.mapper.LlmProviderMapper">
+
+    <resultMap id="LlmProviderResultMap" type="com.agentfoundry.persistence.entity.LlmProviderEntity">
+        <id property="id" column="id"/>
+        <result property="name" column="name"/>
+        <result property="protocol" column="protocol"/>
+        <result property="baseUrl" column="base_url"/>
+        <result property="apiKeyEncrypted" column="api_key_encrypted"/>
+        <result property="apiKeyMasked" column="api_key_masked"/>
+        <result property="extraHeadersEnc" column="extra_headers_enc"/>
+        <result property="timeoutSeconds" column="timeout_seconds"/>
+        <result property="enabled" column="enabled"/>
+        <result property="remark" column="remark"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="updatedAt" column="updated_at"/>
+        <result property="modelCount" column="model_count"/>
+    </resultMap>
+
+    <sql id="SelectColumns">
+        p.id,
+        p.name,
+        p.protocol,
+        p.base_url,
+        p.api_key_encrypted,
+        p.api_key_masked,
+        p.extra_headers_enc,
+        p.timeout_seconds,
+        p.enabled,
+        p.remark,
+        p.created_at,
+        p.updated_at,
+        (SELECT COUNT(1) FROM llm_model m WHERE m.provider_id = p.id) AS model_count
+    </sql>
+
+    <select id="findAll" resultMap="LlmProviderResultMap">
+        SELECT
+            <include refid="SelectColumns"/>
+        FROM llm_provider p
+        <where>
+            <if test="keyword != null and keyword != ''">
+                AND (
+                    p.name LIKE CONCAT('%', #{keyword}, '%')
+                    OR p.base_url LIKE CONCAT('%', #{keyword}, '%')
+                    OR p.remark LIKE CONCAT('%', #{keyword}, '%')
+                )
+            </if>
+            <if test="protocol != null and protocol != ''">
+                AND p.protocol = #{protocol}
+            </if>
+            <if test="enabled != null">
+                AND p.enabled = #{enabled}
+            </if>
+        </where>
+        ORDER BY p.id DESC
+    </select>
+
+    <select id="findById" resultMap="LlmProviderResultMap">
+        SELECT
+            <include refid="SelectColumns"/>
+        FROM llm_provider p
+        WHERE p.id = #{id}
+    </select>
+
+    <select id="findByName" resultMap="LlmProviderResultMap">
+        SELECT
+            <include refid="SelectColumns"/>
+        FROM llm_provider p
+        WHERE p.name = #{name}
+    </select>
+
+    <insert id="insert" parameterType="com.agentfoundry.persistence.entity.LlmProviderEntity"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO llm_provider (
+            name,
+            protocol,
+            base_url,
+            api_key_encrypted,
+            api_key_masked,
+            extra_headers_enc,
+            timeout_seconds,
+            enabled,
+            remark
+        ) VALUES (
+            #{name},
+            #{protocol},
+            #{baseUrl},
+            #{apiKeyEncrypted},
+            #{apiKeyMasked},
+            #{extraHeadersEnc},
+            #{timeoutSeconds},
+            #{enabled},
+            #{remark}
+        )
+    </insert>
+
+    <update id="update" parameterType="com.agentfoundry.persistence.entity.LlmProviderEntity">
+        UPDATE llm_provider
+        SET
+            name = #{name},
+            protocol = #{protocol},
+            base_url = #{baseUrl},
+            api_key_encrypted = #{apiKeyEncrypted},
+            api_key_masked = #{apiKeyMasked},
+            extra_headers_enc = #{extraHeadersEnc},
+            timeout_seconds = #{timeoutSeconds},
+            enabled = #{enabled},
+            remark = #{remark}
+        WHERE id = #{id}
+    </update>
+
+    <update id="updateEnabled">
+        UPDATE llm_provider
+        SET enabled = #{enabled}
+        WHERE id = #{id}
+    </update>
+
+    <delete id="deleteById">
+        DELETE FROM llm_provider
+        WHERE id = #{id}
+    </delete>
+
+</mapper>

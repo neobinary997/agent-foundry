@@ -1,0 +1,37 @@
+server:
+  port: 8080
+
+# SDK 调试日志可能包含签名连接地址和请求内容。
+logging:
+  level:
+    com.lark.oapi: OFF
+
+spring:
+  application:
+    name: agentfoundry-backend
+  threads:
+    virtual:
+      enabled: true
+  config:
+    import: optional:classpath:application-local.yml
+  datasource:
+    url: ${AGENTFOUNDRY_DB_URL:jdbc:mysql://127.0.0.1:3306/agentfoundry?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8}
+    username: ${AGENTFOUNDRY_DB_USERNAME:root}
+    password: ${AGENTFOUNDRY_DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+mybatis:
+  mapper-locations: classpath*:mapper/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+
+agentfoundry:
+  crypto:
+    master-key: ${AGENTFOUNDRY_CRYPTO_KEY:}
+  http:
+    connect-timeout-seconds: 15
+    max-idle-connections: 32
+    keep-alive-minutes: 5

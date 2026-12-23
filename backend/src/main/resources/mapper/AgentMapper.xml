@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agentfoundry.persistence.mapper.AgentMapper">
+
+    <resultMap id="AgentResultMap" type="com.agentfoundry.persistence.entity.AgentEntity">
+        <id property="id" column="id"/>
+        <result property="name" column="name"/>
+        <result property="description" column="description"/>
+        <result property="runtimeType" column="runtime_type"/>
+        <result property="runtimeConfigJson" column="runtime_config_json"/>
+        <result property="modelId" column="model_id"/>
+        <result property="systemPrompt" column="system_prompt"/>
+        <result property="temperature" column="temperature"/>
+        <result property="maxTokens" column="max_tokens"/>
+        <result property="maxSteps" column="max_steps"/>
+        <result property="runTimeoutSeconds" column="run_timeout_seconds"/>
+        <result property="toolResultMaxChars" column="tool_result_max_chars"/>
+        <result property="historyWindowSize" column="history_window_size"/>
+        <result property="enabled" column="enabled"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="updatedAt" column="updated_at"/>
+        <result property="modelCode" column="model_code"/>
+        <result property="modelDisplayName" column="model_display_name"/>
+        <result property="modelEnabled" column="model_enabled"/>
+        <result property="providerId" column="provider_id"/>
+        <result property="providerName" column="provider_name"/>
+        <result property="providerProtocol" column="provider_protocol"/>
+        <result property="providerEnabled" column="provider_enabled"/>
+    </resultMap>
+
+    <sql id="SelectColumns">
+        a.id,
+        a.name,
+        a.description,
+        a.runtime_type,
+        a.runtime_config_json,
+        a.model_id,
+        a.system_prompt,
+        a.temperature,
+        a.max_tokens,
+        a.max_steps,
+        a.run_timeout_seconds,
+        a.tool_result_max_chars,
+        a.history_window_size,
+        a.enabled,
+        a.created_at,
+        a.updated_at,
+        m.model_code AS model_code,
+        m.display_name AS model_display_name,
+        m.enabled AS model_enabled,
+        p.id AS provider_id,
+        p.name AS provider_name,
+        p.protocol AS provider_protocol,
+        p.enabled AS provider_enabled
+    </sql>
+
+    <select id="findAll" resultMap="AgentResultMap">
+        SELECT
+            <include refid="SelectColumns"/>
+        FROM agent a
+        LEFT JOIN llm_model m ON m.id = a.model_id
+        LEFT JOIN llm_provider p ON p.id = m.provider_id
+        <where>
+            <if test="keyword != null and keyword != ''">
+                AND (
+                    a.name LIKE CONCAT('%', #{keyword}, '%')
+                    OR a.description LIKE CONCAT('%', #{keyword}, '%')
+                    OR m.display_name LIKE CONCAT('%', #{keyword}, '%')
+                )
+            </if>
+            <if test="enabled != null">
+                AND a.enabled = #{enabled}
+            </if>
+        </where>
+        ORDER BY a.id DESC
+    </select>
+
+    <select id="findById" resultMap="AgentResultMap">
+        SELECT
+            <include refid="SelectColumns"/>
+        FROM agent a
+        LEFT JOIN llm_model m ON m.id = a.model_id
+        LEFT JOIN llm_provider p ON p.id = m.provider_id
+        WHERE a.id = #{id}
+    </select>
+
+    <select id="findByName" resultMap="AgentResultMap">
+        SELECT
+            <include refid="SelectColumns"/>
+        FROM agent a
+        LEFT JOIN llm_model m ON m.id = a.model_id
+        LEFT JOIN llm_provider p ON p.id = m.provider_id
+        WHERE a.name = #{name}
+    </select>
+
+    <select id="countByModelId" resultType="long">
+        SELECT COUNT(1)
+        FROM agent
+        WHERE model_id = #{modelId}
+    </select>
+
+    <insert id="insert" parameterType="com.agentfoundry.persistence.entity.AgentEntity"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO agent (
+            name,
+            description,
+            runtime_type,
+            runtime_config_json,
+            model_id,
+            system_prompt,
+            temperature,
+            max_tokens,
+            max_steps,
+            run_timeout_seconds,
+            tool_result_max_chars,
+            history_window_size,
+            enabled
+        ) VALUES (
+            #{name},
+            #{description},
+            #{runtimeType},
+            #{runtimeConfigJson},
+            #{modelId},
+            #{systemPrompt},
+            #{temperature},
+            #{maxTokens},
+            #{maxSteps},
+            #{runTimeoutSeconds},
+            #{toolResultMaxChars},
+            #{historyWindowSize},
+            #{enabled}
+        )
+    </insert>
+
+    <update id="update" parameterType="com.agentfoundry.persistence.entity.AgentEntity">
+        UPDATE agent
+        SET
+            name = #{name},
+            description = #{description},
+            runtime_type = #{runtimeType},
+            runtime_config_json = #{runtimeConfigJson},
+            model_id = #{modelId},
+            system_prompt = #{systemPrompt},
+            temperature = #{temperature},
+            max_tokens = #{maxTokens},
+            max_steps = #{maxSteps},
+            run_timeout_seconds = #{runTimeoutSeconds},
+            tool_result_max_chars = #{toolResultMaxChars},
+            history_window_size = #{historyWindowSize},
+            enabled = #{enabled}
+        WHERE id = #{id}
+    </update>
+
+    <update id="updateEnabled">
+        UPDATE agent
+        SET enabled = #{enabled}
+        WHERE id = #{id}
+    </update>
+
+    <delete id="deleteById">
+        DELETE FROM agent
+        WHERE id = #{id}
+    </delete>
+
+</mapper>

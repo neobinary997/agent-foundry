@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agentfoundry.persistence.mapper.ChatMessageMapper">
+
+    <resultMap id="ChatMessageResultMap" type="com.agentfoundry.persistence.entity.ChatMessageEntity">
+        <id property="id" column="id"/>
+        <result property="sessionId" column="session_id"/>
+        <result property="runId" column="run_id"/>
+        <result property="inboundMessageId" column="inbound_message_id"/>
+        <result property="role" column="role"/>
+        <result property="senderId" column="sender_id"/>
+        <result property="senderName" column="sender_name"/>
+        <result property="content" column="content"/>
+        <result property="reasoningContent" column="reasoning_content"/>
+        <result property="toolCallsJson" column="tool_calls_json"/>
+        <result property="toolCallId" column="tool_call_id"/>
+        <result property="toolName" column="tool_name"/>
+        <result property="isToolError" column="is_tool_error"/>
+        <result property="createdAt" column="created_at"/>
+    </resultMap>
+
+    <sql id="BaseColumns">
+        id,
+        session_id,
+        run_id,
+        inbound_message_id,
+        role,
+        sender_id,
+        sender_name,
+        content,
+        reasoning_content,
+        tool_calls_json,
+        tool_call_id,
+        tool_name,
+        is_tool_error,
+        created_at
+    </sql>
+
+    <select id="findRecentBySessionId" resultMap="ChatMessageResultMap">
+        SELECT
+            <include refid="BaseColumns"/>
+        FROM (
+            SELECT
+                <include refid="BaseColumns"/>
+            FROM chat_message
+            WHERE session_id = #{sessionId}
+            ORDER BY id DESC
+            LIMIT #{limit}
+        ) recent
+        ORDER BY id ASC
+    </select>
+
+    <select id="findBySessionId" resultMap="ChatMessageResultMap">
+        SELECT
+            <include refid="BaseColumns"/>
+        FROM chat_message
+        WHERE session_id = #{sessionId}
+        ORDER BY id ASC
+    </select>
+
+    <select id="findByRunId" resultMap="ChatMessageResultMap">
+        SELECT
+            <include refid="BaseColumns"/>
+        FROM chat_message
+        WHERE run_id = #{runId}
+        ORDER BY id ASC
+    </select>
+
+    <insert id="insert" parameterType="com.agentfoundry.persistence.entity.ChatMessageEntity"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO chat_message (
+            session_id,
+            run_id,
+            inbound_message_id,
+            role,
+            sender_id,
+            sender_name,
+            content,
+            reasoning_content,
+            tool_calls_json,
+            tool_call_id,
+            tool_name,
+            is_tool_error
+        ) VALUES (
+            #{sessionId},
+            #{runId},
+            #{inboundMessageId},
+            #{role},
+            #{senderId},
+            #{senderName},
+            #{content},
+            #{reasoningContent},
+            #{toolCallsJson},
+            #{toolCallId},
+            #{toolName},
+            #{isToolError}
+        )
+    </insert>
+
+    <delete id="deleteBySessionId">
+        DELETE FROM chat_message
+        WHERE session_id = #{sessionId}
+    </delete>
+
+</mapper>

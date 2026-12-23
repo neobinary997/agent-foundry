@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agentfoundry.persistence.mapper.LlmModelMapper">
+
+    <resultMap id="LlmModelResultMap" type="com.agentfoundry.persistence.entity.LlmModelEntity">
+        <id property="id" column="id"/>
+        <result property="providerId" column="provider_id"/>
+        <result property="modelCode" column="model_code"/>
+        <result property="displayName" column="display_name"/>
+        <result property="contextWindow" column="context_window"/>
+        <result property="maxOutputTokens" column="max_output_tokens"/>
+        <result property="supportTools" column="support_tools"/>
+        <result property="supportReasoning" column="support_reasoning"/>
+        <result property="enabled" column="enabled"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="updatedAt" column="updated_at"/>
+        <result property="providerName" column="provider_name"/>
+        <result property="providerProtocol" column="provider_protocol"/>
+        <result property="providerEnabled" column="provider_enabled"/>
+    </resultMap>
+
+    <sql id="SelectColumns">
+        m.id,
+        m.provider_id,
+        m.model_code,
+        m.display_name,
+        m.context_window,
+        m.max_output_tokens,
+        m.support_tools,
+        m.support_reasoning,
+        m.enabled,
+        m.created_at,
+        m.updated_at,
+        p.name AS provider_name,
+        p.protocol AS provider_protocol,
+        p.enabled AS provider_enabled
+    </sql>
+
+    <select id="findAll" resultMap="LlmModelResultMap">
+        SELECT
+            <include refid="SelectColumns"/>
+        FROM llm_model m
+        LEFT JOIN llm_provider p ON p.id = m.provider_id
+        <where>
+            <if test="providerId != null">
+                AND m.provider_id = #{providerId}
+            </if>
+            <if test="keyword != null and keyword != ''">
+                AND (
+                    m.model_code LIKE CONCAT('%', #{keyword}, '%')
+                    OR m.display_name LIKE CONCAT('%', #{keyword}, '%')
+                    OR p.name LIKE CONCAT('%', #{keyword}, '%')
+                )
+            </if>
+            <if test="enabled != null">
+                AND m.enabled = #{enabled}
+            </if>
+        </where>
+        ORDER BY m.id DESC
+    </select>
+
+    <select id="findById" resultMap="LlmModelResultMap">
+        SELECT
+            <include refid="SelectColumns"/>
+        FROM llm_model m
+        LEFT JOIN llm_provider p ON p.id = m.provider_id
+        WHERE m.id = #{id}
+    </select>
+
+    <select id="findByProviderAndCode" resultMap="LlmModelResultMap">
+        SELECT
+            <include refid="SelectColumns"/>
+        FROM llm_model m
+        LEFT JOIN llm_provider p ON p.id = m.provider_id
+        WHERE m.provider_id = #{providerId}
+          AND m.model_code = #{modelCode}
+    </select>
+
+    <select id="countByProviderId" resultType="long">
+        SELECT COUNT(1)
+        FROM llm_model
+        WHERE provider_id = #{providerId}
+    </select>
+
+    <insert id="insert" parameterType="com.agentfoundry.persistence.entity.LlmModelEntity"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO llm_model (
+            provider_id,
+            model_code,
+            display_name,
+            context_window,
+            max_output_tokens,
+            support_tools,
+            support_reasoning,
+            enabled
+        ) VALUES (
+            #{providerId},
+            #{modelCode},
+            #{displayName},
+            #{contextWindow},
+            #{maxOutputTokens},
+            #{supportTools},
+            #{supportReasoning},
+            #{enabled}
+        )
+    </insert>
+
+    <update id="update" parameterType="com.agentfoundry.persistence.entity.LlmModelEntity">
+        UPDATE llm_model
+        SET
+            provider_id = #{providerId},
+            model_code = #{modelCode},
+            display_name = #{displayName},
+            context_window = #{contextWindow},
+            max_output_tokens = #{maxOutputTokens},
+            support_tools = #{supportTools},
+            support_reasoning = #{supportReasoning},
+            enabled = #{enabled}
+        WHERE id = #{id}
+    </update>
+
+    <update id="updateEnabled">
+        UPDATE llm_model
+        SET enabled = #{enabled}
+        WHERE id = #{id}
+    </update>
+
+    <delete id="deleteById">
+        DELETE FROM llm_model
+        WHERE id = #{id}
+    </delete>
+
+</mapper>

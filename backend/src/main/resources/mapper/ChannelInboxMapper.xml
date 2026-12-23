@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agentfoundry.persistence.mapper.ChannelInboxMapper">
+    <resultMap id="InboxMap" type="com.agentfoundry.admin.dto.InboxView">
+        <constructor>
+            <idArg column="id" javaType="java.lang.Long"/>
+            <arg column="channel_id" javaType="java.lang.Long"/>
+            <arg column="external_message_id" javaType="java.lang.String"/>
+            <arg column="session_key" javaType="java.lang.String"/>
+            <arg column="chat_type" javaType="java.lang.String"/>
+            <arg column="external_chat_id" javaType="java.lang.String"/>
+            <arg column="sender_id" javaType="java.lang.String"/>
+            <arg column="sender_name" javaType="java.lang.String"/>
+            <arg column="content" javaType="java.lang.String"/>
+            <arg column="status" javaType="java.lang.String"/>
+            <arg column="bound_agent_id" javaType="java.lang.Long"/>
+            <arg column="run_id" javaType="java.lang.Long"/>
+            <arg column="status_reason" javaType="java.lang.String"/>
+            <arg column="received_at" javaType="java.time.LocalDateTime"/>
+            <arg column="processed_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+    <insert id="insert">
+        INSERT INTO channel_inbound_message
+        (channel_id, external_message_id, session_key, chat_type, external_chat_id, sender_id,
+         sender_name, content, status, bound_agent_id, status_reason, received_at, processed_at)
+        VALUES (#{row.channelId}, #{row.externalMessageId}, #{row.sessionKey}, #{row.chatType},
+                #{row.externalChatId}, #{row.senderId}, #{row.senderName}, #{row.content}, #{row.status},
+                #{row.boundAgentId}, #{row.statusReason}, UTC_TIMESTAMP(3), #{row.processedAt})
+    </insert>
+    <update id="updateSenderName">
+        UPDATE channel_inbound_message SET sender_name = #{name}
+        WHERE channel_id = #{channelId} AND external_message_id = #{externalId} AND sender_name IS NULL
+    </update>
+    <update id="recordNotice">
+        UPDATE channel_inbound_message SET status_reason = #{reason}
+        WHERE channel_id = #{channelId} AND external_message_id = #{externalId} AND status = #{status}
+    </update>
+    <select id="findByExternalId" resultMap="InboxMap">
+        SELECT * FROM channel_inbound_message
+        WHERE channel_id = #{channelId} AND external_message_id = #{externalId}
+    </select>
+    <sql id="Filter">
+        WHERE channel_id = #{channelId}
+        <if test="status != null">AND status = #{status}</if>
+    </sql>
+    <select id="list" resultMap="InboxMap">
+        SELECT * FROM channel_inbound_message <include refid="Filter"/>
+        ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}
+    </select>
+    <select id="count" resultType="long">
+        SELECT COUNT(*) FROM channel_inbound_message <include refid="Filter"/>
+    </select>
+    <select id="countPendingSession" resultType="long">
+        SELECT COUNT(*) FROM channel_inbound_message WHERE session_key = #{sessionKey}
+        AND status = 'PENDING_AGENT' AND received_at &gt;= UTC_TIMESTAMP(3) - INTERVAL 24 HOUR
+    </select>
+    <select id="pending" resultMap="InboxMap">
+        SELECT * FROM channel_inbound_message WHERE channel_id = #{channelId}
+        AND status = 'PENDING_AGENT' AND received_at &gt;= UTC_TIMESTAMP(3) - INTERVAL 24 HOUR
+        ORDER BY id ASC
+    </select>
+    <update id="expire">
+        UPDATE channel_inbound_message SET status = 'EXPIRED', status_reason = '超过 24 小时',
+        processed_at = UTC_TIMESTAMP(3) WHERE status = 'PENDING_AGENT'
+        AND received_at &lt; UTC_TIMESTAMP(3) - INTERVAL 24 HOUR
+        <if test="channelId != null">AND channel_id = #{channelId}</if>
+    </update>
+    <update id="ignorePending">
+        UPDATE channel_inbound_message SET status = 'IGNORED', status_reason = '管理员忽略',
+        processed_at = UTC_TIMESTAMP(3) WHERE channel_id = #{channelId} AND status = 'PENDING_AGENT'
+    </update>
+    <update id="queue">
+        UPDATE channel_inbound_message SET status = 'QUEUED', bound_agent_id = #{agentId}, status_reason = NULL
+        WHERE id = #{id} AND status = 'PENDING_AGENT'
+        AND received_at &gt;= UTC_TIMESTAMP(3) - INTERVAL 24 HOUR
+    </update>
+    <update id="attachRun">
+        UPDATE channel_inbound_message SET run_id = #{runId}
+        WHERE id = #{id} AND status IN ('QUEUED', 'PROCESSING')
+    </update>
+    <update id="processing">
+        UPDATE channel_inbound_message SET status = 'PROCESSING', run_id = #{runId}
+        WHERE id = #{id} AND status = 'QUEUED'
+    </update>
+    <update id="finish">
+        UPDATE channel_inbound_message SET status = #{status}, status_reason = #{reason},
+        processed_at = UTC_TIMESTAMP(3) WHERE id = #{id} AND status IN ('QUEUED', 'PROCESSING')
+    </update>
+</mapper>

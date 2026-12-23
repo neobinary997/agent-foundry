@@ -2,14 +2,24 @@
 <html lang="zh-CN" data-saas-ui>
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>AgentFoundry · 开发后台</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AgentFoundry 控制台</title>
     <script>
-      let theme;
-      try { theme = localStorage.getItem('theme'); } catch { /* 存储不可用时跟随系统。 */ }
-      document.documentElement.classList.toggle('dark',
-        theme ? theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches);
+      ;(function () {
+        try {
+          var pref = localStorage.getItem('af-theme')
+          var prefersDark =
+            window.matchMedia &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches
+          if (pref === 'dark' || (!pref && prefersDark)) {
+            document.documentElement.classList.add('dark')
+          }
+        } catch (e) {}
+      })()
     </script>
   </head>
-  <body><div id="root"></div></body>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
 </html>

@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agentfoundry.persistence.mapper.AgentRunMapper">
+
+    <resultMap id="AgentRunResultMap" type="com.agentfoundry.persistence.entity.AgentRunEntity">
+        <id property="id" column="id"/>
+        <result property="sessionId" column="session_id"/>
+        <result property="agentId" column="agent_id"/>
+        <result property="modelId" column="model_id"/>
+        <result property="channelId" column="channel_id"/>
+        <result property="triggerMsgId" column="trigger_msg_id"/>
+        <result property="status" column="status"/>
+        <result property="stepsCount" column="steps_count"/>
+        <result property="toolCallsCount" column="tool_calls_count"/>
+        <result property="promptTokens" column="prompt_tokens"/>
+        <result property="completionTokens" column="completion_tokens"/>
+        <result property="errorMessage" column="error_message"/>
+        <result property="startedAt" column="started_at"/>
+        <result property="finishedAt" column="finished_at"/>
+        <result property="durationMs" column="duration_ms"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="agentName" column="agent_name"/>
+        <result property="modelCode" column="model_code"/>
+        <result property="modelDisplayName" column="model_display_name"/>
+        <result property="sessionKey" column="session_key"/>
+        <result property="sessionSourceType" column="session_source_type"/>
+        <result property="triggerContent" column="trigger_content"/>
+    </resultMap>
+
+    <sql id="SelectColumns">
+        r.id,
+        r.session_id,
+        r.agent_id,
+        r.model_id,
+        r.channel_id,
+        r.trigger_msg_id,
+        r.status,
+        r.steps_count,
+        r.tool_calls_count,
+        r.prompt_tokens,
+        r.completion_tokens,
+        r.error_message,
+        r.started_at,
+        r.finished_at,
+        r.duration_ms,
+        r.created_at,
+        a.name AS agent_name,
+        m.model_code AS model_code,
+        m.display_name AS model_display_name,
+        s.session_key AS session_key,
+        s.source_type AS session_source_type,
+        tm.content AS trigger_content
+    </sql>
+
+    <sql id="FilterWhere">
+        <where>
+            <if test="agentId != null">
+                AND r.agent_id = #{agentId}
+            </if>
+            <if test="channelId != null">
+                AND r.channel_id = #{channelId}
+            </if>
+            <if test="status != null and status != ''">
+                AND r.status = #{status}
+            </if>
+            <if test="sourceType != null and sourceType != ''">
+                AND s.source_type = #{sourceType}
+            </if>
+        </where>
+    </sql>
+
+    <select id="findAll" resultMap="AgentRunResultMap">
+        SELECT
+            <include refid="SelectColumns"/>
+        FROM agent_run r
+        LEFT JOIN agent a ON a.id = r.agent_id
+        LEFT JOIN llm_model m ON m.id = r.model_id
+        LEFT JOIN chat_session s ON s.id = r.session_id
+        LEFT JOIN chat_message tm ON tm.id = r.trigger_msg_id
+        <include refid="FilterWhere"/>
+        ORDER BY r.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countAll" resultType="long">
+        SELECT COUNT(1)
+        FROM agent_run r
+        LEFT JOIN chat_session s ON s.id = r.session_id
+        <include refid="FilterWhere"/>
+    </select>
+
+    <select id="findById" resultMap="AgentRunResultMap">
+        SELECT
+            <include refid="SelectColumns"/>
+        FROM agent_run r
+        LEFT JOIN agent a ON a.id = r.agent_id
+        LEFT JOIN llm_model m ON m.id = r.model_id
+        LEFT JOIN chat_session s ON s.id = r.session_id
+        LEFT JOIN chat_message tm ON tm.id = r.trigger_msg_id
+        WHERE r.id = #{id}
+    </select>
+
+    <insert id="insert" parameterType="com.agentfoundry.persistence.entity.AgentRunEntity"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO agent_run (
+            session_id,
+            agent_id,
+            model_id,
+            channel_id,
+            trigger_msg_id,
+            status,
+            steps_count,
+            tool_calls_count,
+            prompt_tokens,
+            completion_tokens,
+            error_message,
+            started_at,
+            finished_at,
+            duration_ms
+        ) VALUES (
+            #{sessionId},
+            #{agentId},
+            #{modelId},
+            #{channelId},
+            #{triggerMsgId},
+            #{status},
+            #{stepsCount},
+            #{toolCallsCount},
+            #{promptTokens},
+            #{completionTokens},
+            #{errorMessage},
+            #{startedAt},
+            #{finishedAt},
+            #{durationMs}
+        )
+    </insert>
+
+    <update id="updateRunning">
+        UPDATE agent_run
+        SET
+            status = 'RUNNING',
+            trigger_msg_id = #{triggerMsgId},
+            model_id = #{modelId},
+            started_at = #{startedAt}
+        WHERE id = #{id}
+    </update>
+
+    <update id="updateFinished">
+        UPDATE agent_run
+        SET
+            status = #{status},
+            steps_count = #{stepsCount},
+            tool_calls_count = #{toolCallsCount},
+            prompt_tokens = #{promptTokens},
+            completion_tokens = #{completionTokens},
+            error_message = #{errorMessage},
+            finished_at = #{finishedAt},
+            duration_ms = #{durationMs}
+        WHERE id = #{id}
+          AND status IN ('QUEUED', 'RUNNING')
+    </update>
+
+</mapper>

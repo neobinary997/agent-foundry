@@ -1,48 +1,23 @@
-# 本地配置与实验数据
+.DS_Store
+
+# Local secrets and environment files
 .env
 .env.*
-!.env.example
-!.env.template
-*.ina
-/.lab/
+**/application-local.yml
+**/application-local.yaml
+**/application-local.properties
 
-# Python 环境与构建产物
-.venv/
-venv/
-__pycache__/
-*.py[cod]
-*.egg-info/
-.eggs/
-build/
-dist/
-frontend/node_modules/
-
-# 检查与测试缓存
-.mypy_cache/
-.ruff_cache/
-.pytest_cache/
-.hypothesis/
-.tox/
-.nox/
-.coverage
-.coverage.*
-coverage.xml
-htmlcov/
-
-# 本地日志与 SQLite 数据
+# Backend build outputs
+backend/target/
+backend/.mvn/
 *.log
-*.db
-*.sqlite
-*.sqlite3
-*.db-*
-*.sqlite-*
-*.sqlite3-*
 
-# 编辑器与系统文件
+# Frontend build outputs
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# IDE files
 .idea/
 .vscode/
-*.swp
-*.swo
-*~
-.DS_Store
-Thumbs.db
+*.iml

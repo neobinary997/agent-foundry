@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agentfoundry.persistence.mapper.ChatSessionMapper">
+
+    <resultMap id="ChatSessionResultMap" type="com.agentfoundry.persistence.entity.ChatSessionEntity">
+        <id property="id" column="id"/>
+        <result property="sessionKey" column="session_key"/>
+        <result property="sourceType" column="source_type"/>
+        <result property="channelId" column="channel_id"/>
+        <result property="agentId" column="agent_id"/>
+        <result property="chatType" column="chat_type"/>
+        <result property="externalChatId" column="external_chat_id"/>
+        <result property="externalUserId" column="external_user_id"/>
+        <result property="externalRuntimeSessionId" column="external_runtime_session_id"/>
+        <result property="title" column="title"/>
+        <result property="lastActiveAt" column="last_active_at"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="updatedAt" column="updated_at"/>
+    </resultMap>
+
+    <sql id="BaseColumns">
+        id,
+        session_key,
+        source_type,
+        channel_id,
+        agent_id,
+        chat_type,
+        external_chat_id,
+        external_user_id,
+        external_runtime_session_id,
+        title,
+        last_active_at,
+        created_at,
+        updated_at
+    </sql>
+
+    <select id="findById" resultMap="ChatSessionResultMap">
+        SELECT
+            <include refid="BaseColumns"/>
+        FROM chat_session
+        WHERE id = #{id}
+    </select>
+
+    <select id="findBySessionKey" resultMap="ChatSessionResultMap">
+        SELECT
+            <include refid="BaseColumns"/>
+        FROM chat_session
+        WHERE session_key = #{sessionKey}
+    </select>
+
+    <select id="findPlaygroundSessions" resultMap="ChatSessionResultMap">
+        SELECT
+            <include refid="BaseColumns"/>
+        FROM chat_session
+        WHERE source_type = 'PLAYGROUND'
+        <if test="agentId != null">
+            AND agent_id = #{agentId}
+        </if>
+        ORDER BY last_active_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+    <insert id="insert" parameterType="com.agentfoundry.persistence.entity.ChatSessionEntity"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO chat_session (
+            session_key,
+            source_type,
+            channel_id,
+            agent_id,
+            chat_type,
+            external_chat_id,
+            external_user_id,
+            external_runtime_session_id,
+            title,
+            last_active_at
+        ) VALUES (
+            #{sessionKey},
+            #{sourceType},
+            #{channelId},
+            #{agentId},
+            #{chatType},
+            #{externalChatId},
+            #{externalUserId},
+            #{externalRuntimeSessionId},
+            #{title},
+            #{lastActiveAt}
+        )
+    </insert>
+
+    <update id="touchLastActive">
+        UPDATE chat_session
+        SET last_active_at = #{lastActiveAt}
+        WHERE id = #{id}
+    </update>
+
+    <update id="updateTitle">
+        UPDATE chat_session
+        SET title = #{title}
+        WHERE id = #{id}
+    </update>
+
+    <delete id="deleteById">
+        DELETE FROM chat_session
+        WHERE id = #{id}
+    </delete>
+
+</mapper>

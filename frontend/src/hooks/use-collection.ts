@@ -1,0 +1,46 @@
+import { useEffect, useState } from 'react'
+
+type Loader<T> = (signal: AbortSignal) => Promise<T[]>
+
+type Result<T> = {
+  source: Loader<T>
+  revision: number
+  rows: T[]
+  error?: string
+}
+
+// The loader identity represents the applied filters. Only same-query refreshes retain rows.
+export function useCollection<T>(load: Loader<T>) {
+  const [revision, setRevision] = useState(0)
+  const [result, setResult] = useState<Result<T>>()
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    load(signal).then(
+      (rows) => {
+        if (!signal.aborted) setResult({ source: load, revision, rows })
+      },
+      (error: unknown) => {
+        if (signal.aborted) return
+        setResult((previous) => ({
+          source: load,
+          revision,
+          rows: previous?.source === load ? previous.rows : [],
+          error: error instanceof Error ? error.message : '加载数据失败',
+        }))
+      },
+    )
+    return () => controller.abort()
+  }, [load, revision])
+
+  const current = result?.source === load ? result : undefined
+  const loading = current?.revision !== revision
+  return {
+    rows: current?.rows ?? [],
+    loading,
+    error: loading ? undefined : current?.error,
+    reload: () => setRevision((value) => value + 1),
+  }
+}
+
+export type Collection<T> = ReturnType<typeof useCollection<T>>

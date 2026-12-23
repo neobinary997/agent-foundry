@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agentfoundry.persistence.mapper.ChannelMapper">
+    <resultMap id="ChannelResultMap" type="com.agentfoundry.persistence.entity.ChannelEntity">
+        <id property="id" column="id"/>
+        <result property="name" column="name"/>
+        <result property="type" column="type"/>
+        <result property="agentId" column="agent_id"/>
+        <result property="configEncrypted" column="config_encrypted"/>
+        <result property="configSummary" column="config_summary"/>
+        <result property="enabled" column="enabled"/>
+        <result property="runtimeStatus" column="runtime_status"/>
+        <result property="lastError" column="last_error"/>
+        <result property="createdAt" column="created_at"/>
+        <result property="updatedAt" column="updated_at"/>
+        <result property="agentName" column="agent_name"/>
+        <result property="agentEnabled" column="agent_enabled"/>
+        <result property="pendingCount" column="pending_count"/>
+    </resultMap>
+    <sql id="SelectChannel">
+        SELECT c.id, c.name, c.type, c.agent_id, c.config_encrypted, c.config_summary,
+               c.enabled, c.runtime_status, c.last_error, c.created_at, c.updated_at,
+               a.name AS agent_name, a.enabled AS agent_enabled,
+               (SELECT COUNT(*) FROM channel_inbound_message i
+                WHERE i.channel_id = c.id AND i.status = 'PENDING_AGENT'
+                  AND i.received_at &gt;= UTC_TIMESTAMP(3) - INTERVAL 24 HOUR) AS pending_count
+        FROM channel c LEFT JOIN agent a ON a.id = c.agent_id
+    </sql>
+    <select id="findAll" resultMap="ChannelResultMap">
+        <include refid="SelectChannel"/>
+        <where>
+            <if test="keyword != null and keyword != ''">
+                AND c.name LIKE CONCAT('%', #{keyword}, '%')
+            </if>
+            <if test="enabled != null">AND c.enabled = #{enabled}</if>
+        </where>
+        ORDER BY c.id DESC
+    </select>
+    <select id="findById" resultMap="ChannelResultMap">
+        <include refid="SelectChannel"/> WHERE c.id = #{id}
+    </select>
+    <select id="findByName" resultMap="ChannelResultMap">
+        <include refid="SelectChannel"/> WHERE c.name = #{name}
+    </select>
+    <select id="findEnabled" resultMap="ChannelResultMap">
+        <include refid="SelectChannel"/> WHERE c.enabled = 1
+    </select>
+    <update id="failInterruptedMessages">
+        UPDATE channel_inbound_message SET status = 'FAILED', status_reason = '服务重启，处理已中断',
+            processed_at = UTC_TIMESTAMP(3) WHERE status IN ('QUEUED', 'PROCESSING')
+    </update>
+    <select id="findByAgentId" resultMap="ChannelResultMap">
+        <include refid="SelectChannel"/> WHERE c.agent_id = #{agentId}
+    </select>
+    <select id="countByAgentId" resultType="long">
+        SELECT COUNT(*) FROM channel WHERE agent_id = #{agentId}
+    </select>
+    <select id="countUnprocessed" resultType="long">
+        SELECT COUNT(*) FROM channel_inbound_message
+        WHERE channel_id = #{id} AND status IN ('PENDING_AGENT', 'QUEUED', 'PROCESSING')
+    </select>
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO channel (name, type, agent_id, config_encrypted, config_summary, enabled, runtime_status)
+        VALUES (#{name}, #{type}, #{agentId}, #{configEncrypted}, #{configSummary}, #{enabled}, #{runtimeStatus})
+    </insert>
+    <update id="update">
+        UPDATE channel SET name = #{name}, type = #{type}, agent_id = #{agentId},
+            config_encrypted = #{configEncrypted}, config_summary = #{configSummary}, enabled = #{enabled}
+        WHERE id = #{id}
+    </update>
+    <update id="updateEnabled">
+        UPDATE channel SET enabled = #{enabled} WHERE id = #{id}
+    </update>
+    <update id="updateRuntime">
+        UPDATE channel SET runtime_status = #{runtimeStatus}, last_error = #{lastError} WHERE id = #{id}
+    </update>
+    <delete id="deleteById">DELETE FROM channel WHERE id = #{id}</delete>
+</mapper>
