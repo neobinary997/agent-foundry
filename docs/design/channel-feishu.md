@@ -15,17 +15,18 @@
 
 ## 连接与入站
 
-- [渠道生命周期](../../src/main/java/com/agentfoundry/channel/ChannelLifecycleManager.java)按渠道串行处理配置和回调。握手独立执行，避免阻塞热切换。连接替换后丢弃旧连接回调。已发出的外部请求无法撤回。
+- [渠道生命周期](../../src/main/java/com/agentfoundry/channel/ChannelLifecycleManager.java)按渠道串行处理配置和回调，握手独立执行。换连接后丢弃旧回调，但已发出的请求无法撤回。
 - SDK 回调只做[解析过滤](../../src/main/java/com/agentfoundry/channel/feishu/FeishuMessageMapper.java)和异步投递，返回后即可 ACK。**ACK 不保证落库**，此时若进程退出，尚未写入收件箱的消息可能丢失。
-- [收件箱](../../src/main/java/com/agentfoundry/channel/ChannelInboxService.java)通过渠道和外部消息 ID 去重，补跑时用条件更新认领待办，避免重复执行。换绑后的会话归属见[历史会话规则](../business-rules.md#飞书换绑后的历史会话)与[积压规则](../business-rules.md#积压与补跑)。
+- [收件箱](../../src/main/java/com/agentfoundry/channel/ChannelInboxService.java)按渠道和外部消息 ID 去重，[补跑](../business-rules.md#积压与补跑)时用条件更新避免重复认领。换绑时核对[历史归属](../business-rules.md#飞书换绑后的历史会话)。
 - 通知、正式回复和 Agent 运行使用独立队列，避免回复任务占用执行队列并等待自身。过期提示应跳过。回复任务在查询姓名前后核对连接，连接被替换时终止投递。
 
 ## 发送失败与排查
 
-[流式卡片](../../src/main/java/com/agentfoundry/channel/feishu/FeishuStreamingCardSink.java)每 400ms 最多更新一次，合并增量时保留最近的工具进度。只展示安全的工具名和正文，隐藏思考、参数和结果。已创建卡片必须在 `finally` 中尝试关闭流式状态。
+[流式卡片](../../src/main/java/com/agentfoundry/channel/feishu/FeishuStreamingCardSink.java)合并增量，保留最近的工具进度。只展示安全的工具名和正文，隐藏思考、参数和结果。
 
 | 现象 | 判断与处理 |
 | --- | --- |
+| 握手后进入 `ERROR` | 检查应用凭据、网络和事件订阅，确认没有其他实例连接相同机器人 |
 | 引用回复被明确拒绝 | 可改发到原会话。发送结果不确定时禁止换路径重发 |
 | 卡片创建失败、发送明确失败或更新失败 | 等待运行结束，尝试降级为普通文本。关流失败单独记录，不因此重发正文 |
 | Run 成功但收件箱失败 | 先核对 `status_reason` 和实际送达情况。模型或工具可能已执行，勿直接重跑 |

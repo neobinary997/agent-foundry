@@ -1,6 +1,6 @@
 # 0001　控制台登录使用服务端 Session
 
-2026-12-23 · 已采纳的二期设计 · [身份认证 Epic](https://github.com/neobinary997/agent-foundry/issues/254)
+2026-12-23 · 已采纳
 
 ## 背景
 
@@ -20,4 +20,4 @@
 
 Cookie 认证要求普通写请求和流式 POST 都执行 CSRF 校验。登录态与 Agent 对话历史分别管理，管理端退出不会删除业务会话。接受服务重启后重新登录的代价。若引入多实例、外部客户端或跨重启免登录需求，再评估共享会话或其他认证方式。
 
-实施和验收见[登录生命周期](https://github.com/neobinary997/agent-foundry/issues/258)及[接口鉴权](https://github.com/neobinary997/agent-foundry/issues/259)。本记录只说明决策，当前上线能力见 [README](../../README.md#当前状态)。
+现行行为见[认证契约](../design/console-auth.md)和[登录失效规则](../business-rules.md#账号与登录失效)。

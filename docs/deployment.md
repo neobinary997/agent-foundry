@@ -1,39 +1,27 @@
 # 单机部署与回滚
 
-**登录接口需要配套的控制台版本。** 旧版占位登录无法访问要求 Session 的后端。示例仅监听本机。对外开放前在入口配置访问控制和 TLS，限制绕过入口直连后端。未完成隔离时保持入口关闭。
-
-先核对[启动前检查](#启动前检查)，再选择 [Docker Compose](#docker-compose-单机部署) 或 [JAR 与 Nginx](#手动部署)。两种方式共用[上线检查](#开放入口前的检查)与[回滚步骤](#回滚)。
+前后端使用同一版本。先做[启动前检查](#启动前检查)，再按 [Docker Compose](#docker-compose-单机部署) 或 [JAR 与 Nginx](#手动部署) 启动。完成[入口检查](#开放入口前的检查)前只允许本机访问。
 
 ## 启动前检查
 
-1. 核对数据库实例和 [迁移脚本](../src/main/resources/db/migration/)。直接运行 JAR 默认启用 Flyway，脚本及 Compose 默认关闭。首次建表或升级前先取得迁移授权并验证备份可恢复。已有库需核对 `flyway_schema_history`，校验失败时暂停，不要盲目执行 clean、repair 或手改业务表。
-2. 按启用的功能核对后端到模型服务、MCP 和飞书的网络连通性。MCP 配置中的 `127.0.0.1` 指后端所在网络环境。使用飞书时核对[应用配置](design/channel-feishu.md#应用配置)。
-3. 升级时暂停新请求，检查运行记录与各渠道收件箱，等待在途任务结束。记录未处理消息和渠道启用状态。停止旧进程，保留一致的数据库备份、旧 JAR、静态目录和配置版本。不要用两个进程同时连接同一库或同一机器人。
-4. 即使关闭 Flyway，启动也会写收件箱、连接已启用的渠道并触发[积压补跑](business-rules.md#积压与补跑)。用数据库副本演练前隔离真实外部服务。开发用的[仅接收模式](design/channel-feishu.md#应用配置)会忽略新消息，正常部署不要开启。
+1. **升级先停旧实例。** 暂停新请求，等待在途任务结束，记录版本、渠道状态和未处理消息。保留旧配置、前后端产物和一致的数据库备份。同一数据库或机器人只允许[一个实例](architecture.md#为什么只运行一个实例)运行。
+2. **核对目标库。** 对照 `flyway_schema_history` 和[迁移脚本](../src/main/resources/db/migration/)。建表或升级前取得迁移授权并验证备份可恢复。校验失败时暂停，勿直接执行 `clean`、`repair` 或手改业务表。
+3. **核对外部连接。** 检查模型、MCP 和[飞书配置](design/channel-feishu.md#应用配置)。容器内的 `127.0.0.1` 指容器自身。即使关闭迁移，启动也会处理收件箱、连接已启用渠道并[补跑积压](business-rules.md#积压与补跑)。用副本演练前先隔离真实服务。
 
 ### 连接与密钥配置
 
-从旧版升级时，去掉环境变量名开头的项目名和下划线，保留原值。同步更新 `.env`、服务管理器和启动参数。自定义 YAML 中将 `auth`、`crypto`、`http`、`channel` 移到顶层，例如 `crypto.master-key`。新版本只读取新键名，回滚时恢复配套配置和 Compose 文件。
+旧版升级时去掉环境变量开头的项目名和下划线，保留原值。同步更新 `.env`、服务管理器和启动参数。自定义 YAML 中将 `auth`、`crypto`、`http`、`channel` 移到顶层，例如 `crypto.master-key`。新版本只读取新键名。
 
-Compose 使用权限为 `600` 的 `.env`，手动部署通过服务管理器的受保护配置注入下列变量。不要把值写入命令行、前端构建变量或发布记录。
+使用 Compose 时，按[模板](../.env.example)填写 `.env` 并将权限设为 `600`。手动部署时通过服务管理器注入。凭据不得出现在命令行、前端构建变量或发布记录里。
 
-| 变量 | 要求 |
-| --- | --- |
-| `DB_URL` | 指向已准备好的专用库，例如 `jdbc:mysql://<数据库主机>:3306/agentfoundry?serverTimezone=UTC&characterEncoding=utf8`。按目标环境配置数据库连接保护。 |
-| `DB_USERNAME` | 专用账号。确认具备业务表读写和本次已批准的 Flyway 脚本所需权限。 |
-| `DB_PASSWORD` | 由部署环境注入的数据库密码。 |
-| `CRYPTO_KEY` | 推荐将 32 字节随机密钥编码为 Base64。独立备份并记录版本。升级、回滚、恢复同一数据库时沿用原密钥，否则历史模型、MCP 和渠道凭据无法解密。 |
+- `DB_URL` 指向专用 MySQL 库。`DB_USERNAME`、`DB_PASSWORD` 使用专用账号和密码，核对业务读写权限和获批迁移所需权限。
+- `CRYPTO_KEY` 使用 32 字节随机密钥的 Base64 编码，独立备份并记录版本。**同一数据库必须沿用原密钥**，否则历史模型、MCP 和渠道凭据无法解密。
 
 ### 首位管理员初始化
 
-新装或从一期升级时，先确认已按授权流程执行 V2 迁移，或在同一次启动中获准执行迁移。仅当 `sys_user` 为空时，后端才需要以下两项。通过受保护的进程环境注入，或在本地和 Compose 的 `.env` 中填写。
+确认已执行或本次获准执行 [V2 迁移](database-schema.md#v2-升级与归属)。仅当 `sys_user` 为空时配置 `INITIAL_ADMIN_USERNAME` 和 `INITIAL_ADMIN_PASSWORD`。使用合规的[账号名](design/console-auth.md#用户管理与日志查询)和独立的[随机密码](business-rules.md#账号与登录失效)，缺失或无效会导致启动失败。
 
-| 变量 | 首次启动要求 |
-| --- | --- |
-| `INITIAL_ADMIN_USERNAME` | 符合[账号格式](design/console-auth.md#用户管理与日志查询)，规范化后同时作为初始显示名。 |
-| `INITIAL_ADMIN_PASSWORD` | 使用独立的随机密码，遵循[密码规则](business-rules.md#账号与登录失效)。含特殊字符时注意配置文件的转义规则，优先通过进程环境注入。 |
-
-缺失或无效时启动失败，根据报错中的变量名修正后重试。成功后首位账号为 `SUPER_ADMIN`，已标记首次登录须改密。移除两项配置并重启后端，Compose 使用 `docker compose up -d --wait` 重建容器。登录后按提示改密并重新登录。已有账号时调整这两项无法重置密码或恢复停用账号。
+首次启动成功后移除这两项并重启后端。使用首位超级管理员账号登录，按提示改密后重新登录。已有账号时更改初始化配置不能重置密码或恢复账号。
 
 ### 登录有效期
 
@@ -45,14 +33,15 @@ Compose 使用权限为 `600` 的 `.env`，手动部署通过服务管理器的�
 
 ### 获取部署文件
 
-在空目录保存同一版本的 [compose.yaml](../compose.yaml) 和 [.env.example](../.env.example)。私有仓库可用已登录的 GitHub CLI 下载。私有镜像还需使用对两个包有读取权限的账号执行 `docker login ghcr.io -u <GitHub用户名>`，按提示输入有 `read:packages` 权限的 classic PAT。不要把登录令牌填进应用配置。详见 [GHCR 身份验证](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)。
+在空目录下载与镜像配套的 [compose.yaml](../compose.yaml) 和 [.env.example](../.env.example)。以下示例使用 GitHub CLI，固定版本时将 `ref` 换成对应 Git 标签或完整提交号。私有包需另行[登录 GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)，不要把令牌写进应用配置。
 
 ```sh
 set -eu
 umask 077
+ref=main
 for file in compose.yaml .env.example; do
   gh api -H 'Accept: application/vnd.github.raw+json' \
-    "repos/neobinary997/agent-foundry/contents/$file?ref=main" > "$file"
+    "repos/neobinary997/agent-foundry/contents/$file?ref=$ref" > "$file"
 done
 cp -n .env.example .env
 chmod 600 .env
@@ -60,7 +49,7 @@ chmod 600 .env
 
 ### 选择数据库
 
-在 `.env` 中填写[连接与密钥配置](#连接与密钥配置)，首次启动还需[初始化首位管理员](#首位管理员初始化)。不要分享 `docker compose config` 展开的配置，检查时用 `--quiet`。
+在 `.env` 中填写[连接与密钥配置](#连接与密钥配置)，账号表为空时还需[初始化首位管理员](#首位管理员初始化)。不要分享 `docker compose config` 展开的配置，检查时用 `--quiet`。
 
 | 配置 | 自带 MySQL | 外接 MySQL |
 | --- | --- | --- |
@@ -69,22 +58,26 @@ chmod 600 .env
 | `DB_URL` | 保留模板中的 `mysql:3306/agentfoundry` | 容器可访问的已有专用库 JDBC 地址 |
 | 数据库账号及密码 | 填写非 root 用户和独立密码，空卷首次启动时创建 | 填写已授权的数据库用户和密码 |
 
-自带模式使用 `mysql:8.4` 和命名卷 `mysql-data`，不映射数据库端口。修改环境变量不会重设已初始化卷中的密码。不要使用 `docker compose down -v`。外接模式不启动数据库，容器内的 `localhost` 指向容器自身。切换模式前先停旧实例并核对数据库、备份和密钥，切换配置不会复制数据。
+自带 MySQL 不映射宿主机端口。修改环境变量不会重置已有卷的密码。**不要执行 `docker compose down -v`**，它会移除数据卷。切换模式前先停止旧实例、核对备份和密钥，切换配置不会复制数据。
 
 ### 启动与升级
 
-默认 `MIGRATE=false`。新库初始化或从一期升级时，先按[启动前检查](#启动前检查)完成授权和备份，再执行 `MIGRATE=true docker compose up -d --wait`。迁移和初始化成功后，移除初始管理员配置，用 `MIGRATE=false docker compose up -d --wait` 重建后端关闭迁移。已有 V2 库升级时也须核对目标版本是否有待执行的迁移。
+在 `.env` 中将 `VERSION` 固定为已发布的 `sha-完整提交号` 或版本标签。首次体验可用 `latest`。先确认 `MIGRATE=false`，检查配置并拉取两个应用镜像。
 
 ```sh
 docker compose config --quiet
+docker compose pull backend frontend
+```
+
+- **需要建表或升级表结构**　完成[启动前检查](#启动前检查)后，执行 `MIGRATE=true docker compose up -d --wait`。成功后移除首位管理员配置，按下方命令重建容器，关闭自动迁移。
+- **无需迁移**　直接执行下方命令。若本次创建了首位管理员，移除初始化配置后再执行一次。
+
+```sh
 docker compose up -d --wait
 docker compose ps
 ```
 
-打开 `http://127.0.0.1:8081/channels`，按[上线检查清单](#开放入口前的检查)验证。停止服务用 `docker compose stop`。
-
-- **升级**　先按[启动前检查](#启动前检查)停止旧实例并保留备份，记录旧版完整提交号和配置，将 `.env` 中的 `VERSION` 设为目标 `sha-完整提交号` 或 `v1.2.3` 等已发布标签。执行 `docker compose pull backend frontend`，需要迁移时按上面的授权步骤启动，完成后关闭迁移。首次体验可用 `latest`。
-- 已有源码目录时，可用 `make deploy` 或 `make upgrade`。脚本沿用 Compose 的 `VERSION` 和 `MIGRATE` 配置，升级前确认目标版本和迁移开关。
+打开[控制台](http://127.0.0.1:8081/channels)并完成[入口检查](#开放入口前的检查)。停止服务用 `docker compose stop`。源码目录的 `make deploy` 和 `make upgrade` 会按当前配置[拉取镜像并启动](../scripts/deploy.sh)。
 
 ## 手动部署
 
@@ -103,9 +96,7 @@ make build
 
 ### 启动后端
 
-直接运行 JAR 默认启用 Flyway。未经授权迁移时先通过服务管理器设置 `SPRING_FLYWAY_ENABLED=false`。
-
-在仅含发布 JAR 的运行目录执行。以下检查只确认变量非空。启动成功仍需核对凭据解密和渠道连接。
+**直接运行 JAR 默认启用 Flyway。** 无需迁移时，先通过服务管理器设置 `SPRING_FLYWAY_ENABLED=false`。在只含一个发布 JAR 的目录中执行。
 
 ```sh
 set -eu
@@ -118,7 +109,7 @@ exec java -jar backend-*.jar --server.address=127.0.0.1 --server.port=8080
 
 ### 托管静态页面与流式接口
 
-将 `dist/` 内的文件放到示例中的静态根目录。下面的 Nginx 配置放在 `http` 块内，按实际目录调整。先运行 `nginx -t`，通过后按环境流程加载。上游网关也需关闭 SSE 缓冲，空闲超时应覆盖最长无输出时段。
+参考[容器版 Nginx 配置](../deploy/nginx.conf)。手动部署时将 `dist/` 内容放到静态根目录，移除 Docker 专用的 `resolver` 和 `set $upstream`，改用本机上游。以下配置放入 `http` 块，调整路径后用 `nginx -t` 验证再加载。
 
 ```nginx
 server {
@@ -141,44 +132,34 @@ server {
 }
 ```
 
-控制台和 API 使用同一来源。各级代理保留浏览器的 `Host`（含非默认端口）、`Origin` 和 `/api/` 前缀，确保 `POST /api/playground/chat/stream` 到达后端。后端不采信客户端转发头。开发时通过 Vite 访问相对路径，发布时不使用 Vite。
+两种部署方式都要求控制台和 API 同源。各级代理保留浏览器的 `Host`（含端口）、`Origin` 和 `/api/` 前缀，关闭 SSE 缓冲，超时覆盖最长无输出时段。后端不采信客户端转发头。
 
-入口终止 TLS、后端使用 HTTP 时，在后端或 Compose 设置 `SERVER_SERVLET_SESSION_COOKIE_SECURE=true`，仅开放 HTTPS 入口。后端据此按 HTTPS 核对来源并为会话 Cookie 设置 `Secure`。本机 HTTP 开发保持默认值。启动后从入口检查 `GET /api/auth/csrf` 的 Cookie 属性及登录结果，不记录 Cookie 和响应体。
+入口终止 TLS、后端使用 HTTP 时，设置 `SERVER_SERVLET_SESSION_COOKIE_SECURE=true` 并仅开放 HTTPS。后端据此核对来源并设置安全 Cookie。本机 HTTP 开发保留默认值。
 
 ## 开放入口前的检查
 
-`GET /api/health/ready` 在应用接收流量且数据库连接有效时返回 `200 READY`，否则返回 `503 NOT_READY`。正文为纯文本，不查询业务表，不需要管理员凭据。启用鉴权时，健康检查只匿名放行这一方法和精确路径，禁止放行整个 `/api/health/**` 或管理 API。
-
-数据库检查包含借用连接和验证连接。并发请求共享同一次在途检查，每个请求最多等待 1.5 秒，超时返回 503。应用未接收流量时直接返回 503，不借用连接。
-
-本地脚本先直连后端 8080，再通过 Vite 5173 检查。Compose 在前端容器内通过 Nginx 8081 检查。两条代理路径都保留 `/api/` 前缀，单独检查首页并核对完整探针正文，防止误把前端回退页当作就绪响应。升级时将 Compose 文件与含探针的后端配套更新。
-
-在部署机执行以下命令，预期探针为 200 纯文本，页面为 200 HTML。探针不验证业务表结构或权限，仍需在受保护的管理端确认运行记录实际加载成功。
+从部署机检查前端子路由和探针正文。仅为 `GET /api/health/ready` 开放匿名健康检查，避免放行整个路径前缀。应用未就绪或数据库连接失败时应返回 `503 NOT_READY`。
 
 ```sh
 set -eu
-curl -fsS --max-time 10 -o /dev/null -w '%{http_code} %{content_type}\n' \
-  http://127.0.0.1:8081/api/health/ready
+test "$(curl -fsS --max-time 10 http://127.0.0.1:8081/api/health/ready)" = READY
 curl -fsS --max-time 10 -o /dev/null -w '%{http_code} %{content_type}\n' \
   http://127.0.0.1:8081/channels
 ```
 
+子路由应返回 200 和 HTML。探针不查业务表，仍须从实际入口登录并确认运行记录可读。核对 Cookie 的 `HttpOnly`、`SameSite=Lax` 及 HTTPS 下的 `Secure`，不要记录 Cookie 内容。
+
 | 检查 | 通过条件与异常处理 |
 | --- | --- |
-| 访问控制 | 未授权访问无法进入管理页面或直接调用业务 API。若可绕过代理，保持入口关闭。 |
-| 账号与隔离 | 首次登录须改密，改密后重新登录。普通管理员无法进入用户管理和登录日志页，超级管理员能管理账号和查询日志。两名用户分别创建 Playground 对话，确认列表、运行详情和取消操作隔离。 |
-| 登录与会话 | 检查错误密码连续失败后的限流和到期恢复。修改密码、重置、停用或变更角色后，确认该用户旧登录失效。服务重启后重新登录。 |
-| 数据库及配置 | 进程持续运行，迁移完成，管理端能读取配置。使用授权测试模型完成一次对话，解密失败先核对密钥版本。 |
-| Playground | 刷新子路由可打开。长回答逐段出现，停止后可从运行记录核对结果。若一次性输出，检查各级代理缓冲与超时。 |
-| MCP | 在授权的测试环境同步工具并执行一次只读调用。断连后写入结果可能未知，先核对远端，避免重复操作。 |
-| 飞书 | 在专用测试渠道确认 `CONNECTED`。首次握手超过 45 秒进入 `ERROR` 时检查凭据、网络和事件订阅。私聊有回复，群聊不 @ 时静默，只 @ 指定机器人时仅该机器人回复。 |
-| 收件箱 | 核对消息详情、关联 Run 和送达结果。Run 完成但收件箱失败时检查卡片和文本降级日志，勿直接重跑工具。仅在无其他待办的测试渠道验证解绑排队和重新绑定补跑。切换 Agent 时核对[会话历史隔离规则](./business-rules.md#飞书换绑后的历史会话)。 |
+| 访问控制 | 配置 TLS 和入口限制。匿名请求不能访问业务 API，不能绕过代理直连后端 |
+| 账号与隔离 | 验证首次改密、失败限流与恢复、跨端撤销。对照[权限矩阵](business-rules.md#控制台认证与权限)验证两种角色，两个账号应看不到彼此的 Playground 对话和运行，无法相互取消任务 |
+| 模型与 Playground | 使用授权测试模型完成一次对话。确认长回答逐段出现、停止后可查终态。解密失败先核对密钥，一次性输出先查代理缓冲 |
+| MCP | 同步工具并执行一次只读调用。断连后先核对远端结果，避免重复执行 |
+| 飞书 | 专用测试渠道应为 `CONNECTED`。核对私聊、群聊 @、[换绑隔离](business-rules.md#飞书换绑后的历史会话)和实际送达。仅在无其他待办的测试渠道验证补跑。[运行成功但发送失败](design/channel-feishu.md#发送失败与排查)时勿直接重跑 |
 
 ## 回滚
 
-1. 关闭入口，停止新进程。记录版本、时间、请求 ID、Run ID 和收件箱状态，避免采集凭据、消息正文和完整请求头。
-2. 核对旧版本与当前库的兼容性。切换应用不会回退数据库。若回退到不支持认证的版本，保持入口关闭并核对网络访问限制。若不兼容，先评估新增数据和外部操作，经授权后按备份恢复方案处理，不直接覆盖现库。
-3. 恢复原密钥和对应版本的配置，关闭迁移。按部署方式切换应用。
-   - **Compose**　恢复旧版 Compose 文件，将 `.env` 中的 `VERSION` 固定到旧标签或提交镜像，设置 `MIGRATE=false`，按[升级步骤](#启动与升级)拉取并启动。源码目录可用 `make rollback VERSION=v1.0.0`，命令行覆盖仅当次生效，仍需同步 `.env`。
-   - **手动部署**　切回同一版本的旧 JAR 与静态目录，按[启动后端](#启动后端)操作。
-4. 确认只有旧实例运行，重复[上线检查](#开放入口前的检查)。逐条核对中断任务的外部结果和积压处理情况，确认无重复操作后再开放入口。
+1. 关闭入口并停止新进程。记录版本、时间、请求 ID、Run ID 和收件箱状态，排除凭据、消息正文和完整请求头。
+2. **切换应用不会回退数据库。** 核对[旧版兼容性](database-schema.md#v2-升级与归属)。旧版缺少认证时保持入口关闭。若不兼容，先评估新增数据和已发生的外部操作，经授权后按备份恢复方案处理，勿直接覆盖现库。
+3. 恢复原密钥、配套配置并关闭迁移。Compose 恢复旧版文件，在 `.env` 固定旧版 `VERSION` 和 `MIGRATE=false`，按[启动步骤](#启动与升级)执行。源码目录也可用 `make rollback VERSION=v1.0.0`，命令行覆盖只对当次有效。手动部署切回同一版本的静态文件和 [JAR](#启动后端)。
+4. 确认仅旧实例运行，重复[入口检查](#开放入口前的检查)。核对中断任务的外部结果与积压处理情况，确认无重复操作后再开放入口。

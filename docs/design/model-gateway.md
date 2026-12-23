@@ -1,6 +1,6 @@
 # 模型网关
 
-网关将厂商的流式响应转换为统一增量和最终结果。新增协议时实现 [LlmClient](../../src/main/java/com/agentfoundry/gateway/LlmClient.java)，保留上层调用契约。复用[共享 OkHttp 客户端](../../src/main/java/com/agentfoundry/config/OkHttpConfig.java)，单次超时通过 `newBuilder()` 覆盖，避免为每次请求创建连接池。
+新增协议时实现 [LlmClient](../../src/main/java/com/agentfoundry/gateway/LlmClient.java)，统一输出流式增量和最终结果。复用[共享客户端](../../src/main/java/com/agentfoundry/config/OkHttpConfig.java)，避免为每次请求创建连接池。
 
 ## 协议兼容边界
 
@@ -13,7 +13,7 @@
 
 ## 流结束与失败
 
-OpenAI 的 `[DONE]` 和 Anthropic 的 `message_stop` 标志响应结束。两种客户端也接受未收到结束标记的正常关闭。因此 `onClosed` 可能返回不完整的累积结果，排查截断时需区分正常关闭和 `onFailure`。
+两种客户端都接受未收到结束标记的正常关闭。即使触发 `onClosed`，累积结果仍可能不完整。排查截断时核对 OpenAI 的 `[DONE]` 或 Anthropic 的 `message_stop`。
 
 连接或解析失败应返回脱敏错误。取消时释放当前事件源。[重试与取消](agent-runtime.md#重试与取消)由执行器协调，网关不能独立重放请求。
 

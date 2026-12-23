@@ -2,10 +2,10 @@
 
 ## 会话与上下文
 
-[会话键](../business-rules.md#消息触发与会话隔离)决定哪些请求共享历史。同键 FIFO 串行，不同键可以并发。必须等上轮结束后再加载历史，并在写入当前用户消息前读取，避免缺失上轮回答或重复本轮输入。
+同一[会话键](../business-rules.md#消息触发与会话隔离)按入队顺序串行执行，不同键可以并发。上轮结束后、本轮用户消息写入前加载历史，避免遗漏上轮回答或重复本轮输入。
 
 - 执行队列满时 Run 记为 `FAILED`，错误码为 `QUEUE_FULL`。容量与空闲回收见 [SessionSerialExecutor](../../src/main/java/com/agentfoundry/session/SessionSerialExecutor.java)。
-- [历史窗口](../../src/main/java/com/agentfoundry/session/SessionContextLoader.java)按消息条数截取，可能切断工具调用。向模型发送前从窗口内首条用户消息开始，只保留结果齐全的工具调用组。缺失结果时可保留助手正文，跳过孤立工具结果。
+- [历史窗口](../../src/main/java/com/agentfoundry/session/SessionContextLoader.java)可能切断工具调用。从首条用户消息开始，保留助手正文及结果齐全的调用组，跳过孤立结果。
 
 ## 步数与超时
 
@@ -21,6 +21,6 @@
 
 ## 扩展执行器
 
-新增 [AgentExecutor](../../src/main/java/com/agentfoundry/runtime/AgentExecutor.java) 必须复用 [AgentEvent](../../src/main/java/com/agentfoundry/runtime/AgentEvent.java) 和取消机制。未来接入 CLI 时隔离工作目录，限制可用工具与参数，禁止子进程继承数据库凭据和主密钥。
+新增 [AgentExecutor](../../src/main/java/com/agentfoundry/runtime/AgentExecutor.java) 时复用 [AgentEvent](../../src/main/java/com/agentfoundry/runtime/AgentEvent.java) 和取消机制。外部执行器须隔离工作目录、限制工具与参数，不得继承数据库凭据和主密钥。
 
 验证入口见[会话测试](../../src/test/java/com/agentfoundry/session/)和[执行器测试](../../src/test/java/com/agentfoundry/runtime/NativeAgentExecutorTest.java)。

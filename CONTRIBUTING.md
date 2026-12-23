@@ -18,11 +18,10 @@
 
 - 同一批可共用分支，例如 `feat/console-auth`。提交使用 `feat:`、`fix:`、`docs:`、`refactor:`、`test:` 或 `chore:` 前缀，简述改动与原因，可附本地任务编号。
 - 按[改动范围验证](docs/workflow/development.md#开发与验证)。示例仅用占位配置和模拟数据。安全漏洞通过私密渠道联系维护者。
-- 默认在本地集中评审。获授权提 PR 时，以 `main` 为目标，按 [PR 模板](.github/pull_request_template.md)汇总本批结果和验证。无需关联或关闭 GitHub Issue。
-- [集中评审](docs/workflow/development.md#提交与评审)后，按[验收与合并](docs/workflow/development.md#验收与合并)处理授权和任务状态。
+- 按[开发协作](docs/workflow/development.md#提交与评审)集中评审。获授权提 PR 时，以 `main` 为目标，按 [PR 模板](.github/pull_request_template.md)汇总本批结果和验证。
 
 ## 维护者发布流程
 
-[CI](.github/workflows/ci.yml) 验证 PR。推送到 `main` 并通过验证后，发布两个 GHCR 镜像的 `sha-完整提交号` 标签，确认 AMD64 和 ARM64 均可用后更新 `latest`。
+推送、打版本标签与部署分别遵循[授权范围](docs/workflow/development.md#推送发布与部署)。[CI](.github/workflows/ci.yml) 验证 PR。推送到 `main` 并通过验证后，发布两个 GHCR 镜像的 `sha-完整提交号` 标签，确认 AMD64 和 ARM64 均可用后更新 `latest`。
 
 正式版本从已审查的提交推送形如 `v1.2.3` 的 Git 标签。CI 发布同名镜像标签，保留 `latest`。不要移动已发布的版本标签。首次发布后核对两个包的访问权限，派生仓库需调整 Compose 中的 GHCR 命名空间。[部署和回滚](docs/deployment.md)由维护者单独执行。

@@ -2,10 +2,10 @@
 
 ## 连接与同步
 
-使用官方 Java SDK 接入远程 `STREAMABLE_HTTP` 和 `SSE`。本地 `stdio` 会引入宿主机子进程和权限管理，当前不支持。端点路径及查询参数由 [McpEndpointUriParser](../../src/main/java/com/agentfoundry/mcp/McpEndpointUriParser.java) 统一处理。
+支持远程 `STREAMABLE_HTTP` 和 `SSE`。本地 `stdio` 涉及宿主机子进程和权限管理，当前不支持。
 
-- 管理端的**测试连接并同步工具**使用独立客户端。每次最多读取 50 页，即使仍有后续页也会返回已取得的工具。同步成功不保证工具列表完整。
-- 正式调用复用连接。配置变化、停用、删除或停机时通过 [McpClientManager](../../src/main/java/com/agentfoundry/mcp/McpClientManager.java) 失效并关闭旧客户端，避免继续使用过期授权。
+- 管理端的**测试连接并同步工具**使用独立客户端。达到分页上限后返回已取得的工具，同步成功不保证列表完整。
+- 正式调用[复用连接](../../src/main/java/com/agentfoundry/mcp/McpClientManager.java)。配置变更、停用、删除或停机时关闭旧客户端，避免沿用过期授权。
 
 ## 工具权限
 
@@ -23,6 +23,6 @@
 
 断连时远端可能已执行操作。淘汰失效连接，禁止自动重发同一次调用。超时、参数错误和远端失败通过 `ToolExecutionResult` 的 `isError` 回填。模型仍可能发起新调用，写入工具需自行保证幂等。
 
-[截断器](../../src/main/java/com/agentfoundry/mcp/ToolResultTruncator.java)按 UTF-16 代码单元保留前缀，避开代理对边界，另附原始和保留长度。该限制无法保证 Token 用量，也无法保证截断后的 JSON 可解析。
+[结果截断](../../src/main/java/com/agentfoundry/mcp/ToolResultTruncator.java)按文本长度限制上下文，不能保证 Token 用量。截断后的 JSON 可能无法解析。
 
 验证入口见 [MCP 测试](../../src/test/java/com/agentfoundry/mcp/)。
