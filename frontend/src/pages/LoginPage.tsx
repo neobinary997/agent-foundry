@@ -1,18 +1,34 @@
 import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router'
-import { Bot, Moon, Sun } from 'lucide-react'
-import { getPlaceholderOperator, setPlaceholderLogin } from '../utils/auth'
+import { Bot, Eye, EyeOff, Moon, Sun } from 'lucide-react'
+import { login } from '../api/auth'
+import { ApiError } from '../api/client'
 import { getCurrentTheme, toggleTheme, type ThemeMode } from '../utils/theme'
 
 export function LoginPage() {
-  const navigate = useNavigate()
-  const [operator, setOperator] = useState(getPlaceholderOperator)
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [visible, setVisible] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const [theme, setTheme] = useState<ThemeMode>(getCurrentTheme)
 
-  function handleSubmit(event: FormEvent) {
+  async function handleSubmit(event: FormEvent) {
     event.preventDefault()
-    setPlaceholderLogin(operator)
-    navigate('/providers', { replace: true })
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await login(username.trim(), password)
+      setPassword('')
+    } catch (err) {
+      setError(err instanceof ApiError && err.code === 'INVALID_CREDENTIALS'
+        ? '账号或密码错误'
+        : err instanceof ApiError && err.code === 'CSRF_INVALID'
+          ? '认证令牌已刷新，请重新登录'
+          : err instanceof Error ? err.message : '登录失败')
+    } finally {
+      setBusy(false)
+    }
   }
 
   function handleToggleTheme() {
@@ -51,29 +67,29 @@ export function LoginPage() {
           </button>
         </div>
 
-        <div>
-          <h1 style={{ margin: '0 0 0.25rem', fontSize: '1.125rem', fontWeight: 600 }}>
-            多 Agent 控制面控制台
-          </h1>
-          <p className='af-muted' style={{ margin: 0 }}>
-            一期企业内部免鉴权模式，点击登录即可直接进入后台管理模型厂商、具体模型与 Agent 配置。
-          </p>
-        </div>
+        <h1 style={{ fontSize: '1.125rem', fontWeight: 600 }}>登录控制台</h1>
 
         <form onSubmit={handleSubmit} style={{ display: 'grid', gap: '0.875rem' }}>
           <label style={{ display: 'grid', gap: '0.375rem' }}>
-            <span>管理员标识（仅本地展示）</span>
-            <input
-              type='text'
-              value={operator}
-              onChange={(event) => setOperator(event.target.value)}
-              placeholder='Admin'
-              maxLength={32}
-              autoFocus
-            />
+            <span>账号</span>
+            <input type='text' value={username} onChange={(event) => setUsername(event.target.value)}
+              autoComplete='username' required autoFocus />
           </label>
-          <button type='submit' className='su-primary' style={{ width: '100%' }}>
-            登录进入管理后台
+          <div style={{ display: 'grid', gap: '0.375rem' }}>
+            <label htmlFor='login-password'>密码</label>
+            <span style={{ display: 'flex', gap: '0.375rem' }}>
+              <input id='login-password' type={visible ? 'text' : 'password'} value={password}
+                onChange={(event) => setPassword(event.target.value)} autoComplete='current-password' required
+                style={{ flex: 1, minWidth: 0 }} />
+              <button type='button' className='af-btn-sm' aria-label={visible ? '隐藏密码' : '显示密码'}
+                onClick={() => setVisible(!visible)}>
+                {visible ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </span>
+          </div>
+          {error && <p role='alert'>{error}</p>}
+          <button type='submit' className='su-primary' disabled={busy} style={{ width: '100%' }}>
+            {busy ? '登录中…' : '登录'}
           </button>
         </form>
       </div>

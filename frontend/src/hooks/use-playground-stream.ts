@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { cancelPlaygroundRun } from '../api/playground'
+import { apiStream } from '../api/client'
 import type { ReplyStep, ReplyTool } from '../utils/playground-messages'
 
 export type StreamMetrics = {
@@ -101,30 +102,13 @@ export function usePlaygroundStream() {
     }
 
     try {
-      const response = await fetch('/api/playground/chat/stream', {
+      const response = await apiStream('/api/playground/chat/stream', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'text/event-stream, application/json',
-        },
-        body: JSON.stringify({ agentId, sessionKey, message }),
+        body: { agentId, sessionKey, message },
         signal: controller.signal,
       })
 
       if (controller.signal.aborted) return
-      if (!response.ok) {
-        let errMessage = `请求失败 (HTTP ${response.status})`
-        try {
-          const payload = (await response.json()) as { message?: string }
-          if (payload?.message) errMessage = payload.message
-        } catch {
-          // ignore non-json error body
-        }
-        if (controller.signal.aborted) return
-        setState((prev) => ({ ...prev, streaming: false, error: errMessage }))
-        return
-      }
-
       if (!response.body) {
         setState((prev) => ({ ...prev, streaming: false, error: '浏览器不支持流式响应读取' }))
         return
