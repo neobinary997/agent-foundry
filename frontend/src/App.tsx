@@ -2,7 +2,8 @@ import { useEffect } from 'react'
 import { createBrowserRouter, Navigate, RouterProvider, useLocation } from 'react-router'
 import { useAuth } from './hooks/use-auth'
 import { restoreIdentity } from './api/auth'
-import { safeReturnPath } from './utils/auth'
+import { safeReturnPath, watchAuthChanges } from './utils/auth'
+import { discardCsrf } from './api/client'
 import { LoginPage } from './pages/LoginPage'
 import { ChangePasswordPage } from './pages/ChangePasswordPage'
 import { ConsoleLayout } from './pages/ConsoleLayout'
@@ -60,7 +61,14 @@ const router = createBrowserRouter([
 
 export function App() {
   const auth = useAuth()
-  useEffect(() => { void restoreIdentity() }, [])
+  useEffect(() => {
+    const stop = watchAuthChanges(() => {
+      discardCsrf()
+      void restoreIdentity()
+    })
+    void restoreIdentity()
+    return stop
+  }, [])
   if (auth.status === 'loading') return <div className='af-login-page'>正在恢复登录状态…</div>
   if (auth.status === 'error') return (
     <div className='af-login-page'>

@@ -1,5 +1,5 @@
 import {
-  clearCurrentUser, getAuthGeneration, getAuthState, setCurrentUser, setAuthState, type CurrentUser,
+  clearCurrentUser, getAuthGeneration, getAuthState, publishAuthChange, setCurrentUser, setAuthState, syncAuthMarker, type CurrentUser,
 } from '../utils/auth'
 
 export type ApiResponse<T> = {
@@ -72,11 +72,20 @@ async function getCsrf(): Promise<string> {
   if (csrf) return csrf
   if (csrfRequest) return csrfRequest
   const version = csrfVersion
+  const generation = getAuthGeneration()
+  const expectedUser = getAuthState().user?.id
   const request = (async () => {
     const response = await fetchResponse('/api/auth/csrf', { headers: { Accept: 'application/json' } })
     const data = await readApiResponse<{ headerName: string; token: string }>(response)
     if (data?.headerName !== 'X-CSRF-TOKEN' || typeof data.token !== 'string' || !data.token) {
       throw new ApiError('UNKNOWN_ERROR', '认证服务返回格式异常', response.status)
+    }
+    // 存储事件可能延迟，获取令牌后再次核对当前身份。
+    if (expectedUser !== undefined) {
+      await recheckIdentity(generation)
+      if (generation !== getAuthGeneration() || syncAuthMarker() || getAuthState().user?.id !== expectedUser) {
+        throw new ApiError('SESSION_CHANGED', '登录状态已变化，请重新操作', 0)
+      }
     }
     if (version !== csrfVersion) throw new ApiError('SESSION_CHANGED', '登录状态已变化，请重新操作', 0)
     csrf = data.token
@@ -97,14 +106,21 @@ async function recheckIdentity(generation: number): Promise<void> {
       const response = await fetchResponse('/api/auth/me', { headers: { Accept: 'application/json' } })
       const user = await readApiResponse<CurrentUser>(response)
       if (generation === getAuthGeneration()) {
-        if (getAuthState().user?.id !== user.id) discardCsrf()
+        if (getAuthState().user?.id !== user.id) {
+          discardCsrf()
+          if (getAuthState().user) publishAuthChange()
+        }
         setCurrentUser(user)
       }
     } catch (error) {
       if (generation === getAuthGeneration()) {
         discardCsrf()
-        if (error instanceof ApiError && error.status === 401) clearCurrentUser()
-        else setAuthState({ status: 'error', user: null, error: error instanceof Error ? error.message : '无法确认登录状态' })
+        if (error instanceof ApiError && error.status === 401) {
+          if (getAuthState().user) publishAuthChange()
+          clearCurrentUser()
+          return
+        }
+        setAuthState({ status: 'error', user: null, error: error instanceof Error ? error.message : '无法确认登录状态' })
       }
       throw error
     }
@@ -118,7 +134,7 @@ async function checkApiFailure(error: unknown, generation: number, path: string)
   if (error.code === 'CSRF_INVALID') {
     discardCsrf()
     await recheckIdentity(generation)
-    if (getAuthState().status === 'authenticated') {
+    if (getAuthState().status === 'authenticated' || getAuthState().status === 'anonymous') {
       const current = getAuthGeneration()
       try { await getCsrf() } catch (failure) {
         if (current === getAuthGeneration()) {
@@ -134,6 +150,7 @@ async function checkApiFailure(error: unknown, generation: number, path: string)
   } else if ((error.code === 'UNAUTHENTICATED' || error.status === 401) &&
       path !== '/api/auth/login' && path !== '/api/auth/me') {
     discardCsrf()
+    publishAuthChange()
     clearCurrentUser()
   }
 }
@@ -149,11 +166,13 @@ async function request<T>(
   const headers: Record<string, string> = { Accept: accept }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (method !== 'GET') {
+    if (syncAuthMarker()) throw new ApiError('SESSION_CHANGED', '登录状态已变化，请重新操作', 0)
     if (identityCheck?.generation === generation) await identityCheck.request
     if (path !== '/api/auth/login' && getAuthState().status !== 'authenticated') {
       throw new ApiError('SESSION_CHANGED', '请重新登录', 0)
     }
     headers['X-CSRF-TOKEN'] = await getCsrf()
+    if (syncAuthMarker()) throw new ApiError('SESSION_CHANGED', '登录状态已变化，请重新操作', 0)
     if (identityCheck?.generation === generation) await identityCheck.request
   }
   if (generation !== getAuthGeneration()) throw new ApiError('SESSION_CHANGED', '登录状态已变化，请重新操作', 0)
@@ -161,9 +180,16 @@ async function request<T>(
     method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal,
   })
   try {
-    return await parse(response)
+    const result = await parse(response)
+    if (method !== 'GET' && (syncAuthMarker() || generation !== getAuthGeneration())) {
+      throw new ApiError('SESSION_CHANGED', '登录状态已变化，请重新操作', 0)
+    }
+    return result
   } catch (error) {
     await checkApiFailure(error, generation, path)
+    if (error instanceof ApiError && error.code === 'CSRF_INVALID') {
+      throw new ApiError(error.code, '认证令牌已更新，请重新操作', error.status, error.requestId)
+    }
     throw error
   }
 }

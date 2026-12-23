@@ -23,7 +23,9 @@ export function LoginPage() {
     } catch (err) {
       setError(err instanceof ApiError && err.code === 'INVALID_CREDENTIALS'
         ? '账号或密码错误'
-        : err instanceof Error ? err.message : '登录失败')
+        : err instanceof ApiError && err.code === 'CSRF_INVALID'
+          ? '认证令牌已刷新，请重新登录'
+          : err instanceof Error ? err.message : '登录失败')
     } finally {
       setBusy(false)
     }

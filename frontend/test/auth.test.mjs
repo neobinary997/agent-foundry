@@ -57,9 +57,10 @@ test('login, writes and logout rotate CSRF tokens and restore identity', async (
 
 test('CSRF failure rechecks identity without replaying the write', async () => {
   let tokens = 0
+  let identities = 0
   await withFetch((path) => {
     if (path === '/api/auth/csrf') return token('token-' + ++tokens)
-    if (path === '/api/auth/me') return ok({ ...user, id: 2 })
+    if (path === '/api/auth/me') return ok({ ...user, id: ++identities === 1 ? 1 : 2 })
     return fail(403, 'CSRF_INVALID')
   }, async (calls) => {
     store.setCurrentUser(user)
@@ -71,9 +72,13 @@ test('CSRF failure rechecks identity without replaying the write', async () => {
 })
 
 test('failed identity recheck blocks further writes', async () => {
+  let identities = 0
   await withFetch((path) => {
     if (path === '/api/auth/csrf') return token('token')
-    if (path === '/api/auth/me') throw new Error('offline')
+    if (path === '/api/auth/me') {
+      if (++identities === 1) return ok(user)
+      throw new Error('offline')
+    }
     return fail(403, 'CSRF_INVALID')
   }, async () => {
     store.setCurrentUser(user)
@@ -115,6 +120,7 @@ test('failed password verification preserves login and successful change clears 
   let valid = false
   await withFetch((path) => {
     if (path === '/api/auth/csrf') return token('token')
+    if (path === '/api/auth/me') return ok({ ...user, mustChangePassword: true })
     return valid ? ok(null) : fail(400, 'CURRENT_PASSWORD_INVALID')
   }, async () => {
     store.setCurrentUser({ ...user, mustChangePassword: true })
@@ -133,6 +139,7 @@ test('SSE keeps its abort signal and checks pre-stream JSON errors without repla
   let status = 200
   await withFetch((path, init) => {
     if (path === '/api/auth/csrf') return token('sample')
+    if (path === '/api/auth/me') return ok({ ...user, role: 'SUPER_ADMIN' })
     assert.equal(path, stream)
     assert.equal(init.signal, controller.signal)
     assert.equal(init.headers['X-CSRF-TOKEN'], 'sample')
@@ -169,4 +176,139 @@ test('me can recover from a network error, then login enforces the server passwo
     await auth.login('admin', 'sample')
     assert.equal(store.getAuthState().user.mustChangePassword, true)
   })
+})
+
+test('anonymous login CSRF failure preserves original error and refreshes token without replay', async () => {
+  let tokens = 0
+  await withFetch(path => {
+    if (path === '/api/auth/csrf') return token('token-' + ++tokens)
+    if (path === '/api/auth/me') return fail(401, 'UNAUTHENTICATED')
+    return fail(403, 'CSRF_INVALID')
+  }, async calls => {
+    await assert.rejects(auth.login('admin', 'sample'), { code: 'CSRF_INVALID' })
+    assert.equal(tokens, 2)
+    assert.equal(calls.filter(c => c.path === '/api/auth/login').length, 1)
+    assert.equal(store.getAuthState().status, 'anonymous')
+  })
+})
+
+test('another tab changing identity clears state before restore and blocks an old write', async () => {
+  const previousWindow = globalThis.window
+  const values = new Map()
+  const events = new Map()
+  globalThis.window = {
+    localStorage: {
+      getItem: key => values.get(key) ?? null,
+      setItem: (key, value) => values.set(key, value),
+    },
+    addEventListener: (name, fn) => events.set(name, fn),
+    removeEventListener: name => events.delete(name),
+  }
+  let refresh
+  let stop
+  try {
+    await withFetch(path => {
+      if (path === '/api/auth/csrf') return token('old-token')
+      if (path === '/api/auth/me') return ok({ ...user, id: 2 })
+      throw new Error('old write must not be sent')
+    }, async calls => {
+      store.setCurrentUser(user)
+      stop = store.watchAuthChanges(() => {
+        client.discardCsrf()
+        assert.equal(store.getAuthState().user, null)
+        refresh = auth.restoreIdentity()
+      })
+      values.set('agentfoundry-auth-change', 'another-tab')
+      // The storage event may still be queued when the old tab submits.
+      await assert.rejects(client.apiRequest('/api/admin/example', { method: 'POST' }), { code: 'SESSION_CHANGED' })
+      await refresh
+      assert.equal(store.getAuthState().user.id, 2)
+      assert.equal(calls.filter(c => c.path === '/api/admin/example').length, 0)
+      values.set('agentfoundry-auth-change', 'logout')
+      events.get('storage')({ key: 'agentfoundry-auth-change' })
+      assert.equal(store.getAuthState().user, null)
+      await refresh
+    })
+  } finally {
+    stop?.()
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+  }
+})
+
+test('a token from a newer cookie cannot authorize an old page before the storage event', async () => {
+  await withFetch(path => {
+    if (path === '/api/auth/csrf') return token('new-session-token')
+    if (path === '/api/auth/me') return ok({ ...user, id: 2 })
+    throw new Error('write must not be sent')
+  }, async calls => {
+    store.setCurrentUser(user)
+    await assert.rejects(client.apiRequest('/api/playground/sessions', { method: 'POST' }), { code: 'SESSION_CHANGED' })
+    assert.equal(store.getAuthState().user.id, 2)
+    assert.equal(calls.some(c => c.path === '/api/playground/sessions'), false)
+  })
+})
+
+test('a delayed session creation cannot continue into a stream after identity changes', async () => {
+  let resolve
+  await withFetch(path => {
+    if (path === '/api/auth/csrf') return token('old-token')
+    if (path === '/api/auth/me') return ok(user)
+    if (path === '/api/playground/sessions') return new Promise(r => { resolve = r })
+    throw new Error('stream must not be sent')
+  }, async calls => {
+    store.setCurrentUser(user)
+    const pending = client.apiRequest('/api/playground/sessions', { method: 'POST' })
+      .then(() => client.apiStream('/api/playground/chat/stream', { method: 'POST' }))
+    while (!resolve) await new Promise(r => setImmediate(r))
+    store.clearCurrentUser()
+    store.setCurrentUser({ ...user, id: 2 })
+    resolve(ok({ sessionKey: 'old-session' }))
+    await assert.rejects(pending, { code: 'SESSION_CHANGED' })
+    assert.equal(calls.some(c => c.path === '/api/playground/chat/stream'), false)
+  })
+})
+
+test('each marker change invalidates an earlier identity restore while loading', async () => {
+  const previousWindow = globalThis.window
+  const values = new Map()
+  const events = new Map()
+  globalThis.window = {
+    localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
+    addEventListener: (name, fn) => events.set(name, fn),
+    removeEventListener: name => events.delete(name),
+  }
+  const responses = []
+  const requests = []
+  let stop
+  try {
+    await withFetch(path => {
+      assert.equal(path, '/api/auth/me')
+      return new Promise(resolve => responses.push(resolve))
+    }, async () => {
+      store.syncAuthMarker()
+      stop = store.watchAuthChanges(() => {
+        client.discardCsrf()
+        requests.push(auth.restoreIdentity())
+      })
+      const initial = auth.restoreIdentity()
+      for (const marker of ['first', 'second']) {
+        values.set('agentfoundry-auth-change', marker)
+        events.get('storage')({ key: 'agentfoundry-auth-change' })
+      }
+      assert.equal(responses.length, 3)
+      responses[1](ok({ ...user, id: 2 }))
+      responses[0](ok(user))
+      await initial
+      await requests[0]
+      assert.equal(store.getAuthState().status, 'loading')
+      responses[2](ok({ ...user, id: 3 }))
+      await requests[1]
+      assert.equal(store.getAuthState().user.id, 3)
+    })
+  } finally {
+    stop?.()
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+  }
 })

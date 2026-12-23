@@ -15,6 +15,54 @@ type AuthState = {
 let state: AuthState = { status: 'loading', user: null, error: null }
 let generation = 0
 const listeners = new Set<() => void>()
+const authMarkerKey = 'agentfoundry-auth-change'
+let authMarker: string | null | undefined
+let onAuthChange: (() => void) | undefined
+
+function readAuthMarker(): string | null {
+  try { return typeof window === 'undefined' ? null : window.localStorage.getItem(authMarkerKey) }
+  catch { return null }
+}
+
+export function syncAuthMarker(): boolean {
+  if (typeof window === 'undefined') return false
+  const next = readAuthMarker()
+  if (authMarker === undefined) {
+    authMarker = next
+    return false
+  }
+  if (authMarker === next) return false
+  authMarker = next
+  setAuthState({ status: 'loading', user: null, error: null }, true)
+  onAuthChange?.()
+  return true
+}
+
+export function watchAuthChanges(refresh: () => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  onAuthChange = refresh
+  syncAuthMarker()
+  const listener = (event: StorageEvent) => {
+    if (event.key === authMarkerKey || event.key === null) syncAuthMarker()
+  }
+  window.addEventListener('storage', listener)
+  return () => {
+    window.removeEventListener('storage', listener)
+    onAuthChange = undefined
+  }
+}
+
+export function publishAuthChange() {
+  if (typeof window === 'undefined') return
+  try {
+    // HTTP 页面可能无法使用 randomUUID，标记仅用于通知，无需作为凭据。
+    const marker = `${Date.now()}-${Math.random()}`
+    window.localStorage.setItem(authMarkerKey, marker)
+    authMarker = marker
+  } catch {
+    // 受限浏览器环境可能禁用本地存储。
+  }
+}
 
 export const getAuthState = () => state
 export const getAuthGeneration = () => generation
@@ -23,8 +71,8 @@ export function subscribeAuth(listener: () => void) {
   return () => { listeners.delete(listener) }
 }
 
-export function setAuthState(next: AuthState) {
-  if (state.user?.id !== next.user?.id || state.status !== next.status ||
+export function setAuthState(next: AuthState, invalidate = false) {
+  if (invalidate || state.user?.id !== next.user?.id || state.status !== next.status ||
       state.user?.mustChangePassword !== next.user?.mustChangePassword) generation++
   state = next
   for (const listener of listeners) listener()

@@ -1,13 +1,13 @@
 import { ApiError, apiRequest, discardCsrf } from './client'
 import {
-  clearCurrentUser, getAuthGeneration, setAuthState, setCurrentUser, type CurrentUser,
+  clearCurrentUser, getAuthGeneration, getAuthState, publishAuthChange, setAuthState, setCurrentUser, type CurrentUser,
 } from '../utils/auth'
 
-let restoring: Promise<void> | null = null
+let restoring: { generation: number; request: Promise<void> } | null = null
 
 export function restoreIdentity(): Promise<void> {
-  if (restoring) return restoring
-  setAuthState({ status: 'loading', user: null, error: null })
+  if (restoring?.generation === getAuthGeneration()) return restoring.request
+  if (getAuthState().status !== 'loading') setAuthState({ status: 'loading', user: null, error: null })
   const current = getAuthGeneration()
   const request = (async () => {
     try {
@@ -23,8 +23,8 @@ export function restoreIdentity(): Promise<void> {
       }
     }
   })()
-  restoring = request
-  void request.finally(() => { if (restoring === request) restoring = null })
+  restoring = { generation: current, request }
+  void request.finally(() => { if (restoring?.request === request) restoring = null })
   return request
 }
 
@@ -33,6 +33,7 @@ export async function login(username: string, password: string): Promise<Current
   const user = await apiRequest<CurrentUser>('/api/auth/login', { method: 'POST', body: { username, password } })
   if (generation !== getAuthGeneration()) throw new ApiError('SESSION_CHANGED', '登录状态已变化，请重新操作', 0)
   discardCsrf()
+  publishAuthChange()
   setCurrentUser(user)
   return user
 }
@@ -42,6 +43,7 @@ export async function logout(): Promise<void> {
   await apiRequest<void>('/api/auth/logout', { method: 'POST' })
   if (generation === getAuthGeneration()) {
     discardCsrf()
+    publishAuthChange()
     clearCurrentUser()
   }
 }
@@ -51,6 +53,7 @@ export async function changePassword(currentPassword: string, newPassword: strin
   await apiRequest<void>('/api/auth/change-password', { method: 'POST', body: { currentPassword, newPassword } })
   if (generation === getAuthGeneration()) {
     discardCsrf()
+    publishAuthChange()
     clearCurrentUser()
   }
 }
