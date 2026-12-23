@@ -7,7 +7,18 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 
 class PasswordCodecTest {
 
-    private final PasswordCodec codec = new PasswordCodec();
+    private final PasswordCodec codec = new PasswordCodec(false);
+
+    @Test
+    void localDevelopmentAllowsFiveCharactersAndKeepsEncodingChecks() {
+        var local = new PasswordCodec(true);
+        String hash = local.encode("admin");
+        assertThat(local.matches("admin", hash)).isTrue();
+        assertThatIllegalArgumentException().isThrownBy(() -> codec.encode("admin"));
+        assertThatIllegalArgumentException().isThrownBy(() -> local.encode("😀".repeat(4)));
+        assertThatIllegalArgumentException().isThrownBy(() -> local.encode(" ".repeat(5)));
+        assertThatIllegalArgumentException().isThrownBy(() -> local.encode("界".repeat(25)));
+    }
 
     @Test
     void preservesWhitespaceAndVerifiesHash() {

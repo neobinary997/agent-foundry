@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { changePassword, logout } from '../api/auth'
 import { useAuth } from '../hooks/use-auth'
 import { safeReturnPath } from '../utils/auth'
+import { minimumPasswordLength, passwordError } from '../utils/password'
 
 export function ChangePasswordPage() {
   const { user } = useAuth()
@@ -31,8 +32,9 @@ export function ChangePasswordPage() {
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (busy) return
-    if (!next.trim() || [...next].length < 15 || new TextEncoder().encode(next).length > 72) {
-      setError('新密码至少 15 个字符，不能全为空白，UTF-8 编码不超过 72 字节')
+    const message = passwordError(next)
+    if (message) {
+      setError(message)
       return
     }
     if (next !== confirm || next === current) {
@@ -58,7 +60,7 @@ export function ChangePasswordPage() {
     <div className='af-login-page'>
       <div className='af-login-card'>
         <h1 style={{ fontSize: '1.125rem', fontWeight: 600 }}>{user?.mustChangePassword ? '请先修改密码' : '修改密码'}</h1>
-        <p className='af-muted'>新密码至少 15 个字符，不能全为空白，UTF-8 编码不超过 72 字节。修改成功后需要重新登录。</p>
+        <p className='af-muted'>新密码至少 {minimumPasswordLength} 个字符。修改成功后需要重新登录。</p>
         <form onSubmit={submit} style={{ display: 'grid', gap: '0.875rem' }}>
           {([
             ['原密码', current, setCurrent, 'current-password'],

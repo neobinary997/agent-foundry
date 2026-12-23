@@ -21,7 +21,7 @@ class SysUserRedactionTest {
         when(users.findFirstIdForUpdate()).thenReturn(null);
         when(users.insert(any())).thenReturn(1);
         String password = "sample bootstrap input";
-        new InitialAdminInitializer(users, new PasswordCodec()).initialize(key ->
+        new InitialAdminInitializer(users, new PasswordCodec(false)).initialize(key ->
                 key.equals(InitialAdminInitializer.USERNAME_ENV) ? "sample.admin" : password);
 
         ArgumentCaptor<SysUserEntity> inserted = ArgumentCaptor.forClass(SysUserEntity.class);

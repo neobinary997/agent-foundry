@@ -13,7 +13,7 @@ import static org.mockito.Mockito.*;
 class InitialAdminInitializerTest {
 
     private final SysUserMapper users = mock(SysUserMapper.class);
-    private final PasswordCodec passwords = new PasswordCodec();
+    private final PasswordCodec passwords = new PasswordCodec(false);
     private final InitialAdminInitializer initializer = new InitialAdminInitializer(users, passwords);
 
     @BeforeEach

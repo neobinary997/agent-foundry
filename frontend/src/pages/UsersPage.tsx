@@ -13,6 +13,7 @@ import { useListResult } from '../hooks/use-collection'
 import { discardCsrf } from '../api/client'
 import { useAuth } from '../hooks/use-auth'
 import { useListQuery } from '../hooks/use-list-query'
+import { minimumPasswordLength, passwordError } from '../utils/password'
 import {
   clearCurrentUser, getAuthGeneration, getAuthState, publishAuthChange, setCurrentUser,
 } from '../utils/auth'
@@ -28,12 +29,6 @@ type Editor = { mode: 'create' | 'edit' | 'reset'; user?: UserView; draft: Draft
 
 const emptyDraft = (): Draft => ({ username: '', displayName: '', role: 'ADMIN', temporaryPassword: '' })
 const roleLabel = (role: UserRole) => roles.find((item) => item.value === role)?.label ?? role
-
-function passwordError(password: string): string | undefined {
-  if (!password.trim() || Array.from(password).length < 15 || new TextEncoder().encode(password).length > 72) {
-    return '临时密码至少 15 个字符，UTF-8 编码不超过 72 字节，且不能全为空白'
-  }
-}
 
 function formatLoginTime(value: string | null) {
   if (!value) return '尚未登录'
@@ -237,7 +232,7 @@ export function UsersPage() {
         {editor?.mode !== 'edit' && <label><span>临时密码 *</span>
           <input required type='password' autoComplete='new-password' value={draft.temporaryPassword}
             onChange={(event) => updateDraft({ temporaryPassword: event.target.value })} />
-          <small>至少 15 个字符，UTF-8 编码最多 72 字节。用户下次登录须修改密码。</small>
+          <small>至少 {minimumPasswordLength} 个字符。用户下次登录须修改密码。</small>
         </label>}
       </FieldGroup>}
     </FormDrawer>

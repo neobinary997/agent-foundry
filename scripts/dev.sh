@@ -94,6 +94,7 @@ case ${1:-} in
     trap 'exit 1' INT TERM
     launch backend java -jar "$PWD"/backend/target/agentfoundry-backend-*.jar \
       --server.address=127.0.0.1 --server.port=8080 \
+      --agentfoundry.auth.local-development=true \
       "--spring.flyway.enabled=${MIGRATE:-false}" \
       '--spring.config.additional-location=optional:file:../.env[.properties],optional:file:./src/main/resources/application-local.yml'
     unset AGENTFOUNDRY_INITIAL_ADMIN_USERNAME AGENTFOUNDRY_INITIAL_ADMIN_PASSWORD
