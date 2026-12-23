@@ -10,9 +10,9 @@
 
 ### 连接与密钥配置
 
-旧版升级时去掉环境变量开头的项目名和下划线，保留原值。同步更新 `.env`、服务管理器和启动参数。自定义 YAML 中将 `auth`、`crypto`、`http`、`channel` 移到顶层，例如 `crypto.master-key`。新版本只读取新键名。
+旧版升级时去掉环境变量开头的项目名和下划线，保留原值。同步更新 Compose 的 `.env`、服务管理器和启动参数。自定义 YAML 中将 `auth`、`crypto`、`http`、`channel` 移到顶层，例如 `crypto.master-key`。新版本只读取新键名。
 
-使用 Compose 时，按[模板](../.env.example)填写 `.env` 并将权限设为 `600`。手动部署时通过服务管理器注入。凭据不得出现在命令行、前端构建变量或发布记录里。
+`.env` 仅供 Docker Compose 使用，按[模板](../.env.example)填写并将权限设为 `600`。手动部署时通过服务管理器注入环境变量。本地开发使用 `src/main/resources/application-local.yml` 和系统环境变量，详见[本地运行](../README.md#本地运行)。凭据不得出现在命令行、前端构建变量或发布记录里。
 
 - `DB_URL` 指向专用 MySQL 库。`DB_USERNAME`、`DB_PASSWORD` 使用专用账号和密码，核对业务读写权限和获批迁移所需权限。
 - `CRYPTO_KEY` 使用 32 字节随机密钥的 Base64 编码，独立备份并记录版本。**同一数据库必须沿用原密钥**，否则历史模型、MCP 和渠道凭据无法解密。

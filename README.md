@@ -28,15 +28,15 @@ make doctor
 make setup
 ```
 
-首次运行时在仓库根目录复制配置模板。已有配置可跳过复制。
+`make start` 加载 `src/main/resources/application-local.yml`，保留系统环境变量支持。`.env` 仅供 Docker Compose 使用。在仓库根目录复制[本地配置模板](src/main/resources/application-local.yml.example)，已有文件不会被覆盖。
 
 ```sh
-cp -n .env.example .env
-chmod 600 .env
+cp -n src/main/resources/application-local.yml.example src/main/resources/application-local.yml
+chmod 600 src/main/resources/application-local.yml
 ```
 
-1. 按[连接与密钥配置](docs/deployment.md#连接与密钥配置)填写 `.env`，把模板中的容器地址改为开发库地址，如 `jdbc:mysql://127.0.0.1:3306/agentfoundry?serverTimezone=UTC&characterEncoding=utf8`。脚本按 Spring Properties 读取，值无需加引号。避免与 `src/main/resources/application-local.yml` 重复配置。
-2. 账号表为空时，设置[首位管理员](docs/deployment.md#首位管理员初始化)的账号和密码。
+1. 在 `spring.datasource` 下填写开发库的 `url`、`username`、`password`，分别对应旧版 `.env` 中的 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD`。若某项由系统环境变量提供，删除本地 YAML 中的对应字段，让 [application.yml](src/main/resources/application.yml) 中的占位符生效。
+2. 在启动终端或 IDE 的运行环境中设置 [`CRYPTO_KEY`](docs/deployment.md#连接与密钥配置)，已有数据库必须沿用原密钥。仅当账号表为空时，取消模板末尾两项的注释并填写[首位管理员凭据](docs/deployment.md#首位管理员初始化)，或设置同名环境变量。
 3. 确认指向开发库且没有其他实例使用它。启动会连接机器人并处理积压。默认关闭 Flyway，只有在初始化或升级已获授权且备份可恢复时，才用 `make start MIGRATE=true` 替代下面的启动命令。
 
 ```sh

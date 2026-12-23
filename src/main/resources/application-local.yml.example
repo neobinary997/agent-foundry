@@ -1,0 +1,10 @@
+# 复制为同目录的 application-local.yml。主密钥通过环境变量 CRYPTO_KEY 注入。
+spring:
+  datasource:
+    url: 'jdbc:mysql://127.0.0.1:3306/agentfoundry?serverTimezone=UTC&characterEncoding=utf8'
+    username: 'dev'
+    password: ''
+
+# 仅当账号表为空时取消注释并填写，初始化成功后删除这两项。
+# INITIAL_ADMIN_USERNAME: ''
+# INITIAL_ADMIN_PASSWORD: ''

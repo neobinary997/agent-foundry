@@ -96,7 +96,7 @@ case ${1:-} in
       --server.address=127.0.0.1 --server.port=8080 \
       --auth.local-development=true \
       "--spring.flyway.enabled=${MIGRATE:-false}" \
-      '--spring.config.additional-location=optional:file:./.env[.properties],optional:file:./src/main/resources/application-local.yml'
+      --spring.config.additional-location=optional:file:./src/main/resources/application-local.yml
     unset INITIAL_ADMIN_USERNAME INITIAL_ADMIN_PASSWORD
     launch frontend frontend node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5173 --strictPort
     trap 'rmdir "$run/starting"' EXIT
