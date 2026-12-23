@@ -1,6 +1,10 @@
-import { createBrowserRouter, Navigate, RouterProvider } from 'react-router'
-import { isPlaceholderLoggedIn } from './utils/auth'
+import { useEffect } from 'react'
+import { createBrowserRouter, Navigate, RouterProvider, useLocation } from 'react-router'
+import { useAuth } from './hooks/use-auth'
+import { restoreIdentity } from './api/auth'
+import { safeReturnPath } from './utils/auth'
 import { LoginPage } from './pages/LoginPage'
+import { ChangePasswordPage } from './pages/ChangePasswordPage'
 import { ConsoleLayout } from './pages/ConsoleLayout'
 import { ProvidersPage } from './pages/ProvidersPage'
 import { ModelsPage } from './pages/ModelsPage'
@@ -10,15 +14,36 @@ import { PlaygroundPage } from './pages/PlaygroundPage'
 import { ChannelsPage } from './pages/ChannelsPage'
 import { RunsPage } from './pages/RunsPage'
 
-function PlaceholderAuthGate() {
-  return isPlaceholderLoggedIn() ? <ConsoleLayout /> : <Navigate to='/login' replace />
+function ProtectedConsole() {
+  const { user } = useAuth()
+  const location = useLocation()
+  const returnTo = safeReturnPath(location.pathname + location.search + location.hash)
+  if (!user) return <Navigate to='/login' replace state={{ returnTo }} />
+  if (user.mustChangePassword) return <Navigate to='/change-password' replace state={{ returnTo }} />
+  return <ConsoleLayout key={user.id} />
+}
+
+function LoginRoute() {
+  const { user } = useAuth()
+  const location = useLocation()
+  const returnTo = safeReturnPath(location.state?.returnTo)
+  if (user) return <Navigate to={user.mustChangePassword ? '/change-password' : returnTo} replace state={{ returnTo }} />
+  return <LoginPage />
+}
+
+function PasswordRoute() {
+  const { user } = useAuth()
+  const location = useLocation()
+  if (!user) return <Navigate to='/login' replace state={{ returnTo: safeReturnPath(location.state?.returnTo) }} />
+  return <ChangePasswordPage key={user.id} />
 }
 
 const router = createBrowserRouter([
-  { path: '/login', Component: LoginPage },
+  { path: '/login', Component: LoginRoute },
+  { path: '/change-password', Component: PasswordRoute },
   {
     path: '/',
-    Component: PlaceholderAuthGate,
+    Component: ProtectedConsole,
     children: [
       { index: true, element: <Navigate to='/providers' replace /> },
       { path: 'providers', Component: ProvidersPage },
@@ -34,5 +59,16 @@ const router = createBrowserRouter([
 ])
 
 export function App() {
+  const auth = useAuth()
+  useEffect(() => { void restoreIdentity() }, [])
+  if (auth.status === 'loading') return <div className='af-login-page'>正在恢复登录状态…</div>
+  if (auth.status === 'error') return (
+    <div className='af-login-page'>
+      <div className='af-login-card'>
+        <p role='alert'>{auth.error}</p>
+        <button type='button' className='su-primary' onClick={() => void restoreIdentity()}>重试</button>
+      </div>
+    </div>
+  )
   return <RouterProvider router={router} />
 }

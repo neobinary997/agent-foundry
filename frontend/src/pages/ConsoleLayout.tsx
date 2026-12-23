@@ -1,8 +1,9 @@
 import { useId, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router'
-import { Bot, ChevronDown, Cpu, History, LogOut, MessagesSquare, MessageSquareCode, Moon, Server, Sun, Wrench } from 'lucide-react'
+import { Bot, ChevronDown, Cpu, History, LogOut, MessagesSquare, MessageSquareCode, Moon, KeyRound, Server, Sun, Wrench } from 'lucide-react'
 import { AppShell } from '../components/saas-ui/app-shell'
-import { clearPlaceholderLogin, getPlaceholderOperator } from '../utils/auth'
+import { logout } from '../api/auth'
+import { useAuth } from '../hooks/use-auth'
 import { getCurrentTheme, toggleTheme, type ThemeMode } from '../utils/theme'
 
 const CONFIG_NAV_ITEMS = [
@@ -21,13 +22,25 @@ const RUNTIME_NAV_ITEMS = [
 export function ConsoleLayout() {
   const navigate = useNavigate()
   const [theme, setTheme] = useState<ThemeMode>(getCurrentTheme)
-  const operator = getPlaceholderOperator()
+  const { user } = useAuth()
+  const operator = user?.displayName || user?.username || ''
+  const [accountError, setAccountError] = useState<string | null>(null)
+  const [loggingOut, setLoggingOut] = useState(false)
   const menuId = useId()
   const themeLabel = theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'
 
-  function handleLogout() {
-    clearPlaceholderLogin()
-    navigate('/login', { replace: true })
+  async function handleLogout() {
+    if (loggingOut) return
+    setLoggingOut(true)
+    setAccountError(null)
+    try {
+      await logout()
+      navigate('/login', { replace: true })
+    } catch (error) {
+      setAccountError(error instanceof Error ? error.message : '退出失败')
+    } finally {
+      setLoggingOut(false)
+    }
   }
 
   return (
@@ -47,11 +60,19 @@ export function ConsoleLayout() {
               <ChevronDown size={14} aria-hidden='true' />
             </button>
             <div id={menuId} popover='auto' className='su-account-popover'>
-              <button type='button' popoverTarget={menuId} popoverTargetAction='hide' onClick={handleLogout}>
+              <div className='af-muted' style={{ padding: '0.5rem' }}>
+                {user?.username} · {user?.role === 'SUPER_ADMIN' ? '超级管理员' : '管理员'}
+              </div>
+              <button type='button' popoverTarget={menuId} popoverTargetAction='hide'
+                onClick={() => navigate('/change-password', { state: { returnTo: window.location.pathname + window.location.search + window.location.hash } })}>
+                <KeyRound size={16} aria-hidden='true' />修改密码
+              </button>
+              <button type='button' disabled={loggingOut} popoverTarget={menuId} popoverTargetAction='hide' onClick={() => void handleLogout()}>
                 <LogOut size={16} aria-hidden='true' />退出
               </button>
             </div>
           </div>
+          {accountError && <span role='alert'>{accountError}</span>}
         </>
       }
       navigation={
