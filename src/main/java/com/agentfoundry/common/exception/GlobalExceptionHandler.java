@@ -15,6 +15,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.stream.Collectors;
 
@@ -60,6 +61,11 @@ public class GlobalExceptionHandler {
         log.warn("Data integrity violation: requestId={}, type={}", RequestIdHolder.current(),
                 ex.getMostSpecificCause().getClass().getName());
         return error(ErrorCode.CONFLICT, "数据冲突：名称或唯一标识已存在");
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMissingResource() {
+        return error(ErrorCode.NOT_FOUND, "资源不存在");
     }
 
     @ExceptionHandler(Exception.class)

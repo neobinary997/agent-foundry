@@ -22,6 +22,6 @@
 
 ## 维护者发布流程
 
-推送、打版本标签与部署分别遵循[授权范围](docs/workflow/development.md#推送发布与部署)。[CI](.github/workflows/ci.yml) 验证 PR。推送到 `main` 并通过验证后，发布两个 GHCR 镜像的 `sha-完整提交号` 标签，确认 AMD64 和 ARM64 均可用后更新 `latest`。
+推送、打版本标签与部署分别遵循[授权范围](docs/workflow/development.md#推送发布与部署)。[CI](.github/workflows/ci.yml) 验证 PR。推送到 `main` 并通过验证后，发布合并镜像 `ghcr.io/neobinary997/agent-foundry` 的 `sha-完整提交号` 标签，确认 AMD64 和 ARM64 均可用后更新 `latest`。
 
-正式版本从已审查的提交推送形如 `v1.2.3` 的 Git 标签。CI 发布同名镜像标签，保留 `latest`。不要移动已发布的版本标签。首次发布后核对两个包的访问权限，派生仓库需调整 Compose 中的 GHCR 命名空间。[部署和回滚](docs/deployment.md)由维护者单独执行。
+正式版本从已审查的提交推送形如 `v1.2.3` 的 Git 标签。CI 发布同名镜像标签，保留 `latest`。不要移动已发布的版本标签。首次发布后核对镜像包的访问权限，派生仓库需调整 Compose 中的 GHCR 命名空间。[部署和回滚](docs/deployment.md)由维护者单独执行。

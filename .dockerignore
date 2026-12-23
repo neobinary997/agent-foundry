@@ -1,6 +1,6 @@
 **
 !target/backend-*.jar
 !frontend/dist/**
-!deploy/nginx.conf
+!deploy/healthcheck.sh
 **/.env*
 **/application-local.*

@@ -38,20 +38,21 @@ jobs:
           make setup
           make check
           make build
-      - name: Verify Compose profiles and runtime images
+      - name: Verify Compose profiles and application image
         env:
           DB_URL: jdbc:mysql://db.invalid:3306/agentfoundry
           DB_USERNAME: placeholder
           DB_PASSWORD: placeholder
           CRYPTO_KEY: placeholder
         run: |
-          test "$(docker compose config --services | sort | xargs)" = "backend frontend"
-          test "$(COMPOSE_PROFILES=mysql MYSQL_ROOT_PASSWORD=placeholder docker compose config --services | sort | xargs)" = "backend frontend mysql"
-          docker build --target backend -t backend:ci .
-          docker build --target frontend -t frontend:ci .
-          docker run --rm --entrypoint java backend:ci -version
-          docker run --rm frontend:ci nginx -t
-          bash scripts/check-readiness.sh frontend:ci
+          test "$(docker compose config --services)" = "backend"
+          test "$(COMPOSE_PROFILES=mysql MYSQL_ROOT_PASSWORD=placeholder docker compose config --services | sort | xargs)" = "backend mysql"
+          docker compose config --format json | jq -e '
+            [.services[].ports[]? | [.host_ip, .published, .target]] == [["127.0.0.1","8080",8080]]'
+          docker build -t agent-foundry:ci .
+          test "$(docker image inspect agent-foundry:ci --format '{{json .Config.ExposedPorts}}')" = '{"8080/tcp":{}}'
+          docker pull mysql:8.4
+          bash scripts/check-readiness.sh agent-foundry:ci
       - name: Set up Buildx
         if: github.event_name == 'push'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4

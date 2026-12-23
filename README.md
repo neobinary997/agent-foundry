@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/neobinary997/agent-foundry/actions/workflows/ci.yml/badge.svg)](https://github.com/neobinary997/agent-foundry/actions/workflows/ci.yml)
 
-面向企业内部的单机多 Agent 平台。控制台和 API 使用同源入口，部署时需配套更新前后端。对外开放前配置访问控制和 TLS，禁止绕过入口直连后端。
+面向企业内部的单机多 Agent 平台。由一个应用镜像在 8080 端口提供控制台和 API。对外开放前配置访问控制和 TLS，禁止绕过入口直连后端。
 
 ## 当前状态
 
@@ -17,7 +17,13 @@
 
 1. [获取部署文件](docs/deployment.md#获取部署文件)，按[数据库模式](docs/deployment.md#选择数据库)填写配置。
 2. 核对[启动前检查](docs/deployment.md#启动前检查)和迁移授权，再按[Compose 启动步骤](docs/deployment.md#启动与升级)启动。
-3. 打开[控制台](http://127.0.0.1:8081)，使用首位管理员账号登录并按提示改密，再按[部署清单](docs/deployment.md#开放入口前的检查)验证目标环境。
+3. 打开[控制台](http://127.0.0.1:8080)，使用首位管理员账号登录并按提示改密，再按[部署清单](docs/deployment.md#开放入口前的检查)验证目标环境。
+
+### 从源码构建镜像
+
+按[本地运行](#本地运行)准备工具并执行 `make setup`，在仓库根目录运行 `make image`。生成的 `agent-foundry:local` 包含前端静态文件和后端 JAR，MySQL 独立运行。
+
+要使用本地镜像，在 [Compose 配置](docs/deployment.md#选择数据库)的 `.env` 中设置 `IMAGE_REPOSITORY=agent-foundry` 和 `VERSION=local`。按[启动步骤](docs/deployment.md#启动与升级)核对数据库和迁移，跳过拉取应用镜像。启动前先停止占用 8080 的开发服务，确保[只运行一个实例](docs/architecture.md#为什么只运行一个实例)。
 
 ## 本地运行
 

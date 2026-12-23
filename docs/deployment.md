@@ -1,6 +1,6 @@
 # 单机部署与回滚
 
-前后端使用同一版本。先做[启动前检查](#启动前检查)，再按 [Docker Compose](#docker-compose-单机部署) 或 [JAR 与 Nginx](#手动部署) 启动。完成[入口检查](#开放入口前的检查)前只允许本机访问。
+前后端使用同一版本。先做[启动前检查](#启动前检查)，再按 [Docker Compose](#docker-compose-单机部署) 或 [JAR 与静态文件](#手动部署) 启动。完成[入口检查](#开放入口前的检查)前只允许本机访问。
 
 ## 启动前检查
 
@@ -29,7 +29,7 @@
 
 ## Docker Compose 单机部署
 
-需要 Docker Engine 和 Compose v2.20.2+。前后端从 GHCR 拉取，支持 Linux AMD64 和 ARM64。仅 Nginx 绑定主机 `127.0.0.1:8081`。项目名固定为 `agentfoundry`，每台主机默认一套实例。
+需要 Docker Engine 和 Compose v2.20.2+。应用从 GHCR 拉取单个镜像，支持 Linux AMD64 和 ARM64。后端服务 `backend` 通过 `127.0.0.1:8080:8080` 提供页面和 API。项目名固定为 `agentfoundry`，每台主机默认一套实例。
 
 ### 获取部署文件
 
@@ -62,11 +62,11 @@ chmod 600 .env
 
 ### 启动与升级
 
-在 `.env` 中将 `VERSION` 固定为已发布的 `sha-完整提交号` 或版本标签。首次体验可用 `latest`。先确认 `MIGRATE=false`，检查配置并拉取两个应用镜像。
+在 `.env` 中将 `VERSION` 固定为已发布的 `sha-完整提交号` 或版本标签。首次体验可用 `latest`。先确认 `MIGRATE=false`，检查配置并拉取应用镜像。
 
 ```sh
 docker compose config --quiet
-docker compose pull backend frontend
+docker compose pull backend
 ```
 
 - **需要建表或升级表结构**　完成[启动前检查](#启动前检查)后，执行 `MIGRATE=true docker compose up -d --wait`。成功后移除首位管理员配置，按下方命令重建容器，关闭自动迁移。
@@ -77,7 +77,11 @@ docker compose up -d --wait
 docker compose ps
 ```
 
-打开[控制台](http://127.0.0.1:8081/channels)并完成[入口检查](#开放入口前的检查)。停止服务用 `docker compose stop`。源码目录的 `make deploy` 和 `make upgrade` 会按当前配置[拉取镜像并启动](../scripts/deploy.sh)。
+打开[控制台](http://127.0.0.1:8080/channels)并完成[入口检查](#开放入口前的检查)。停止服务用 `docker compose stop`。源码目录的 `make deploy` 和 `make upgrade` 会按当前配置[拉取镜像并启动](../scripts/deploy.sh)。
+
+### 从双镜像版本升级
+
+入口由 8081 改为 8080，需同步调整反向代理和监控。先使用旧版 Compose 文件执行 `docker compose stop`，再用旧版文件执行 `docker compose rm -f frontend` 移除旧前端容器。不要使用 `-v`，保留数据库卷。随后换用新版配套文件，固定新版镜像标签，按上述步骤启动。旧版镜像包应保留供回滚使用。
 
 ## 手动部署
 
@@ -92,7 +96,7 @@ make setup
 make build
 ```
 
-构建包含 [JAR 内容检查](../scripts/check-jar.sh)。失败时停止发布。记录提交号和产物校验值，保留上一版。只分发 `target/backend-*.jar` 和 `frontend/dist/` 下的静态文件。
+构建包含 [JAR 内容检查](../scripts/check-jar.sh)。失败时停止发布。记录提交号和产物校验值，保留上一版。分发 `target/backend-*.jar` 和 `frontend/dist/` 下的静态文件，将后者内容放入运行工作目录的 `public/`。
 
 ### 启动后端
 
@@ -109,30 +113,9 @@ exec java -jar backend-*.jar --server.address=127.0.0.1 --server.port=8080
 
 ### 托管静态页面与流式接口
 
-参考[容器版 Nginx 配置](../deploy/nginx.conf)。手动部署时将 `dist/` 内容放到静态根目录，移除 Docker 专用的 `resolver` 和 `set $upstream`，改用本机上游。以下配置放入 `http` 块，调整路径后用 `nginx -t` 验证再加载。
+Spring Boot 从运行工作目录的 `public/` 提供页面，并在同一端口提供 `/api/`。启动前将工作目录设为包含 `public/` 的发布目录，确保页面与 JAR 版本一致。
 
-```nginx
-server {
-    listen 127.0.0.1:8081;
-    server_name localhost;
-    root /srv/agentfoundry/current/dist;
-
-    location /api/ {
-        proxy_pass http://127.0.0.1:8080;
-        proxy_http_version 1.1;
-        proxy_set_header Host $http_host;
-        proxy_buffering off;
-        proxy_cache off;
-        proxy_read_timeout 3600s;
-    }
-
-    location / {
-        try_files $uri $uri/ /index.html;
-    }
-}
-```
-
-两种部署方式都要求控制台和 API 同源。各级代理保留浏览器的 `Host`（含端口）、`Origin` 和 `/api/` 前缀，关闭 SSE 缓冲，超时覆盖最长无输出时段。后端不采信客户端转发头。
+生产入口可在应用前终止 TLS。代理须保留浏览器的 `Host`（含端口）、`Origin` 和 `/api/` 前缀，关闭 SSE 缓冲，超时覆盖最长无输出时段。后端不采信客户端转发头。
 
 入口终止 TLS、后端使用 HTTP 时，设置 `SERVER_SERVLET_SESSION_COOKIE_SECURE=true` 并仅开放 HTTPS。后端据此核对来源并设置安全 Cookie。本机 HTTP 开发保留默认值。
 
@@ -142,9 +125,9 @@ server {
 
 ```sh
 set -eu
-test "$(curl -fsS --max-time 10 http://127.0.0.1:8081/api/health/ready)" = READY
+test "$(curl -fsS --max-time 10 http://127.0.0.1:8080/api/health/ready)" = READY
 curl -fsS --max-time 10 -o /dev/null -w '%{http_code} %{content_type}\n' \
-  http://127.0.0.1:8081/channels
+  http://127.0.0.1:8080/channels
 ```
 
 子路由应返回 200 和 HTML。探针不查业务表，仍须从实际入口登录并确认运行记录可读。核对 Cookie 的 `HttpOnly`、`SameSite=Lax` 及 HTTPS 下的 `Secure`，不要记录 Cookie 内容。
@@ -161,5 +144,5 @@ curl -fsS --max-time 10 -o /dev/null -w '%{http_code} %{content_type}\n' \
 
 1. 关闭入口并停止新进程。记录版本、时间、请求 ID、Run ID 和收件箱状态，排除凭据、消息正文和完整请求头。
 2. **切换应用不会回退数据库。** 核对[旧版兼容性](database-schema.md#v2-升级与归属)。旧版缺少认证时保持入口关闭。若不兼容，先评估新增数据和已发生的外部操作，经授权后按备份恢复方案处理，勿直接覆盖现库。
-3. 恢复原密钥、配套配置并关闭迁移。Compose 恢复旧版文件，在 `.env` 固定旧版 `VERSION` 和 `MIGRATE=false`，按[启动步骤](#启动与升级)执行。源码目录也可用 `make rollback VERSION=v1.0.0`，命令行覆盖只对当次有效。手动部署切回同一版本的静态文件和 [JAR](#启动后端)。
+3. 恢复原密钥、配套配置并关闭迁移。Compose 跨版本回滚使用旧版配套文件和镜像标签，在 `.env` 固定旧版 `VERSION` 和 `MIGRATE=false`，按对应版本的启动步骤执行。源码目录也可用 `make rollback VERSION=v1.0.0`，命令行覆盖只对当次有效。手动部署切回同一版本的静态文件和 [JAR](#启动后端)。
 4. 确认仅旧实例运行，重复[入口检查](#开放入口前的检查)。核对中断任务的外部结果与积压处理情况，确认无重复操作后再开放入口。
