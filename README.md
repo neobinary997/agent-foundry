@@ -6,25 +6,23 @@
 
 > **管理端和 API 暂无真实鉴权。** 默认只监听本机。对外开放前须在入口配置访问控制、身份验证和 TLS。
 
+## 当前状态
+
+一期 MVP 的三个阶段均已实现。
+
+- 在控制台配置 OpenAI 兼容或 Anthropic 模型，为 Agent 绑定远程 MCP 服务并限制可用工具。
+- 在 Playground 调试多轮对话、查看工具调用并请求停止生成。运行记录可按 Agent、来源、渠道和状态筛选。
+- 接入飞书私聊和群聊 @ 消息，通过流式卡片回复，在收件箱处理积压并核对送达结果。换绑前请查看[会话历史沿用风险](docs/business-rules.md#飞书换绑后的历史会话)。
+
+具体版本上线前，按[部署检查清单](docs/deployment.md#开放入口前的检查)验证目标环境。
+
 ## 快速启动
 
-部署只需 Docker Compose v2.20.2+、`compose.yaml` 和 `.env.example`。两个 GHCR 镜像均支持 Linux AMD64 和 ARM64。私有镜像需先用有包读取权限的账号登录 GHCR，配置文件可从仓库下载，详见[部署指南](docs/deployment.md)。
+使用 Docker Compose v2.20.2+ 和 GHCR 镜像，可选择自带 MySQL 8.4 或外接 MySQL 8.x。支持 Linux AMD64 和 ARM64。
 
-```sh
-cp -n .env.example .env
-chmod 600 .env
-```
-
-- **自带 MySQL 8.4**：保留 `COMPOSE_PROFILES=mysql` 和默认连接地址，填写非 root 账号、独立的数据库用户密码、root 密码和加密主密钥。
-- **外接 MySQL 8.x**：清空 `COMPOSE_PROFILES` 和 `MYSQL_ROOT_PASSWORD`，填写容器可访问的 JDBC 地址、数据库账号、密码和主密钥。
-
-新库需先获准初始化，再将 `MIGRATE=true` 用于首次启动。已有库沿用原密钥，默认关闭迁移。
-
-```sh
-docker compose up -d --wait
-```
-
-打开 [控制台](http://127.0.0.1:8081)。需要固定版本时，将 `VERSION=latest` 换成已发布的 `sha-完整提交号` 或版本标签。
+1. [获取部署文件](docs/deployment.md#获取部署文件)，按[数据库模式](docs/deployment.md#选择数据库)填写配置。
+2. 核对[启动前检查](docs/deployment.md#启动前检查)和迁移授权，再按[Compose 启动步骤](docs/deployment.md#启动与升级)启动。
+3. 打开[控制台](http://127.0.0.1:8081)，验证运行记录可正常加载。
 
 ## 本地运行
 
@@ -53,18 +51,6 @@ make status
 
 打开 [本地控制台](http://127.0.0.1:5173)，点击「登录进入管理后台」。Vite 将 `/api` 转发到 8080。前端支持热更新，修改 Java 后运行 `make restart`。使用 `make stop` 停止两个服务。启动日志在 `.run/`，分享前请脱敏。
 
-## 开发与交付
+## 开发与维护
 
-| 命令 | 用途 |
-| --- | --- |
-| `make help` | 查看所有入口 |
-| `make check` | Bash 语法检查与 TypeScript 严格检查 |
-| `make test` | 静态检查和后端单元测试，无需真实模型或数据库 |
-| `make build` | Maven verify、JAR 内容校验、前端类型检查与构建 |
-| `make deploy` / `make upgrade` | 从 GHCR 拉取前后端并等待就绪，无需编译 |
-| `make rollback VERSION=v1.0.0` | 拉取指定旧版本，关闭迁移后切换 |
-| `make clean` | 清理构建产物，保留依赖、日志和本地配置 |
-
-## 项目文档
-
-[架构](docs/architecture.md) · [业务规则](docs/business-rules.md) · [数据结构](docs/database-schema.md) · [贡献指南](CONTRIBUTING.md)
+`make help` 列出可用命令。按任务查阅[工程约定与专题导航](AGENTS.md#按任务查阅)、[架构与规划](docs/architecture.md)、[贡献指南](CONTRIBUTING.md)或[部署与回滚](docs/deployment.md)。
