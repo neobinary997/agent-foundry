@@ -37,7 +37,7 @@
 
 1. 页面加载时用 `me` 恢复身份。`mustChangePassword=true` 时只进入改密流程，不恢复业务页面。账号切换、退出或登录失效时清除用户与对话缓存。
 2. 登录前获取 CSRF 信息。所有写请求均带返回的请求头，包括登录、退出、`POST /api/playground/chat/stream` 和取消。按 [Spring Security 的 CSRF 生命周期](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)，登录、退出或本人改密成功后丢弃旧值，下次写入前重新获取。令牌仅存于内存。
-3. 过滤链只对匿名用户开放上表中的登录、CSRF 和 `GET /api/health/ready`。探针仅报告就绪或不可用（200 或 503）。SSE 建流前完成全部校验，失败返回 JSON，不重定向。前端先检查状态和内容类型，不自动重放写请求或对话。
+3. 匿名用户仅可访问 `POST /api/auth/login`、`GET /api/auth/csrf` 和 `GET /api/health/ready`。已登录用户按[权限矩阵](../business-rules.md#控制台认证与权限)访问，强制改密期间也可刷新 CSRF 令牌。探针仅报告就绪或不可用（200 或 503）。SSE 建流前完成全部校验，失败返回 JSON，不重定向。前端先检查状态和内容类型，不自动重放写请求或对话。
 
 ### 用户管理与日志查询
 
