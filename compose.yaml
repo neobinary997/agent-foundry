@@ -1,0 +1,37 @@
+name: agentfoundry
+services:
+  backend:
+    image: agentfoundry-backend:${VERSION:?请指定 VERSION}
+    build:
+      context: .
+      target: backend
+    restart: unless-stopped
+    stop_grace_period: 45s
+    environment:
+      AGENTFOUNDRY_DB_URL: ${AGENTFOUNDRY_DB_URL:?请设置数据库地址}
+      AGENTFOUNDRY_DB_USERNAME: ${AGENTFOUNDRY_DB_USERNAME:?请设置数据库账号}
+      AGENTFOUNDRY_DB_PASSWORD: ${AGENTFOUNDRY_DB_PASSWORD:?请设置数据库密码}
+      AGENTFOUNDRY_CRYPTO_KEY: ${AGENTFOUNDRY_CRYPTO_KEY:?请设置加密主密钥}
+      SPRING_FLYWAY_ENABLED: ${MIGRATE:-false}
+
+  frontend:
+    image: agentfoundry-frontend:${VERSION:?请指定 VERSION}
+    build:
+      context: .
+      target: frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:8081:8081"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          wget -q -T 3 -O /dev/null http://127.0.0.1:8081/ &&
+          wget -q -T 3 -O - 'http://127.0.0.1:8081/api/admin/runs?page=1&pageSize=1'
+          | grep -q '"code":"OK"'
+      interval: 5s
+      timeout: 8s
+      retries: 6
+      start_period: 60s

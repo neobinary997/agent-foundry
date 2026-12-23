@@ -3,6 +3,9 @@
 # Local secrets and environment files
 .env
 .env.*
+!/.env.example
+/.run/
+/release/
 **/application-local.yml
 **/application-local.yaml
 **/application-local.properties

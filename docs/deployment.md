@@ -2,7 +2,33 @@
 
 适用于一个 Java 进程、一套静态页面和一个 MySQL 8.x 数据库。**一期后台登录仅为占位，管理 API 和 Playground 没有应用层鉴权。** 示例只监听本机。开放给其他管理员前，应在入口统一配置身份验证、访问控制和 TLS，并限制绕过入口直连后端。未完成访问隔离时停止发布。
 
-## 1. 构建同一版本的两个产物
+## Docker Compose 单机部署
+
+需要 Docker Engine、Compose v2.20+ 和已有 MySQL 8.x。以下操作在同一 Docker 主机执行。先阅读第 2 节的备份和停机要求。默认 Compose 项目名为 `agentfoundry`，只有 Nginx 的 `127.0.0.1:8081` 对主机开放。镜像构建使用 `eclipse-temurin:25-jre`、`nginx:stable-alpine`，首次构建需能获取这两个基础镜像。
+
+从 GitHub Release 下载同一版本的两个文件，在空目录中校验并解压。使用 macOS 时可将 `sha256sum -c` 换成 `shasum -a 256 -c`。
+
+```sh
+set -eu
+sha256sum -c agentfoundry-v1.0.0.tar.gz.sha256
+tar -xzf agentfoundry-v1.0.0.tar.gz
+cp -n .env.example .env
+chmod 600 .env
+```
+
+填写第 2 节的四个变量，或通过部署环境注入。使用容器可访问的数据库地址，容器内的 `localhost` 指向容器自身。Compose 按自己的规则解析 `.env`，含特殊字符时优先使用环境变量。不要分享展开后的 `docker compose config`。升级时保持同一数据库和主密钥。
+
+| 操作 | 已解压的发布包 | 源码目录（先运行 `make setup`） |
+| --- | --- | --- |
+| 首次部署 | `VERSION=v1.0.0 bash scripts/deploy.sh deploy` | `make deploy VERSION=v1.0.0` |
+| 从新版本目录升级 | `VERSION=v1.1.0 bash scripts/deploy.sh upgrade` | `make upgrade VERSION=v1.1.0` |
+| 使用本机旧镜像回滚 | `VERSION=v1.0.0 bash scripts/deploy.sh rollback` | `make rollback VERSION=v1.0.0` |
+
+启动脚本与 Compose 默认禁用 Flyway。仅在已批准初始化或迁移并完成备份时，给部署或升级命令加上 `MIGRATE=true` 环境变量。直接运行 Spring Boot 时仍沿用应用默认值。回滚强制禁用迁移，**仅切换应用镜像**。先确认数据库兼容，并使用旧版 Compose 配置、部署脚本和原有密钥。不要清理仍需回滚的镜像。
+
+部署和升级先构建一对带版本号的新镜像，再等待首页与代理后的运行列表就绪。已有标签不会被覆盖。检查 `http://127.0.0.1:8081/channels`，按第 5 节验证业务。失败时用对应版本号运行 `VERSION=v1.1.0 docker compose ps`，检查本地日志，按第 6 节评估回滚。停止容器用 `VERSION=v1.1.0 docker compose stop`。这些命令不管理外部数据库。
+
+## 1. 手动构建同一版本的两个产物
 
 在干净的构建工作区从仓库根目录执行。使用 JDK 25、Maven、Node.js 和 npm。本轮验证使用 Maven 3.10.0、Node.js 26.13.0 和 npm 11.20.0。记录 Git 提交号和产物校验值，保留上一版。
 
@@ -42,7 +68,7 @@ done
 | `AGENTFOUNDRY_DB_PASSWORD` | 由部署环境注入的数据库密码。 |
 | `AGENTFOUNDRY_CRYPTO_KEY` | 推荐将 32 字节随机密钥编码为 Base64。独立备份并记录版本。升级、回滚、恢复同一数据库时沿用原密钥，否则历史模型、MCP 和渠道凭据无法解密。 |
 
-1. 核对数据库实例和 [迁移脚本](../backend/src/main/resources/db/migration/)。默认启用 Flyway，当前初始版本为 `V1__init.sql`。首次建表或升级前先取得迁移授权并验证备份可恢复。已有库需核对 `flyway_schema_history`，校验失败时暂停，不要盲目执行 clean、repair 或手改业务表。
+1. 核对数据库实例和 [迁移脚本](../backend/src/main/resources/db/migration/)。直接运行 JAR 默认启用 Flyway，脚本及 Compose 默认关闭。当前初始版本为 `V1__init.sql`。首次建表或升级前先取得迁移授权并验证备份可恢复。已有库需核对 `flyway_schema_history`，校验失败时暂停，不要盲目执行 clean、repair 或手改业务表。
 2. 确认后端主机能访问模型服务、MCP 和飞书 API 及长连接。MCP 配置中的 `127.0.0.1` 指后端所在网络环境。核对[飞书权限与事件订阅](./design/channel-feishu.md#22-飞书应用必需权限清单)，启用机器人并订阅 `im.message.receive_v1`。
 3. 升级时暂停新请求，检查运行记录与各渠道收件箱，等待在途任务结束。记录未处理消息和渠道启用状态。停止旧进程，保留一致的数据库备份、旧 JAR、静态目录和配置版本。不要用两个进程同时连接同一库或同一机器人。
 
@@ -91,14 +117,12 @@ server {
 
 ## 5. 开放入口前的检查
 
-在部署机执行。以下命令只显示 HTTP 状态码和内容类型，避免打印运行记录。预期两个 API 均为 200 JSON，页面为 200 HTML。再在管理端确认运行记录实际加载成功。
+在部署机执行。Compose 仅检查 8081，手动部署还可检查 8080。以下命令只显示 HTTP 状态码和内容类型，避免打印运行记录。预期 API 为 200 JSON，页面为 200 HTML。再在管理端确认运行记录实际加载成功。
 
 ```sh
 set -eu
-for port in 8080 8081; do
-  curl -fsS --max-time 10 -o /dev/null -w '%{http_code} %{content_type}\n' \
-    "http://127.0.0.1:$port/api/admin/runs?page=1&pageSize=1"
-done
+curl -fsS --max-time 10 -o /dev/null -w '%{http_code} %{content_type}\n' \
+  'http://127.0.0.1:8081/api/admin/runs?page=1&pageSize=1'
 curl -fsS --max-time 10 -o /dev/null -w '%{http_code} %{content_type}\n' \
   http://127.0.0.1:8081/channels
 ```
