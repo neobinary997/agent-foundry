@@ -2,9 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-jars=(backend/target/agentfoundry-backend-*.jar)
+jars=(target/agentfoundry-backend-*.jar)
 if [[ ${#jars[@]} != 1 || ! -s ${jars[0]} ]]; then
-  echo '需要唯一的后端 JAR，请检查 backend/target。' >&2
+  echo '需要唯一的后端 JAR，请检查 target。' >&2
   exit 1
 fi
 entries=$(jar tf "${jars[0]}")

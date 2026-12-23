@@ -10,7 +10,7 @@ doctor: ## 检查本地开发工具
 
 setup: doctor ## 安装锁定的前端依赖，解析后端编译依赖
 	cd frontend && npm ci --ignore-scripts --no-audit --no-fund
-	cd backend && mvn -B -ntp compile
+	mvn -B -ntp compile
 
 start: doctor ## 编译后在后台启动前后端
 	@bash scripts/dev.sh start
@@ -29,10 +29,10 @@ check: ## Shell 语法和 TypeScript 静态检查
 	cd frontend && ./node_modules/.bin/tsc --noEmit
 
 test: check ## 运行后端单元测试
-	cd backend && mvn -B -ntp test
+	mvn -B -ntp test
 
 backend:
-	cd backend && mvn -B -ntp verify
+	mvn -B -ntp verify
 	@bash scripts/check-jar.sh
 
 frontend:
@@ -51,4 +51,4 @@ rollback: ## 切换到指定旧镜像，需 VERSION
 
 clean: ## 仅清理构建产物
 	@bash scripts/dev.sh assert-stopped
-	rm -rf backend/target frontend/dist
+	rm -rf target frontend/dist

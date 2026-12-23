@@ -6,7 +6,7 @@
 
 同源请求携带 Session Cookie，设置 `HttpOnly`、`SameSite=Lax`，HTTPS 下设置 `Secure`。登录成功轮换会话标识。请求体使用 JSON，表中未标可选的请求字段均必填。服务器从登录态取得操作人，路径中的 `{id}` 只指定管理目标。
 
-除探针和成功建立的 SSE 外，返回 [ApiResponse](../../backend/src/main/java/com/agentfoundry/common/api/ApiResponse.java)。成功为 HTTP 200、`code=OK`，无返回值和错误时 `data=null`。`requestId` 与响应头 `X-Request-Id` 一致，错误提示使用 `message`，前端按 HTTP 状态和 `code` 分支。认证响应禁止缓存。
+除探针和成功建立的 SSE 外，返回 [ApiResponse](../../src/main/java/com/agentfoundry/common/api/ApiResponse.java)。成功为 HTTP 200、`code=OK`，无返回值和错误时 `data=null`。`requestId` 与响应头 `X-Request-Id` 一致，错误提示使用 `message`，前端按 HTTP 状态和 `code` 分支。认证响应禁止缓存。
 
 ### 登录与本人操作
 
@@ -38,7 +38,7 @@
 1. 页面加载时用 `me` 恢复身份。`mustChangePassword=true` 时只进入改密流程，不恢复业务页面。账号切换、退出或登录失效时清除用户与对话缓存。跨标签页只通知状态变化，各页重新查询本人身份，丢弃旧身份下的待处理写入结果。
 2. 登录前获取 CSRF 信息。所有写请求均带返回的请求头，包括登录、退出、`POST /api/playground/chat/stream` 和取消。按 [Spring Security 的 CSRF 生命周期](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)，登录、退出或本人改密成功后丢弃旧值，下次写入前重新获取。令牌仅存于内存。
 3. 匿名用户仅可访问 `POST /api/auth/login`、`GET /api/auth/csrf` 和 `GET /api/health/ready`。已登录用户按[权限矩阵](../business-rules.md#控制台认证与权限)访问，强制改密期间也可刷新 CSRF 令牌。探针仅报告就绪或不可用（200 或 503）。SSE 建流前完成全部校验，失败返回 JSON，不重定向。前端先检查状态和内容类型，不自动重放写请求或对话。
-4. [过滤链](../../backend/src/main/java/com/agentfoundry/auth/AuthSecurityConfig.java)按方法与路径授权。控制器通过 `@AuthenticationPrincipal CurrentUser` 读取登录身份。写请求只接受 CSRF 请求头，拒绝跨域来源。代理保留外部主机名和端口，TLS 终止配置见[部署说明](../deployment.md#托管静态页面与流式接口)。
+4. [过滤链](../../src/main/java/com/agentfoundry/auth/AuthSecurityConfig.java)按方法与路径授权。控制器通过 `@AuthenticationPrincipal CurrentUser` 读取登录身份。写请求只接受 CSRF 请求头，拒绝跨域来源。代理保留外部主机名和端口，TLS 终止配置见[部署说明](../deployment.md#托管静态页面与流式接口)。
 
 ### 用户管理与日志查询
 
@@ -53,7 +53,7 @@
 
 - `User` 在 `CurrentUser` 基础上增加布尔值 `enabled` 和可空时间 `lastLoginAt`。账号名去首尾空白后仅允许 1～64 个 ASCII 字母、数字、点、下划线或连字符，统一转小写再查重、存储和登录。显示名去首尾空白后为 1～64 个字符。
 - 密码字段遵循[统一密码规则](../business-rules.md#账号与登录失效)。本人改密须设置不同的新密码。临时密码由管理员提交，提交成功或关闭表单即清空。
-- 列表使用查询参数，默认 `page=1`、`pageSize=20`，页码从 1 开始，每页 1～100 条。[PageResult](../../backend/src/main/java/com/agentfoundry/admin/dto/PageResult.java) 包含 `items` 数组、过滤后的 `total`、`page`、`pageSize`。
+- 列表使用查询参数，默认 `page=1`、`pageSize=20`，页码从 1 开始，每页 1～100 条。[PageResult](../../src/main/java/com/agentfoundry/admin/dto/PageResult.java) 包含 `items` 数组、过滤后的 `total`、`page`、`pageSize`。
 - 日志筛选条件取交集，账号规范化后精确匹配。时间用 ISO 8601 UTC 字符串，按浏览器本地时间展示。查询范围为 `[from, to)`，可省任一端，同时指定时须 `from < to`。
 
 ## 错误与恢复
@@ -92,7 +92,7 @@
 | `LOGIN` | `LOCKED` | `LIMIT_REACHED`（首次触发）或 `RATE_LIMITED`（限制期内） |
 | `LOGOUT` | `SUCCESS` | `null`，仅主动退出 |
 
-[认证事件发布器](../../backend/src/main/java/com/agentfoundry/auth/LoginEvents.java)在登录会话建立、主动退出或失败判定所在事务结束后发布 [LoginEvent](../../backend/src/main/java/com/agentfoundry/auth/LoginEvent.java)。一次操作只产生一条事件，触发限制时不重复记录失败。日志独立提交，认证回滚不撤销失败事件。日志写入失败时按请求 ID 告警，不改变认证结果。详细原因仅对获授权的日志查询可见。
+[认证事件发布器](../../src/main/java/com/agentfoundry/auth/LoginEvents.java)在登录会话建立、主动退出或失败判定所在事务结束后发布 [LoginEvent](../../src/main/java/com/agentfoundry/auth/LoginEvent.java)。一次操作只产生一条事件，触发限制时不重复记录失败。日志独立提交，认证回滚不撤销失败事件。日志写入失败时按请求 ID 告警，不改变认证结果。详细原因仅对获授权的日志查询可见。
 
 密码、哈希、初始化凭据、Cookie、会话标识、CSRF 值和原始异常不得进入日志、运行记录或错误响应。仅由专用端点发送 CSRF 信息，Session Cookie 仅通过响应头设置。禁止记录认证请求体、敏感请求头和 SQL 绑定值。用户视图不返回任何密码字段。
 

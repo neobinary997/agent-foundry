@@ -34,7 +34,7 @@ make doctor
 make setup
 ```
 
-已有 `backend/src/main/resources/application-local.yml` 的开发者可以直接沿用。首次配置时执行以下命令。
+已有 `src/main/resources/application-local.yml` 的开发者可以直接沿用。首次配置时执行以下命令。
 
 ```sh
 cp -n .env.example .env

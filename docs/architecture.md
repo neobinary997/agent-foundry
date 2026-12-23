@@ -24,9 +24,9 @@ flowchart LR
     Runtime --> DB
 ```
 
-- **控制台身份**　[认证模块](../backend/src/main/java/com/agentfoundry/auth/)通过 Spring Security 管理[进程内登录会话](decisions/0001-login-session.md)，按[接口契约](design/console-auth.md)发布登录和退出事件。飞书回调和 Agent 对话独立于控制台登录状态。
+- **控制台身份**　[认证模块](../src/main/java/com/agentfoundry/auth/)通过 Spring Security 管理[进程内登录会话](decisions/0001-login-session.md)，按[接口契约](design/console-auth.md)发布登录和退出事件。飞书回调和 Agent 对话独立于控制台登录状态。
 - **管理与运行**　管理端维护配置。已排队任务在执行前会重新读取配置，因此编辑可能影响尚未开始的任务。切换渠道连接要等配置事务提交，避免使用已回滚的凭据。
-- **渠道与会话**　[渠道适配器](../backend/src/main/java/com/agentfoundry/channel/ChannelAdapter.java)隔离 IM 协议和送达状态。Playground 与飞书共用会话调度和事件契约。增加渠道时，触发和显示策略留在适配层。
+- **渠道与会话**　[渠道适配器](../src/main/java/com/agentfoundry/channel/ChannelAdapter.java)隔离 IM 协议和送达状态。Playground 与飞书共用会话调度和事件契约。增加渠道时，触发和显示策略留在适配层。
 - **执行与协议**　[执行器](design/agent-runtime.md)决定下一步动作。[模型网关](design/model-gateway.md)处理厂商协议差异，[MCP 客户端](design/mcp-integration.md)处理远程工具。保持轻量协议适配，避免引入接管执行循环的框架。
 
 ## 后续规划

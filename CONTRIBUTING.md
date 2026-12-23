@@ -4,8 +4,8 @@
 
 ## 后端
 
-- 沿用 [Maven 工程](backend/pom.xml)。DTO、事件和消息优先采用 `record` 与 `sealed interface`，I/O 密集任务用虚拟线程。
-- 管理 API 使用 [ApiResponse](backend/src/main/java/com/agentfoundry/common/api/ApiResponse.java)，通过 `@RestControllerAdvice` 统一处理业务异常与参数校验。禁止吞异常。
+- 沿用 [Maven 工程](pom.xml)。DTO、事件和消息优先采用 `record` 与 `sealed interface`，I/O 密集任务用虚拟线程。
+- 管理 API 使用 [ApiResponse](src/main/java/com/agentfoundry/common/api/ApiResponse.java)，通过 `@RestControllerAdvice` 统一处理业务异常与参数校验。禁止吞异常。
 - 协议测试可用 MockWebServer，避免依赖真实数据库或外部服务。
 
 ## 前端

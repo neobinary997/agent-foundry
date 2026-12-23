@@ -1,5 +1,5 @@
 **
-!backend/target/agentfoundry-backend-*.jar
+!target/agentfoundry-backend-*.jar
 !frontend/dist/**
 !deploy/nginx.conf
 **/.env*

@@ -11,8 +11,8 @@
 **/application-local.properties
 
 # Backend build outputs
-backend/target/
-backend/.mvn/
+/target/
+/.mvn/
 *.log
 
 # Frontend build outputs

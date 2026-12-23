@@ -57,9 +57,9 @@ ready() {
 }
 
 launch() {
-  local service=$1 pid started i
-  shift
-  (cd "$service" && exec nohup "$@") </dev/null >>"$run/$service.log" 2>&1 &
+  local service=$1 workdir=$2 pid started i
+  shift 2
+  (cd "$workdir" && exec nohup "$@") </dev/null >>"$run/$service.log" 2>&1 &
   pid=$!
   started=$(start_time "$pid")
   printf '%s %s\n' "$pid" "$started" > "$run/$service.pid"
@@ -92,13 +92,13 @@ case ${1:-} in
     (unset AGENTFOUNDRY_INITIAL_ADMIN_USERNAME AGENTFOUNDRY_INITIAL_ADMIN_PASSWORD; make backend)
     trap 'stop_all; rmdir "$run/starting"' EXIT
     trap 'exit 1' INT TERM
-    launch backend java -jar "$PWD"/backend/target/agentfoundry-backend-*.jar \
+    launch backend . java -jar "$PWD"/target/agentfoundry-backend-*.jar \
       --server.address=127.0.0.1 --server.port=8080 \
       --agentfoundry.auth.local-development=true \
       "--spring.flyway.enabled=${MIGRATE:-false}" \
-      '--spring.config.additional-location=optional:file:../.env[.properties],optional:file:./src/main/resources/application-local.yml'
+      '--spring.config.additional-location=optional:file:./.env[.properties],optional:file:./src/main/resources/application-local.yml'
     unset AGENTFOUNDRY_INITIAL_ADMIN_USERNAME AGENTFOUNDRY_INITIAL_ADMIN_PASSWORD
-    launch frontend node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5173 --strictPort
+    launch frontend frontend node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5173 --strictPort
     trap 'rmdir "$run/starting"' EXIT
     echo 'http://127.0.0.1:5173'
     ;;

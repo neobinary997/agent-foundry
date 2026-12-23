@@ -45,7 +45,7 @@
 - IM 回调异步投递，分派前先落库去重。同会话串行。所有执行器必须限制步数、单工具耗时和总耗时。工具结果截断后再入上下文。飞书卡片节流更新，已创建的卡片在 `finally` 中关流。
 - 凭据用 AES-GCM 加密，主密钥由环境注入。查询脱敏，编辑留空保留密文。日志、异常、运行记录和响应不得暴露凭据。禁止提交本地配置和密钥。
 - 控制台使用服务端 Session、CSRF 和角色权限。用户管理及登录日志仅超级管理员可访问。Playground 会话和 Run 按登录用户隔离，飞书独立运行。权限以[权限矩阵](docs/business-rules.md#控制台认证与权限)和[认证契约](docs/design/console-auth.md)为准。
-- MyBatis SQL 只写在 [Mapper XML](backend/src/main/resources/mapper/) 中，外部值用 `#{...}` 绑定。禁止注解 SQL 和 `${...}` 拼接外部输入。表结构变更只追加 Flyway 迁移，保留已执行脚本。
+- MyBatis SQL 只写在 [Mapper XML](src/main/resources/mapper/) 中，外部值用 `#{...}` 绑定。禁止注解 SQL 和 `${...}` 拼接外部输入。表结构变更只追加 Flyway 迁移，保留已执行脚本。
 
 ## 交付
 

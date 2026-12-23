@@ -6,7 +6,7 @@
 
 ## 启动前检查
 
-1. 核对数据库实例和 [迁移脚本](../backend/src/main/resources/db/migration/)。直接运行 JAR 默认启用 Flyway，脚本及 Compose 默认关闭。首次建表或升级前先取得迁移授权并验证备份可恢复。已有库需核对 `flyway_schema_history`，校验失败时暂停，不要盲目执行 clean、repair 或手改业务表。
+1. 核对数据库实例和 [迁移脚本](../src/main/resources/db/migration/)。直接运行 JAR 默认启用 Flyway，脚本及 Compose 默认关闭。首次建表或升级前先取得迁移授权并验证备份可恢复。已有库需核对 `flyway_schema_history`，校验失败时暂停，不要盲目执行 clean、repair 或手改业务表。
 2. 按启用的功能核对后端到模型服务、MCP 和飞书的网络连通性。MCP 配置中的 `127.0.0.1` 指后端所在网络环境。使用飞书时核对[应用配置](design/channel-feishu.md#应用配置)。
 3. 升级时暂停新请求，检查运行记录与各渠道收件箱，等待在途任务结束。记录未处理消息和渠道启用状态。停止旧进程，保留一致的数据库备份、旧 JAR、静态目录和配置版本。不要用两个进程同时连接同一库或同一机器人。
 4. 即使关闭 Flyway，启动也会写收件箱、连接已启用的渠道并触发[积压补跑](business-rules.md#积压与补跑)。用数据库副本演练前隔离真实外部服务。开发用的[仅接收模式](design/channel-feishu.md#应用配置)会忽略新消息，正常部署不要开启。
@@ -97,7 +97,7 @@ make setup
 make build
 ```
 
-构建包含 [JAR 内容检查](../scripts/check-jar.sh)。失败时停止发布。记录提交号和产物校验值，保留上一版。只分发 `backend/target/agentfoundry-backend-*.jar` 和 `frontend/dist/` 下的静态文件。
+构建包含 [JAR 内容检查](../scripts/check-jar.sh)。失败时停止发布。记录提交号和产物校验值，保留上一版。只分发 `target/agentfoundry-backend-*.jar` 和 `frontend/dist/` 下的静态文件。
 
 ### 启动后端
 

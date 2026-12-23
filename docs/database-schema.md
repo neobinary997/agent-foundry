@@ -1,6 +1,6 @@
 # AgentFoundry MySQL 数据结构
 
-[Flyway 迁移目录](../backend/src/main/resources/db/migration/)保存完整 DDL。[V1 初始化脚本](../backend/src/main/resources/db/migration/V1__init.sql)创建 10 张业务表。[V2 认证与归属](../backend/src/main/resources/db/migration/V2__auth_and_playground_ownership.sql)新增 2 张表并扩展会话和运行表。新增迁移按 `V{n}__{desc}.sql` 命名。
+[Flyway 迁移目录](../src/main/resources/db/migration/)保存完整 DDL。[V1 初始化脚本](../src/main/resources/db/migration/V1__init.sql)创建 10 张业务表。[V2 认证与归属](../src/main/resources/db/migration/V2__auth_and_playground_ownership.sql)新增 2 张表并扩展会话和运行表。新增迁移按 `V{n}__{desc}.sql` 命名。
 
 MySQL 8.x 使用 InnoDB、`utf8mb4` 和 `utf8mb4_0900_ai_ci`。主键为自增 `BIGINT UNSIGNED`，时间字段为 `DATETIME(3)`，建议按 UTC 存储。下图表示应用层引用关系，数据库不设物理外键。
 
@@ -53,4 +53,4 @@ V2 只提供存储结构。回退旧程序前须关闭外部访问，保留新�
 
 - **消息与运行**　通过 `channel_inbound_message.run_id` 核对[运行与送达差异](design/channel-feishu.md#发送失败与排查)。积压消息可能还没有 Run。
 - **历史与归属**　模型上下文按会话读取，执行归属按 `agent_run.agent_id` 核对。参见[飞书换绑后的历史会话](./business-rules.md#飞书换绑后的历史会话)和[上下文加载规则](design/agent-runtime.md#会话与上下文)。
-- **凭据**　`llm_provider.api_key_encrypted`、`llm_provider.extra_headers_enc`、`mcp_server.auth_headers_encrypted`、`channel.config_encrypted` 由 [CryptoService](../backend/src/main/java/com/agentfoundry/common/crypto/CryptoService.java) 加密。恢复同一数据库时必须沿用原主密钥。
+- **凭据**　`llm_provider.api_key_encrypted`、`llm_provider.extra_headers_enc`、`mcp_server.auth_headers_encrypted`、`channel.config_encrypted` 由 [CryptoService](../src/main/java/com/agentfoundry/common/crypto/CryptoService.java) 加密。恢复同一数据库时必须沿用原主密钥。
