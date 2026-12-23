@@ -4,6 +4,7 @@ import com.agentfoundry.persistence.entity.ChannelEntity;
 import com.agentfoundry.persistence.mapper.ChannelInboxMapper;
 import com.agentfoundry.persistence.mapper.ChannelMapper;
 import com.agentfoundry.session.ChatType;
+import com.agentfoundry.session.InboundMessage;
 import com.agentfoundry.session.SessionDispatcher;
 import com.agentfoundry.session.SessionSerialExecutor;
 import org.junit.jupiter.api.AfterEach;
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DuplicateKeyException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -168,7 +170,7 @@ class ChannelInboxServiceTest {
         if (!delivered) {
             doThrow(new IllegalStateException("delivery failed")).when(sink).close();
         }
-        var row = new InboxView(10L, 1L, "m1", "1:GROUP:g", "GROUP", "g", "u", "成员",
+        var row = new InboxView(10L, 1L, "m1", "1:GROUP:g", null, "GROUP", "g", "u", "成员",
                 "hello", "PENDING_AGENT", null, null, null, null, null);
         when(connections.connected(1L)).thenReturn(connection);
         when(inbox.pending(1L)).thenReturn(List.of(row));
@@ -178,11 +180,11 @@ class ChannelInboxServiceTest {
         when(dispatcher.dispatch(any(), any(), isNull())).thenAnswer(call -> {
             AgentEventListener listener = call.getArgument(1);
             listener.onEvent(new AgentEvent.RunStarted(12L, 15L));
-            return new SessionExecutionHandle(12L, 15L, "1:GROUP:g", null, future);
+            return new SessionExecutionHandle(12L, 15L, call.<InboundMessage>getArgument(0).sessionKey(), null, future);
         });
         assertEquals(1, service.replay(1L));
         assertEquals(0, service.replay(1L));
-        verify(dispatcher, timeout(2000)).dispatch(argThat(message -> message.sessionKey().equals("1:GROUP:g")
+        verify(dispatcher, timeout(2000)).dispatch(argThat(message -> message.sessionKey().equals("1:3:GROUP:g")
                 && message.inboundMessageId() == 10L && message.agentId() == 3L), any(), isNull());
         verify(inbox, timeout(2000)).processing(10L, 12L);
         verify(sink, never()).close();
@@ -192,7 +194,7 @@ class ChannelInboxServiceTest {
     }
 
     @Test
-    void queuedRunsWaitForPreviousReplyButOtherSessionsProceed() throws Exception {
+    void queuedRunsKeepTheirAgentAndReplyOrderAcrossRebindingWhileOtherSessionsProceed() throws Exception {
         channel.setAgentId(3L);
         channel.setAgentEnabled(true);
         var first = new CompletableFuture<AgentRunResult>();
@@ -201,36 +203,46 @@ class ChannelInboxServiceTest {
         when(inbox.findByExternalId(eq(1L), anyString())).thenAnswer(call -> {
             String id = call.getArgument(1);
             String user = id.equals("3") ? "b" : "a";
-            return new InboxView(Long.valueOf(id), 1L, id, "1:DM:" + user, "DM", user, user, "成员",
+            return new InboxView(Long.valueOf(id), 1L, id, "1:DM:" + user, null, "DM", "chat", user, "成员",
                     "hello", "PENDING_AGENT", null, null, null, null, null);
         });
-        when(inbox.queue(anyLong(), eq(3L))).thenReturn(1);
+        when(inbox.queue(anyLong(), anyLong())).thenReturn(1);
         when(connection.reply(any(), any())).thenAnswer(call -> {
             var reply = mock(StreamingReplySink.class);
             when(reply.deliverySummary()).thenReturn("流式卡片，关流成功");
             return reply;
         });
         when(dispatcher.dispatch(any(), any(), isNull())).thenAnswer(call -> {
-            com.agentfoundry.session.InboundMessage msg = call.getArgument(0);
+            InboundMessage msg = call.getArgument(0);
             boolean blocking = msg.inboundMessageId() == 1;
             if (blocking) started.countDown();
             return new SessionExecutionHandle(12L, 15L, msg.sessionKey(), null,
                     blocking ? first : CompletableFuture.completedFuture(done));
         });
         try {
-            service.receive(1, connection, new ChannelMessage("1", "a", "a", ChatType.DM, "hello"));
+            service.receive(1, connection, new ChannelMessage("1", "chat", "a", ChatType.DM, "hello"));
             assertTrue(started.await(2, TimeUnit.SECONDS));
-            service.receive(1, connection, new ChannelMessage("2", "a", "a", ChatType.DM, "again"));
-            service.receive(1, connection, new ChannelMessage("3", "b", "b", ChatType.DM, "other"));
+            channel.setAgentId(4L);
+            service.receive(1, connection, new ChannelMessage("2", "chat", "a", ChatType.DM, "again"));
+            channel.setAgentId(3L);
+            service.receive(1, connection, new ChannelMessage("3", "chat", "b", ChatType.DM, "other"));
+            service.receive(1, connection, new ChannelMessage("4", "chat", "a", ChatType.DM, "back"));
             verify(inbox, timeout(2000)).finish(eq(3L), eq("COMPLETED"), anyString());
-            verify(connection, never()).reply("2", "a");
+            verify(connection, never()).reply("2", "chat");
         } finally {
             first.complete(done);
         }
-        verify(inbox, timeout(2000)).finish(eq(2L), eq("COMPLETED"), anyString());
+        verify(inbox, timeout(2000)).finish(eq(4L), eq("COMPLETED"), anyString());
         var order = inOrder(inbox);
         order.verify(inbox).finish(eq(1L), eq("COMPLETED"), anyString());
         order.verify(inbox).finish(eq(2L), eq("COMPLETED"), anyString());
+        order.verify(inbox).finish(eq(4L), eq("COMPLETED"), anyString());
+        var received = ArgumentCaptor.forClass(InboundMessage.class);
+        verify(dispatcher, times(4)).dispatch(received.capture(), any(), isNull());
+        assertEquals(List.of("1:3:DM:a", "1:3:DM:b", "1:4:DM:a", "1:3:DM:a"),
+                received.getAllValues().stream().map(InboundMessage::sessionKey).toList());
+        assertEquals(4L, received.getAllValues().get(2).agentId());
+        verify(inbox).queue(2L, 4L);
     }
 
     @Test
@@ -265,7 +277,7 @@ class ChannelInboxServiceTest {
     }
 
     private static InboxView noticeRow(String id, String status) {
-        return new InboxView(1L, 1L, id, "1:DM:a", "DM", "chat", "a", null,
+        return new InboxView(1L, 1L, id, "1:DM:a", null, "DM", "chat", "a", null,
                 "hello", status, null, null, "未绑定可用 Agent", null, null);
     }
 
@@ -273,7 +285,7 @@ class ChannelInboxServiceTest {
     void replacementDuringSenderLookupDoesNotDispatchToOldConnection() throws Exception {
         channel.setAgentId(3L);
         channel.setAgentEnabled(true);
-        var row = new InboxView(10L, 1L, "m1", "1:GROUP:g", "GROUP", "g", "u", null,
+        var row = new InboxView(10L, 1L, "m1", "1:GROUP:g", null, "GROUP", "g", "u", null,
                 "hello", "PENDING_AGENT", null, null, null, null, null);
         when(connections.connected(1L)).thenReturn(connection);
         when(inbox.pending(1L)).thenReturn(List.of(row));

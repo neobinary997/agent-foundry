@@ -7,6 +7,7 @@
             <arg column="channel_id" javaType="java.lang.Long"/>
             <arg column="external_message_id" javaType="java.lang.String"/>
             <arg column="session_key" javaType="java.lang.String"/>
+            <arg column="execution_session_key" javaType="java.lang.String"/>
             <arg column="chat_type" javaType="java.lang.String"/>
             <arg column="external_chat_id" javaType="java.lang.String"/>
             <arg column="sender_id" javaType="java.lang.String"/>
@@ -37,26 +38,30 @@
         WHERE channel_id = #{channelId} AND external_message_id = #{externalId} AND status = #{status}
     </update>
     <select id="findByExternalId" resultMap="InboxMap">
-        SELECT * FROM channel_inbound_message
+        SELECT i.*, NULL AS execution_session_key FROM channel_inbound_message i
         WHERE channel_id = #{channelId} AND external_message_id = #{externalId}
     </select>
     <sql id="Filter">
-        WHERE channel_id = #{channelId}
-        <if test="status != null">AND status = #{status}</if>
+        WHERE i.channel_id = #{channelId}
+        <if test="status != null">AND i.status = #{status}</if>
     </sql>
     <select id="list" resultMap="InboxMap">
-        SELECT * FROM channel_inbound_message <include refid="Filter"/>
-        ORDER BY id DESC LIMIT #{limit} OFFSET #{offset}
+        SELECT i.*, s.session_key AS execution_session_key
+        FROM channel_inbound_message i
+        LEFT JOIN agent_run r ON r.id = i.run_id
+        LEFT JOIN chat_session s ON s.id = r.session_id
+        <include refid="Filter"/>
+        ORDER BY i.id DESC LIMIT #{limit} OFFSET #{offset}
     </select>
     <select id="count" resultType="long">
-        SELECT COUNT(*) FROM channel_inbound_message <include refid="Filter"/>
+        SELECT COUNT(*) FROM channel_inbound_message i <include refid="Filter"/>
     </select>
     <select id="countPendingSession" resultType="long">
         SELECT COUNT(*) FROM channel_inbound_message WHERE session_key = #{sessionKey}
         AND status = 'PENDING_AGENT' AND received_at &gt;= UTC_TIMESTAMP(3) - INTERVAL 24 HOUR
     </select>
     <select id="pending" resultMap="InboxMap">
-        SELECT * FROM channel_inbound_message WHERE channel_id = #{channelId}
+        SELECT i.*, NULL AS execution_session_key FROM channel_inbound_message i WHERE channel_id = #{channelId}
         AND status = 'PENDING_AGENT' AND received_at &gt;= UTC_TIMESTAMP(3) - INTERVAL 24 HOUR
         ORDER BY id ASC
     </select>

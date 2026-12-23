@@ -17,7 +17,7 @@
 
 - [渠道生命周期](../../backend/src/main/java/com/agentfoundry/channel/ChannelLifecycleManager.java)按渠道串行处理配置和回调。握手独立执行，避免阻塞热切换。连接替换后丢弃旧连接回调。已发出的外部请求无法撤回。
 - SDK 回调只做[解析过滤](../../backend/src/main/java/com/agentfoundry/channel/feishu/FeishuMessageMapper.java)和异步投递，返回后即可 ACK。**ACK 不保证落库**，此时若进程退出，尚未写入收件箱的消息可能丢失。
-- [收件箱](../../backend/src/main/java/com/agentfoundry/channel/ChannelInboxService.java)通过渠道和外部消息 ID 去重，补跑时用条件更新认领待办，避免重复执行。换绑前核对[历史会话风险](../business-rules.md#飞书换绑后的历史会话)与[积压规则](../business-rules.md#积压与补跑)。
+- [收件箱](../../backend/src/main/java/com/agentfoundry/channel/ChannelInboxService.java)通过渠道和外部消息 ID 去重，补跑时用条件更新认领待办，避免重复执行。换绑后的会话归属见[历史会话规则](../business-rules.md#飞书换绑后的历史会话)与[积压规则](../business-rules.md#积压与补跑)。
 - 通知、正式回复和 Agent 运行使用独立队列，避免回复任务占用执行队列并等待自身。过期提示应跳过。回复任务在查询姓名前后核对连接，连接被替换时终止投递。
 
 ## 发送失败与排查

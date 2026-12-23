@@ -15,8 +15,8 @@
 
 | 入口 | 触发条件 | 会话键 |
 | --- | --- | --- |
-| 飞书私聊 | 用户发送有效文本，按发送人隔离 | `{channelId}:DM:{senderOpenId}` |
-| 飞书群聊 | 仅显式 @ 当前机器人的文本。同群成员共享上下文 | `{channelId}:GROUP:{chatId}` |
+| 飞书私聊 | 用户发送有效文本，按发送人隔离 | `{channelId}:{agentId}:DM:{senderOpenId}` |
+| 飞书群聊 | 仅显式 @ 当前机器人的文本。同群成员共享上下文 | `{channelId}:{agentId}:GROUP:{chatId}` |
 | Playground | 管理员提交消息，校验会话来源、Agent 归属及非空会话标识 | `PLAYGROUND:{agentId}:{playgroundSessionId}` |
 
 群聊只移除当前机器人的 @ 占位符。向模型提供发言人前缀，保留原始正文。未 @ 当前机器人的群消息不进入历史。机器人自身、系统事件和非文本消息不触发 Agent。
@@ -35,13 +35,8 @@
 
 积压限额与[会话执行队列](design/agent-runtime.md#会话与上下文)分别计算。运行成功后仍可能[发送失败](design/channel-feishu.md#发送失败与排查)。
 
-## 待决策事项
+## 飞书换绑后的历史会话
 
-### 飞书换绑后的历史会话
+飞书执行会话按渠道、Agent 和私聊发送人或群聊隔离。渠道从 A 换绑到 B 后，B 使用自己的上下文。换回 A 时恢复 A 的上下文。旧版不含 Agent ID 的历史记录保留，不再进入新会话上下文，无需迁移。
 
-**当前换绑不会重置飞书会话。** 同一用户先私聊 Agent A，渠道改绑到 B 后继续私聊，B 可能读到 A 的对话和工具结果。同一群聊也会沿用历史。
-
-[飞书会话键](../backend/src/main/java/com/agentfoundry/channel/ChannelInboxService.java)不含 Agent ID。[会话调度器](../backend/src/main/java/com/agentfoundry/session/SessionDispatcher.java)仅对 Playground 校验 Agent 归属，[历史查询](../backend/src/main/resources/mapper/ChatMessageMapper.xml)按会话 ID 读取。
-
-- **临时建议**　职责或数据权限不同的 Agent 使用独立渠道。换绑前核对有效积压，默认补跑会交给新 Agent。忽略积压无法清除历史。
-- **待决定**　换绑时新建会话、按 Agent 保留历史，还是允许管理员选择沿用历史。还需明确换回原 Agent 时的行为、存量会话和在途消息的处理方式。
+收件箱的 `session_key` 和回复队列继续使用不含 Agent ID 的原始键，私聊为 `{channelId}:DM:{senderOpenId}`，群聊为 `{channelId}:GROUP:{chatId}`。该键用于积压限额和消息顺序。实际分派时确定 Agent，已分派任务保持原归属。未分派积压按[积压规则](#积压与补跑)交当前 Agent 补跑或忽略。调度器校验执行会话的 Agent 归属。

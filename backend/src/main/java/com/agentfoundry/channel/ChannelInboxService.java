@@ -69,7 +69,7 @@ public class ChannelInboxService {
                     : ready ? null : "未绑定可用 Agent";
             boolean ignored = receiveOnly || unsupported || full;
             String status = ignored ? "IGNORED" : "PENDING_AGENT";
-            InboxView row = new InboxView(null, channelId, message.messageId(), key, message.chatType().name(),
+            InboxView row = new InboxView(null, channelId, message.messageId(), key, null, message.chatType().name(),
                     message.chatId(), message.senderId(), null, unsupported ? "" : message.content(),
                     status, null, null, reason, null,
                     ignored ? LocalDateTime.now(ZoneOffset.UTC) : null);
@@ -213,12 +213,16 @@ public class ChannelInboxService {
         StreamingReplySink sink = null;
         String failure = null;
         try {
+            // 收件箱按原始聊天排队，执行历史按本次认领消息的 Agent 隔离。
+            ChatType chatType = ChatType.valueOf(row.chatType());
+            String sessionKey = InboundMessage.channelSessionKey(row.channelId(), agentId, chatType,
+                    row.senderId(), row.externalChatId());
+            InboundMessage message = new InboundMessage(sessionKey, SessionSourceType.CHANNEL,
+                    chatType, row.channelId(), agentId, row.externalChatId(),
+                    chatType == ChatType.DM ? row.senderId() : null, row.senderId(), senderName,
+                    row.content(), row.id(), senderName);
             sink = connection.reply(row.externalMessageId(), row.externalChatId());
             StreamingReplySink active = sink;
-            InboundMessage message = new InboundMessage(row.sessionKey(), SessionSourceType.CHANNEL,
-                    ChatType.valueOf(row.chatType()), row.channelId(), agentId, row.externalChatId(),
-                    "DM".equals(row.chatType()) ? row.senderId() : null, row.senderId(), senderName,
-                    row.content(), row.id(), senderName);
             var handle = dispatcher.dispatch(message, event -> {
                 if (event instanceof AgentEvent.RunStarted started) {
                     inbox.processing(row.id(), started.runId());

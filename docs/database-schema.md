@@ -33,8 +33,8 @@ erDiagram
 | `agent` | 名称唯一。`model_id` 在数据库中可空，[执行器要求](business-rules.md#配置与删除保护)由应用层校验 |
 | `agent_mcp_binding` | 每对 `(agent_id, mcp_server_id)` 只允许一条记录。`allowed_tools_json` 的空值与空数组含义见[工具权限](design/mcp-integration.md#工具权限) |
 | `channel` | 渠道名唯一，允许 `agent_id` 为空。启用配置和实际连接状态分别记录 |
-| `channel_inbound_message` | 通过 `(channel_id, external_message_id)` 唯一索引去重。`bound_agent_id` 记录分派对象，`run_id` 关联运行，`status_reason` 记录状态或发送说明 |
-| `chat_session` | `session_key` 全局唯一。Playground 的 `channel_id` 为空。飞书换绑后会话记录可能仍指向创建时的 Agent |
+| `channel_inbound_message` | 通过 `(channel_id, external_message_id)` 唯一索引去重。原始 `session_key` 的用途见[换绑历史会话](business-rules.md#飞书换绑后的历史会话)。`bound_agent_id` 记录分派对象，`run_id` 关联运行，`status_reason` 记录状态或发送说明 |
+| `chat_session` | `session_key` 全局唯一。Playground 的 `channel_id` 为空。飞书执行会话键包含 Agent ID，旧版会话记录保留 |
 | `agent_run` | 每次运行记录所属会话、实际 Agent、模型、状态、步数、工具次数、用量和耗时 |
 | `chat_message` | 按会话保存 `USER`、`ASSISTANT` 和 `TOOL`。工具调用与结果按调用 ID 配对 |
 

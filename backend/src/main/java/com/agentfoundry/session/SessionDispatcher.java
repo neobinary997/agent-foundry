@@ -289,17 +289,22 @@ public class SessionDispatcher {
     }
 
     private ChatSessionEntity resolveOrCreateSession(InboundMessage inbound) {
-        boolean playground = inbound.sourceType() == SessionSourceType.PLAYGROUND;
-        if (playground) {
+        if (inbound.sourceType() == SessionSourceType.PLAYGROUND) {
             String prefix = "PLAYGROUND:" + inbound.agentId() + ":";
             if (!inbound.sessionKey().startsWith(prefix) || inbound.sessionKey().substring(prefix.length()).isBlank()) {
                 throw new BizException(ErrorCode.BAD_REQUEST, "调试会话与当前 Agent 不匹配");
+            }
+        } else {
+            String expected = InboundMessage.channelSessionKey(inbound.channelId(), inbound.agentId(),
+                    inbound.chatType(), inbound.senderId(), inbound.externalChatId());
+            if (!expected.equals(inbound.sessionKey())) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "渠道会话与当前消息不匹配");
             }
         }
         ChatSessionEntity existing = sessionMapper.findBySessionKey(inbound.sessionKey());
         if (existing != null) {
             if (!inbound.sourceType().name().equals(existing.getSourceType())
-                    || (playground && !inbound.agentId().equals(existing.getAgentId()))) {
+                    || !inbound.agentId().equals(existing.getAgentId())) {
                 throw new BizException(ErrorCode.BAD_REQUEST, "会话来源或所属 Agent 不匹配");
             }
             return existing;

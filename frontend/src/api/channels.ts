@@ -31,6 +31,7 @@ export type InboxView = {
   channelId: number
   externalMessageId: string
   sessionKey: string
+  executionSessionKey: string | null
   chatType: string
   externalChatId: string
   senderId: string

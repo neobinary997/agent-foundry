@@ -155,10 +155,13 @@ export function ChannelInbox({ channel, onClose, onChanged }: { channel: Channel
                 {item.runId !== null && <div><Link className='af-link-btn' to={`/runs?runId=${item.runId}&channelId=${channel.id}&fromInbox=${channel.id}`} state={{ returnTo: location.pathname + location.search }}>查看运行 #{item.runId}</Link></div>}
                 <details><summary>消息详情</summary><dl>
                   <div><dt>消息 ID</dt><dd>{item.externalMessageId}</dd></div>
-                  <div><dt>会话键</dt><dd>{item.sessionKey}</dd></div>
+                  <div><dt>入站会话键</dt><dd>{item.sessionKey}</dd></div>
+                  <div><dt>执行会话键</dt><dd>{item.executionSessionKey ??
+                    (item.status === 'PENDING_AGENT' ? '待分派' : item.status === 'QUEUED' ? '等待执行' : '—')}</dd></div>
                   <div><dt>会话 ID</dt><dd>{item.externalChatId}</dd></div>
                   <div><dt>发送者 ID</dt><dd>{item.senderId}</dd></div>
-                  <div><dt>Agent / 运行 ID</dt><dd>{item.boundAgentId ?? '—'} / {item.runId ?? '—'}</dd></div>
+                  <div><dt>处理 Agent</dt><dd>{item.boundAgentId == null ? '—' : `Agent #${item.boundAgentId}`}</dd></div>
+                  <div><dt>运行 ID</dt><dd>{item.runId ?? '—'}</dd></div>
                   <div><dt>处理时间</dt><dd>{formatTime(item.processedAt)}</dd></div>
                 </dl></details>
               </li>)}</ul>}
