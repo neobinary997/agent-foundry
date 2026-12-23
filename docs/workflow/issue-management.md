@@ -4,7 +4,7 @@
 
 [Issue](https://github.com/neobinary997/agent-foundry/issues) 记录需求、验收标准、负责人和交接。[Milestone](https://github.com/neobinary997/agent-foundry/milestones) 确定迭代范围，[Project](https://github.com/users/neobinary997/projects/1/views/1) 展示状态，关联 PR 记录实现与评审。仓库维护长期有效的知识，进度只在 GitHub 维护。由维护者或已获授权的 Agent 更新，无需新增 Actions。
 
-只选用开放且描述含「当前迭代」的 Milestone，且只能有一个。缺失或存在多个时先核实，不自行猜测版本。看板不可用时，通过 Issue、负责人、认领评论及关联 PR 核实进度，无法核实时记录不确定性，不编造状态。
+自动选任务和汇报迭代时，只用唯一一个描述含「当前迭代」的开放 Milestone。缺失或存在多个时先核实，不自行猜测版本。用户已指定具体任务时，无需先盘点整个迭代。看板不可用时，通过 Issue、负责人和关联 PR 核实进度，说明未同步项，继续能确认归属的工作。
 
 ### 切换迭代
 
@@ -20,10 +20,9 @@
 
 ## 结构与依赖
 
-1. 查重并选择[功能建议](../../.github/ISSUE_TEMPLATE/feature_request.md)或[缺陷报告](../../.github/ISSUE_TEMPLATE/bug_report.md)。明确范围后，小任务可直接完善原 Issue。多项交付用 [Epic](../../.github/ISSUE_TEMPLATE/epic.md) 汇总目标，通过 Sub-issues 关联可独立验收的[任务](../../.github/ISSUE_TEMPLATE/task.md)。
-2. 每项任务在 GitHub 的 Blocked by 中选择直接前置。父子层级只表示范围。确认无环、依赖方向正确、没有重复的传递依赖。正文中的编号用于说明，冲突时核对原生关系和决定依据。
-3. 将 Epic 和子任务分别加入同一 Milestone 与 Project。选一个优先级，可选多个领域。验收标准具体、输入充分后再标记执行方式。核对卡片数、前置关系、首批 Ready 和整体验收任务。
-4. 依赖关闭后核实其已完成并通过验收，取消或不再处理的 Issue 不视为满足依赖。变更范围时同步调整关联关系和验收标准。新增依赖或前置重新打开时，重新评估下游。
+1. 按[拆分与认领](development.md#拆分与认领)决定是否建单。查重后优先完善原 Issue，写清目标和可观察的验收结果。按需使用[功能建议](../../.github/ISSUE_TEMPLATE/feature_request.md)或[缺陷报告](../../.github/ISSUE_TEMPLATE/bug_report.md)。
+2. 多项独立交付需要汇总时才建 [Epic](../../.github/ISSUE_TEMPLATE/epic.md)，通过 Sub-issues 关联[任务](../../.github/ISSUE_TEMPLATE/task.md)。父子层级只表示范围。只把缺少后就无法继续的直接前置放入 Blocked by，建议顺序和协作关系写在正文。
+3. 纳入迭代的任务加入对应 Milestone 和 Project，设置优先级与执行方式，领域标签按需添加。范围调整或前置重新打开时，只复核受影响的任务。前置须已完成并验收，取消或仅提交评审不算完成。
 
 ## 状态与标签
 
@@ -42,15 +41,19 @@ Project 使用以下状态。
 
 ## 选择与认领
 
-1. 从当前 Milestone 的开放 Issue 开始，排除 Epic、待分流、缺信息或需人工处理的条目。Agent 只选带 `ready-for-agent` 的任务。核实全部前置、阻塞、负责人、有效认领及活跃 PR，含草稿 PR。认领前核对同一模块、迁移编号和公共接口是否存在并行冲突。
-2. 依赖满足且无人认领的任务进入 Ready。普通等待留在 Backlog。若[待开发任务](https://github.com/users/neobinary997/projects/1/views/2)与原生依赖不一致，先查清原因并在授权范围内纠正。没有候选时汇报卡点，不越过依赖。
-3. 按 `priority:high`、`priority:medium`、`priority:low` 顺序选择。同优先级先比较完成该项后可立即开工的直接后续任务数，再按 Issue 编号从小到大排序。缺少优先级时先分流。
+1. 用户指定任务时直接核对目标、前置和归属。自动选择时从当前迭代的[待开发任务](https://github.com/users/neobinary997/projects/1/views/2)开始，只选带 `ready-for-agent` 的开放任务，排除 Epic、待分流、缺信息和需人工处理的条目。
+2. 按高、中、低优先级选择，同级优先推进核心流程或能解锁后续的任务，再按编号排序。批量开发可一次核对同一组任务，优先选能一起交付或彼此独立的工作。
+3. 开始前检查直接依赖、负责人、有效认领和关联 PR（含草稿）。并行工作核对可能冲突的公共接口、迁移编号和文件。看板滞后时以实际依赖和认领情况为准。没有可做的任务时说明卡点。
 
-认领前刷新 Issue、负责人、评论和关联 PR。设置负责人并在 Issue 评论中写明执行者标识、分支和本次范围。共用 GitHub 账号时结合评论和分支区分会话。写入后重新读取并核实归属，再转 In Progress。发现同时认领时先暂停该项，协调归属，保留对方变更。
+获授权后设置负责人并转 In Progress。仅在多人共用账号、并行认领或归属不明时，补充执行者、分支和范围并复核。发现重复认领时只暂停冲突项，保留对方变更。
 
 ## 交接与状态更新
 
-交接前按[开发协作](development.md#交接与继续)记录交付信息，确认接手者后更新负责人和认领评论。意外阻塞时转 Blocked，记录原因、解除条件和需要谁决定。解除后重新核实依赖。正式提交评审时转 In Review，草稿 PR 保持 In Progress。PR 合并并验收后核对关闭结果，更新 Done，重新检查直接后续任务的依赖。没有代码的调研任务在结论获验收后关闭。
+按开始开发、提交评审、验收完成三个节点更新，可批量同步。已有 PR 记录的内容无需再复制到 Issue。换人时按[交接与继续](development.md#交接与继续)补充上下文。
+
+- 草稿 PR 保持 In Progress，正式提交后转 In Review。等待评审期间可继续已授权的独立任务。
+- 等待普通前置留在 Backlog。意外阻塞才转 Blocked，记下原因和解除条件。
+- 合并并逐项验收后，将已完成任务转 Done，复核直接后续任务，依赖满足且无人认领的转 Ready。调研任务在结论获验收后关闭。
 
 ## 迭代汇报
 
