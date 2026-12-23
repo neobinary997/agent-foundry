@@ -30,8 +30,8 @@ public class PlaygroundController {
     @GetMapping("/sessions")
     public ApiResponse<List<PlaygroundSessionView>> listSessions(
             @AuthenticationPrincipal CurrentUser user,
-            @RequestParam(required = false) Long agentId,
-            @RequestParam(defaultValue = "20") int limit
+            @RequestParam(name = "agentId", required = false) Long agentId,
+            @RequestParam(name = "limit", defaultValue = "20") int limit
     ) {
         return ApiResponse.ok(playgroundService.listSessions(user, agentId, limit));
     }
@@ -47,14 +47,14 @@ public class PlaygroundController {
     @GetMapping("/sessions/{sessionKey}/messages")
     public ApiResponse<List<ChatMessageView>> listMessages(
             @AuthenticationPrincipal CurrentUser user,
-            @PathVariable String sessionKey) {
+            @PathVariable("sessionKey") String sessionKey) {
         return ApiResponse.ok(playgroundService.listMessages(user, sessionKey));
     }
 
     @DeleteMapping("/sessions/{sessionKey}/messages")
     public ApiResponse<Void> clearMessages(
             @AuthenticationPrincipal CurrentUser user,
-            @PathVariable String sessionKey) {
+            @PathVariable("sessionKey") String sessionKey) {
         playgroundService.clearMessages(user, sessionKey);
         return ApiResponse.ok();
     }
@@ -62,7 +62,7 @@ public class PlaygroundController {
     @DeleteMapping("/sessions/{sessionKey}")
     public ApiResponse<Void> deleteSession(
             @AuthenticationPrincipal CurrentUser user,
-            @PathVariable String sessionKey) {
+            @PathVariable("sessionKey") String sessionKey) {
         playgroundService.deleteSession(user, sessionKey);
         return ApiResponse.ok();
     }
@@ -77,7 +77,7 @@ public class PlaygroundController {
     @PostMapping("/runs/{runId}/cancel")
     public ApiResponse<PlaygroundCancelResponse> cancelRun(
             @AuthenticationPrincipal CurrentUser user,
-            @PathVariable Long runId) {
+            @PathVariable("runId") Long runId) {
         return ApiResponse.ok(playgroundService.cancelRun(user, runId));
     }
 }

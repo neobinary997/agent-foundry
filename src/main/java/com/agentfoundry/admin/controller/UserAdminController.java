@@ -33,11 +33,11 @@ public class UserAdminController {
 
     @GetMapping
     public ApiResponse<PageResult<UserView>> list(
-            @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) String role,
-            @RequestParam(required = false) Boolean enabled,
-            @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "20") int pageSize) {
+            @RequestParam(name = "keyword", required = false) String keyword,
+            @RequestParam(name = "role", required = false) String role,
+            @RequestParam(name = "enabled", required = false) Boolean enabled,
+            @RequestParam(name = "page", defaultValue = "1") int page,
+            @RequestParam(name = "pageSize", defaultValue = "20") int pageSize) {
         return ApiResponse.ok(users.list(keyword, role, enabled, page, pageSize));
     }
 
@@ -47,18 +47,18 @@ public class UserAdminController {
     }
 
     @PutMapping("/{id}")
-    public ApiResponse<UserView> update(@PathVariable long id, @Valid @RequestBody UpdateUserRequest request) {
+    public ApiResponse<UserView> update(@PathVariable("id") long id, @Valid @RequestBody UpdateUserRequest request) {
         return ApiResponse.ok(users.update(id, request));
     }
 
     @PatchMapping("/{id}/enabled")
-    public ApiResponse<UserView> toggleEnabled(@PathVariable long id, @AuthenticationPrincipal CurrentUser current,
+    public ApiResponse<UserView> toggleEnabled(@PathVariable("id") long id, @AuthenticationPrincipal CurrentUser current,
                                                 @Valid @RequestBody ToggleEnabledRequest request) {
         return ApiResponse.ok(users.toggleEnabled(id, current.id(), request.enabled()));
     }
 
     @PostMapping("/{id}/reset-password")
-    public ApiResponse<Void> resetPassword(@PathVariable long id,
+    public ApiResponse<Void> resetPassword(@PathVariable("id") long id,
                                           @Valid @RequestBody ResetUserPasswordRequest request) {
         users.resetPassword(id, request.temporaryPassword());
         return ApiResponse.ok();

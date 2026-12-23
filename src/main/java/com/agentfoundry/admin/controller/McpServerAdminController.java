@@ -32,15 +32,15 @@ public class McpServerAdminController {
 
     @GetMapping
     public ApiResponse<List<McpServerView>> list(
-            @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) String transportType,
-            @RequestParam(required = false) Boolean enabled
+            @RequestParam(name = "keyword", required = false) String keyword,
+            @RequestParam(name = "transportType", required = false) String transportType,
+            @RequestParam(name = "enabled", required = false) Boolean enabled
     ) {
         return ApiResponse.ok(mcpServerAdminService.list(keyword, transportType, enabled));
     }
 
     @GetMapping("/{id}")
-    public ApiResponse<McpServerView> getById(@PathVariable Long id) {
+    public ApiResponse<McpServerView> getById(@PathVariable("id") Long id) {
         return ApiResponse.ok(mcpServerAdminService.getById(id));
     }
 
@@ -51,7 +51,7 @@ public class McpServerAdminController {
 
     @PutMapping("/{id}")
     public ApiResponse<McpServerView> update(
-            @PathVariable Long id,
+            @PathVariable("id") Long id,
             @Valid @RequestBody SaveMcpServerRequest request
     ) {
         return ApiResponse.ok(mcpServerAdminService.update(id, request));
@@ -59,19 +59,19 @@ public class McpServerAdminController {
 
     @PatchMapping("/{id}/enabled")
     public ApiResponse<McpServerView> toggleEnabled(
-            @PathVariable Long id,
+            @PathVariable("id") Long id,
             @Valid @RequestBody ToggleEnabledRequest request
     ) {
         return ApiResponse.ok(mcpServerAdminService.toggleEnabled(id, request.enabled()));
     }
 
     @PostMapping("/{id}/sync")
-    public ApiResponse<McpSyncResult> syncTools(@PathVariable Long id) {
+    public ApiResponse<McpSyncResult> syncTools(@PathVariable("id") Long id) {
         return ApiResponse.ok(mcpServerAdminService.syncTools(id));
     }
 
     @DeleteMapping("/{id}")
-    public ApiResponse<Void> delete(@PathVariable Long id) {
+    public ApiResponse<Void> delete(@PathVariable("id") Long id) {
         mcpServerAdminService.delete(id);
         return ApiResponse.ok();
     }

@@ -26,18 +26,18 @@ public class AgentRunAdminController {
     @GetMapping
     public ApiResponse<PageResult<AgentRunView>> list(
             @AuthenticationPrincipal CurrentUser user,
-            @RequestParam(required = false) Long agentId,
-            @RequestParam(required = false) Long channelId,
-            @RequestParam(required = false) String status,
-            @RequestParam(required = false) String sourceType,
-            @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "20") int pageSize
+            @RequestParam(name = "agentId", required = false) Long agentId,
+            @RequestParam(name = "channelId", required = false) Long channelId,
+            @RequestParam(name = "status", required = false) String status,
+            @RequestParam(name = "sourceType", required = false) String sourceType,
+            @RequestParam(name = "page", defaultValue = "1") int page,
+            @RequestParam(name = "pageSize", defaultValue = "20") int pageSize
     ) {
         return ApiResponse.ok(agentRunAdminService.list(user.id(), agentId, channelId, status, sourceType, page, pageSize));
     }
 
     @GetMapping("/{id}")
-    public ApiResponse<AgentRunDetailView> getDetail(@PathVariable Long id, @AuthenticationPrincipal CurrentUser user) {
+    public ApiResponse<AgentRunDetailView> getDetail(@PathVariable("id") Long id, @AuthenticationPrincipal CurrentUser user) {
         return ApiResponse.ok(agentRunAdminService.getDetail(id, user.id()));
     }
 }

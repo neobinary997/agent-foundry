@@ -37,14 +37,33 @@ chmod 600 src/main/resources/application-local.yml
 
 1. 在 `spring.datasource` 下填写开发库的 `url`、`username`、`password`，分别对应旧版 `.env` 中的 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD`。若某项由系统环境变量提供，删除本地 YAML 中的对应字段，让 [application.yml](src/main/resources/application.yml) 中的占位符生效。
 2. 在启动终端或 IDE 的运行环境中设置 [`CRYPTO_KEY`](docs/deployment.md#连接与密钥配置)，已有数据库必须沿用原密钥。仅当账号表为空时，取消模板末尾两项的注释并填写[首位管理员凭据](docs/deployment.md#首位管理员初始化)，或设置同名环境变量。
-3. 确认指向开发库且没有其他实例使用它。启动会连接机器人并处理积压。默认关闭 Flyway，只有在初始化或升级已获授权且备份可恢复时，才用 `make start MIGRATE=true` 替代下面的启动命令。
+3. 确认指向开发库且没有其他实例使用它。启动会连接机器人并处理积压。数据库初始化或升级须先获得授权并确认备份可恢复。
+
+下面两种方式任选其一。后端默认使用 8080，前端使用 5173，Vite 将 `/api` 转发到后端。启动后打开[本地控制台](http://127.0.0.1:5173)。若刚初始化了首位管理员，移除初始化凭据并重启后端，首次登录后按提示改密并重新登录。
+
+### 分别启动
+
+直接运行后端默认启用 Flyway。先在 IDEA 的运行配置中设置环境变量 `SPRING_FLYWAY_ENABLED=false` 和 `SERVER_ADDRESS=127.0.0.1`，再运行 [Application](src/main/java/com/agentfoundry/Application.java)。如需与脚本相同的本地密码长度规则，在程序实参中添加 `--auth.local-development=true`。
+
+在仓库根目录打开终端，启动前端。
+
+```sh
+cd frontend
+npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+修改 Java 后只需在 IDEA 中重新运行后端。分别启动时不要同时执行 `make start`。
+
+### 使用脚本启动
+
+`make start` 默认关闭 Flyway。仅在初始化或升级已获授权且备份可恢复时，才用 `make start MIGRATE=true` 启用迁移。
 
 ```sh
 make start
 make status
 ```
 
-若刚初始化了首位管理员，移除初始化账号和密码配置，执行 `make restart`。打开[本地控制台](http://127.0.0.1:5173)，首次登录后按提示修改密码并重新登录。Vite 将 `/api` 转发到 8080。前端支持热更新，修改 Java 后运行 `make restart`。使用 `make stop` 停止两个服务。启动日志在 `.run/`，分享前请脱敏。
+前端支持热更新，修改 Java 后运行 `make restart`。使用 `make stop` 停止脚本启动的两个服务。启动日志在 `.run/`，分享前请脱敏。
 
 ## 开发与维护
 

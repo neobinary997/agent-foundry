@@ -32,14 +32,14 @@ public class AgentAdminController {
 
     @GetMapping
     public ApiResponse<List<AgentView>> list(
-            @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) Boolean enabled
+            @RequestParam(name = "keyword", required = false) String keyword,
+            @RequestParam(name = "enabled", required = false) Boolean enabled
     ) {
         return ApiResponse.ok(agentAdminService.list(keyword, enabled));
     }
 
     @GetMapping("/{id}")
-    public ApiResponse<AgentView> getById(@PathVariable Long id) {
+    public ApiResponse<AgentView> getById(@PathVariable("id") Long id) {
         return ApiResponse.ok(agentAdminService.getById(id));
     }
 
@@ -50,7 +50,7 @@ public class AgentAdminController {
 
     @PutMapping("/{id}")
     public ApiResponse<AgentView> update(
-            @PathVariable Long id,
+            @PathVariable("id") Long id,
             @Valid @RequestBody SaveAgentRequest request
     ) {
         return ApiResponse.ok(agentAdminService.update(id, request));
@@ -58,7 +58,7 @@ public class AgentAdminController {
 
     @PutMapping("/{id}/mcp-bindings")
     public ApiResponse<AgentView> updateMcpBindings(
-            @PathVariable Long id,
+            @PathVariable("id") Long id,
             @RequestBody List<AgentMcpBindingItem> bindings
     ) {
         return ApiResponse.ok(agentAdminService.updateMcpBindings(id, bindings));
@@ -66,14 +66,14 @@ public class AgentAdminController {
 
     @PatchMapping("/{id}/enabled")
     public ApiResponse<AgentView> toggleEnabled(
-            @PathVariable Long id,
+            @PathVariable("id") Long id,
             @Valid @RequestBody ToggleEnabledRequest request
     ) {
         return ApiResponse.ok(agentAdminService.toggleEnabled(id, request.enabled()));
     }
 
     @DeleteMapping("/{id}")
-    public ApiResponse<Void> delete(@PathVariable Long id) {
+    public ApiResponse<Void> delete(@PathVariable("id") Long id) {
         agentAdminService.delete(id);
         return ApiResponse.ok();
     }

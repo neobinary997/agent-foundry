@@ -25,13 +25,13 @@ public class LoginLogAdminController {
 
     @GetMapping
     public ApiResponse<PageResult<LoginLogView>> list(
-            @RequestParam(required = false) Long userId,
-            @RequestParam(required = false) String username,
-            @RequestParam(required = false) String result,
-            @RequestParam(required = false) String from,
-            @RequestParam(required = false) String to,
-            @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "20") int pageSize) {
+            @RequestParam(name = "userId", required = false) Long userId,
+            @RequestParam(name = "username", required = false) String username,
+            @RequestParam(name = "result", required = false) String result,
+            @RequestParam(name = "from", required = false) String from,
+            @RequestParam(name = "to", required = false) String to,
+            @RequestParam(name = "page", defaultValue = "1") int page,
+            @RequestParam(name = "pageSize", defaultValue = "20") int pageSize) {
         return ApiResponse.ok(logs.list(userId, username, result, parseTime(from), parseTime(to), page, pageSize));
     }
 

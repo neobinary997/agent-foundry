@@ -34,15 +34,15 @@ public class ProviderAdminController {
 
     @GetMapping
     public ApiResponse<List<ProviderView>> list(
-            @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) String protocol,
-            @RequestParam(required = false) Boolean enabled
+            @RequestParam(name = "keyword", required = false) String keyword,
+            @RequestParam(name = "protocol", required = false) String protocol,
+            @RequestParam(name = "enabled", required = false) Boolean enabled
     ) {
         return ApiResponse.ok(providerAdminService.list(keyword, protocol, enabled));
     }
 
     @GetMapping("/{id}")
-    public ApiResponse<ProviderView> getById(@PathVariable Long id) {
+    public ApiResponse<ProviderView> getById(@PathVariable("id") Long id) {
         return ApiResponse.ok(providerAdminService.getById(id));
     }
 
@@ -53,7 +53,7 @@ public class ProviderAdminController {
 
     @PutMapping("/{id}")
     public ApiResponse<ProviderView> update(
-            @PathVariable Long id,
+            @PathVariable("id") Long id,
             @Valid @RequestBody UpdateProviderRequest request
     ) {
         return ApiResponse.ok(providerAdminService.update(id, request));
@@ -61,21 +61,21 @@ public class ProviderAdminController {
 
     @PatchMapping("/{id}/enabled")
     public ApiResponse<ProviderView> toggleEnabled(
-            @PathVariable Long id,
+            @PathVariable("id") Long id,
             @Valid @RequestBody ToggleEnabledRequest request
     ) {
         return ApiResponse.ok(providerAdminService.toggleEnabled(id, request.enabled()));
     }
 
     @DeleteMapping("/{id}")
-    public ApiResponse<Void> delete(@PathVariable Long id) {
+    public ApiResponse<Void> delete(@PathVariable("id") Long id) {
         providerAdminService.delete(id);
         return ApiResponse.ok();
     }
 
     @PostMapping("/{id}/test")
     public ApiResponse<ProviderTestResult> testConnectivity(
-            @PathVariable Long id,
+            @PathVariable("id") Long id,
             @RequestBody(required = false) TestProviderRequest request
     ) {
         return ApiResponse.ok(providerAdminService.testConnectivity(id, request));

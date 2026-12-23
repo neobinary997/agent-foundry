@@ -31,15 +31,15 @@ public class ModelAdminController {
 
     @GetMapping
     public ApiResponse<List<ModelView>> list(
-            @RequestParam(required = false) Long providerId,
-            @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) Boolean enabled
+            @RequestParam(name = "providerId", required = false) Long providerId,
+            @RequestParam(name = "keyword", required = false) String keyword,
+            @RequestParam(name = "enabled", required = false) Boolean enabled
     ) {
         return ApiResponse.ok(modelAdminService.list(providerId, keyword, enabled));
     }
 
     @GetMapping("/{id}")
-    public ApiResponse<ModelView> getById(@PathVariable Long id) {
+    public ApiResponse<ModelView> getById(@PathVariable("id") Long id) {
         return ApiResponse.ok(modelAdminService.getById(id));
     }
 
@@ -50,7 +50,7 @@ public class ModelAdminController {
 
     @PutMapping("/{id}")
     public ApiResponse<ModelView> update(
-            @PathVariable Long id,
+            @PathVariable("id") Long id,
             @Valid @RequestBody SaveModelRequest request
     ) {
         return ApiResponse.ok(modelAdminService.update(id, request));
@@ -58,14 +58,14 @@ public class ModelAdminController {
 
     @PatchMapping("/{id}/enabled")
     public ApiResponse<ModelView> toggleEnabled(
-            @PathVariable Long id,
+            @PathVariable("id") Long id,
             @Valid @RequestBody ToggleEnabledRequest request
     ) {
         return ApiResponse.ok(modelAdminService.toggleEnabled(id, request.enabled()));
     }
 
     @DeleteMapping("/{id}")
-    public ApiResponse<Void> delete(@PathVariable Long id) {
+    public ApiResponse<Void> delete(@PathVariable("id") Long id) {
         modelAdminService.delete(id);
         return ApiResponse.ok();
     }
