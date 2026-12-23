@@ -1,12 +1,15 @@
 import { useCallback, useState } from 'react'
 import { LockKeyhole, Wrench } from 'lucide-react'
 import { Identity, ManagementList } from '../components/management-list'
+import { McpConfigEditor } from '../components/mcp-config-editor'
+import { McpHeaderFields } from '../components/mcp-header-fields'
 import { McpToolsDrawer } from '../components/mcp-tools-drawer'
 import { FieldGroup, FormDrawer, SwitchField } from '../components/saas-ui/form-drawer'
 import { ListFilter } from '../components/saas-ui/list-controls'
 import { useCollection } from '../hooks/use-collection'
 import { useEditor } from '../hooks/use-editor'
 import { useListQuery } from '../hooks/use-list-query'
+import { changeConfig, changeForm, EMPTY_DRAFT, resolveAuthHeaders, type McpDraft } from '../utils/mcp-config'
 import {
   createMcpServer,
   deleteMcpServer,
@@ -22,63 +25,17 @@ const transports = [
   { value: 'SSE', label: 'HTTP + SSE' },
 ]
 
-type McpDraft = {
-  name: string
-  description: string
-  transportType: McpTransportType
-  endpointUrl: string
-  authHeadersJson: string
-  clearAuthHeaders: boolean
-  timeoutSeconds: string
-  enabled: boolean
-}
-
-const EMPTY_DRAFT: McpDraft = {
-  name: '',
-  description: '',
-  transportType: 'STREAMABLE_HTTP',
-  endpointUrl: '',
-  authHeadersJson: '',
-  clearAuthHeaders: false,
-  timeoutSeconds: '30',
-  enabled: true,
-}
-
 function toDraft(item: McpServerView): McpDraft {
   return {
+    ...EMPTY_DRAFT,
     name: item.name,
     description: item.description ?? '',
     transportType: item.transportType,
     endpointUrl: item.endpointUrl,
-    authHeadersJson: '',
-    clearAuthHeaders: false,
+    headerRows: item.authHeaderKeys.map((key, id) => ({ id, key, savedKey: key, value: '' })),
     timeoutSeconds: String(item.timeoutSeconds),
     enabled: item.enabled,
   }
-}
-
-function parseAuthHeadersInput(raw: string): Record<string, string> | null {
-  const trimmed = raw.trim()
-  if (!trimmed) return null
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(trimmed)
-  } catch {
-    throw new Error('认证请求头必须为合法 JSON 对象，例如 {"Authorization":"Bearer xxx"}')
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('认证请求头必须为键值对 JSON 对象')
-  }
-  const result: Record<string, string> = {}
-  for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-    if (typeof v !== 'string') {
-      throw new Error(`认证请求头 "${k}" 的值必须为字符串`)
-    }
-    if (k.trim()) {
-      result[k.trim()] = v
-    }
-  }
-  return result
 }
 
 function syncBadge(status: string) {
@@ -95,14 +52,32 @@ export function McpServersPage() {
     [keyword, transportType, enabled],
   ))
   const editor = useEditor(EMPTY_DRAFT, toDraft, data.reload)
-  const { draft, setDraft, editing } = editor
   const [toolsTarget, setToolsTarget] = useState<McpServerView | null>(null)
+  const { draft, editing } = editor
+  const { headers: authHeaders, headerChanges, error: headerError } = resolveAuthHeaders(draft, editing?.authHeaderKeys)
+  const blocked = Boolean(draft.configError || headerError)
+  const unreadable = editing?.hasAuthHeaders && !editing.authHeaderKeys.length
+  const count = draft.headerRows.filter(row => row.key.trim()).length
+  const headerSummary = draft.clearAuthHeaders ? '保存后清空'
+    : unreadable ? '无法读取' : headerError ? `请检查第 ${headerError.index + 1} 项`
+    : count ? `已配置 ${count} 项` : editing?.hasAuthHeaders ? '保存后清空' : '未配置'
+
+  function setDraft(next: McpDraft) {
+    editor.setError(null)
+    editor.setDraft(editing ? next : changeForm(next))
+  }
+
+  function setConfig(text: string) {
+    editor.setError(null)
+    editor.setDraft(changeConfig(draft, text))
+  }
 
   const latestToolsTarget = toolsTarget
     ? (data.rows.find((row) => row.id === toolsTarget.id) ?? toolsTarget)
     : null
 
   function save() {
+    if (blocked) return
     const name = draft.name.trim()
     const endpointUrl = draft.endpointUrl.trim()
     if (!name) return editor.setError('请填写 MCP 服务名称')
@@ -111,20 +86,14 @@ export function McpServersPage() {
     if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 3 || timeoutSeconds > 300) {
       return editor.setError('工具调用超时需在 3 ~ 300 秒之间')
     }
-    let authHeaders: Record<string, string> | null
-    try {
-      authHeaders = draft.clearAuthHeaders ? null : parseAuthHeadersInput(draft.authHeadersJson)
-    } catch (error) {
-      editor.setError(error instanceof Error ? error.message : '认证请求头格式不正确')
-      return
-    }
 
     const payload = {
       name,
       description: draft.description.trim() || null,
       transportType: draft.transportType,
       endpointUrl,
-      authHeaders: authHeaders ?? undefined,
+      authHeaders,
+      headerChanges,
       clearAuthHeaders: editing ? draft.clearAuthHeaders : undefined,
       timeoutSeconds,
       enabled: draft.enabled,
@@ -171,12 +140,12 @@ export function McpServersPage() {
           },
           {
             id: 'auth',
-            label: '认证头',
+            label: '请求头',
             width: '15%',
             cell: (item) => (
               <span className='af-credentials'>
                 <LockKeyhole size={13} aria-hidden='true' />
-                {item.hasAuthHeaders ? item.authHeaderKeys.join(', ') : '无认证头'}
+                {item.authHeaderKeys.join(', ') || (item.hasAuthHeaders ? '无法读取' : '无请求头')}
               </span>
             ),
           },
@@ -219,7 +188,17 @@ export function McpServersPage() {
         title={editing ? `编辑 MCP 服务 · ${editing.name}` : '新建 MCP 服务'}
         labels={{ cancel: '取消', save: editing ? '保存修改' : '创建服务', saving: '保存中...' }}
         onSave={save}
+        saveDisabled={blocked}
       >
+        {!editing && (
+          <McpConfigEditor
+            draft={draft}
+            headerError={headerError}
+            onChange={setConfig}
+            onFileError={(configError) => editor.setDraft({ ...draft, configError })}
+            onRestore={() => setDraft({ ...draft, configJson: '', configError: undefined })}
+          />
+        )}
         <FieldGroup title='基本信息'>
           <div className='su-field-pair'>
             <label>
@@ -264,7 +243,9 @@ export function McpServersPage() {
               value={draft.endpointUrl}
               onChange={(event) => setDraft({ ...draft, endpointUrl: event.target.value })}
             />
-            <small>支持包含路径前缀与查询参数的完整 http:// 或 https:// 端点地址。</small>
+            <small>{/[?&](key|token|api[_-]?key|access_token)=/i.test(draft.endpointUrl)
+              ? '注意：URL 中的密钥会明文保存并显示在列表中。'
+              : '支持包含路径前缀与查询参数的完整 http:// 或 https:// 端点地址。'}</small>
           </label>
           <label>
             <span>单次工具超时（秒） *</span>
@@ -279,26 +260,19 @@ export function McpServersPage() {
           </label>
         </FieldGroup>
 
-        <FieldGroup
-          title='认证请求头'
-          summary={editing?.hasAuthHeaders ? `已配置 (${editing.authHeaderKeys.join(', ')})` : '未配置'}
-        >
-          <label>
-            <span>请求头 JSON <small>选填，AES-GCM 加密存储</small></span>
-            <textarea
-              rows={3}
-              disabled={draft.clearAuthHeaders}
-              placeholder='{"Authorization": "Bearer your-token"}'
-              value={draft.authHeadersJson}
-              onChange={(event) => setDraft({ ...draft, authHeadersJson: event.target.value })}
-            />
-            {editing?.hasAuthHeaders && (
-              <small>留空则保持不变，输入新的 JSON 将覆盖已保存的认证请求头。</small>
-            )}
-          </label>
+        <FieldGroup title='请求头' summary={headerSummary}>
+          <McpHeaderFields
+            rows={draft.headerRows}
+            error={headerError}
+            disabled={draft.clearAuthHeaders || Boolean(unreadable)}
+            onChange={headerRows => setDraft({ ...draft, headerRows })}
+          />
+          <small>{unreadable ? '无法读取已保存的请求头，请检查加密配置。'
+            : editing?.hasAuthHeaders ? '已保存的值已隐藏，留空则保持不变。改名后需重新填写值。'
+            : editing ? '请求头将加密存储。' : '请求头将加密存储。新填的值会在顶部 JSON 中明文显示。'}</small>
           {editing?.hasAuthHeaders && (
             <SwitchField
-              label='清空已保存的认证请求头'
+              label='清空已保存的请求头'
               checked={draft.clearAuthHeaders}
               onChange={(clearAuthHeaders) => setDraft({ ...draft, clearAuthHeaders })}
             />

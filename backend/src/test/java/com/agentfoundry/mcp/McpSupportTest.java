@@ -40,6 +40,21 @@ class McpSupportTest {
     }
 
     @Test
+    void endpointTrimsPastedQueryParametersWithoutRewritingValues() {
+        var parsed = McpEndpointUriParser.parse(
+                " https://mcp.example.com/mcp?key= TEST_ONLY  & tenant =　a%20b+c==&flag&tenant=dev "
+        );
+        assertThat(parsed.endpointPath()).isEqualTo("/mcp?key=TEST_ONLY&tenant=a%20b+c==&flag&tenant=dev");
+
+        for (String invalid : List.of("https://bad host/mcp", "https://example.com/bad path",
+                "https://example.com/mcp?key=two words", "https://example.com/mcp?key= %ZZ")) {
+            assertThatThrownBy(() -> McpEndpointUriParser.parse(invalid))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("MCP Endpoint URL 格式非法");
+        }
+    }
+
+    @Test
     void toolNamespaceCodecAvoidsCollisionsAndEnforces64CharLimit() {
         String crmOrder = ToolNamespaceCodec.encode(1L, "search_order");
         String erpOrder = ToolNamespaceCodec.encode(2L, "search_order");
@@ -105,6 +120,7 @@ class McpSupportTest {
     void mcpClientManagerSyncsPaginatedToolsAndCallsToolOverStreamableHttp() throws Exception {
         List<String> observedAuthHeaders = new CopyOnWriteArrayList<>();
         List<String> observedMethods = new CopyOnWriteArrayList<>();
+        List<String> observedPaths = new CopyOnWriteArrayList<>();
 
         try (MockWebServer server = new MockWebServer()) {
             server.setDispatcher(new Dispatcher() {
@@ -116,6 +132,7 @@ class McpSupportTest {
                     if ("GET".equalsIgnoreCase(request.getMethod())) {
                         return new MockResponse().setResponseCode(405);
                     }
+                    observedPaths.add(request.getPath());
                     String auth = request.getHeader("Authorization");
                     if (auth != null) {
                         observedAuthHeaders.add(auth);
@@ -202,7 +219,7 @@ class McpSupportTest {
             });
 
             server.start();
-            String endpointUrl = server.url("/api/mcp?env=test").toString();
+            String endpointUrl = server.url("/api/mcp?env=test") + "&key= TEST_ONLY";
             AgentFoundryProperties props = new AgentFoundryProperties();
             McpClientManager manager = new McpClientManager(props, objectMapper);
             try {
@@ -231,6 +248,7 @@ class McpSupportTest {
                 assertThat(observedAuthHeaders).isNotEmpty()
                         .allMatch("Bearer secret-test-token"::equals);
                 assertThat(observedMethods).contains("initialize", "tools/list", "tools/call");
+                assertThat(observedPaths).containsOnly("/api/mcp?env=test&key=TEST_ONLY");
             } finally {
                 manager.destroy();
             }

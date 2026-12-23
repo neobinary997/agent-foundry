@@ -26,6 +26,9 @@ public record SaveMcpServerRequest(
 
         Boolean clearAuthHeaders,
 
+        // 仅用于编辑。未传的项保持不变，值为 null 的项删除。
+        Map<String, String> headerChanges,
+
         @Min(value = 3, message = "工具超时时间不能小于 3 秒")
         @Max(value = 300, message = "工具超时时间不能大于 300 秒")
         Integer timeoutSeconds,

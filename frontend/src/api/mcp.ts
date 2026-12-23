@@ -34,6 +34,7 @@ export type SaveMcpServerPayload = {
   endpointUrl: string
   authHeaders?: Record<string, string> | null
   clearAuthHeaders?: boolean
+  headerChanges?: Record<string, string | null>
   timeoutSeconds: number
   enabled: boolean
 }

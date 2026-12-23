@@ -10,14 +10,13 @@ public final class McpEndpointUriParser {
     private McpEndpointUriParser() {
     }
 
-    public static ParsedEndpoint parse(String rawUrl) {
+    public static URI validatedUri(String rawUrl) {
         if (rawUrl == null || rawUrl.isBlank()) {
             throw new IllegalArgumentException("MCP Endpoint URL 不能为空");
         }
-        String trimmed = rawUrl.trim();
         URI uri;
         try {
-            uri = URI.create(trimmed);
+            uri = URI.create(trimQueryParameters(rawUrl.strip()));
         } catch (IllegalArgumentException ex) {
             throw new IllegalArgumentException("MCP Endpoint URL 格式非法", ex);
         }
@@ -28,9 +27,31 @@ public final class McpEndpointUriParser {
                 || host == null || host.isBlank()) {
             throw new IllegalArgumentException("MCP Endpoint URL 必须为合法的 http:// 或 https:// 地址");
         }
+        return uri;
+    }
 
+    private static String trimQueryParameters(String url) {
+        int query = url.indexOf('?');
+        int fragment = url.indexOf('#');
+        if (query < 0 || (fragment >= 0 && fragment < query)) {
+            return url;
+        }
+        int end = fragment < 0 ? url.length() : fragment;
+        // 只按第一个等号分隔，保留签名中的等号、重复参数和原始编码。
+        String[] params = url.substring(query + 1, end).split("&", -1);
+        for (int i = 0; i < params.length; i++) {
+            String param = params[i];
+            int equals = param.indexOf('=');
+            params[i] = equals < 0 ? param.strip()
+                    : param.substring(0, equals).strip() + "=" + param.substring(equals + 1).strip();
+        }
+        return url.substring(0, query + 1) + String.join("&", params) + url.substring(end);
+    }
+
+    public static ParsedEndpoint parse(String rawUrl) {
+        URI uri = validatedUri(rawUrl);
         StringBuilder base = new StringBuilder();
-        base.append(scheme.toLowerCase()).append("://").append(host);
+        base.append(uri.getScheme().toLowerCase()).append("://").append(uri.getHost());
         if (uri.getPort() > 0) {
             base.append(':').append(uri.getPort());
         }

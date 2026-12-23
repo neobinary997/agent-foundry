@@ -3,12 +3,14 @@ package com.agentfoundry.admin.service;
 import com.agentfoundry.admin.dto.AgentMcpBindingItem;
 import com.agentfoundry.admin.dto.ProviderView;
 import com.agentfoundry.admin.dto.SaveAgentRequest;
+import com.agentfoundry.admin.dto.SaveMcpServerRequest;
 import com.agentfoundry.admin.dto.SaveModelRequest;
 import com.agentfoundry.admin.dto.UpdateProviderRequest;
 import com.agentfoundry.common.crypto.CryptoService;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
 import com.agentfoundry.gateway.LlmClientRegistry;
+import com.agentfoundry.mcp.McpClientManager;
 import com.agentfoundry.mcp.McpToolRouter;
 import com.agentfoundry.persistence.entity.AgentEntity;
 import com.agentfoundry.persistence.entity.AgentMcpBindingEntity;
@@ -35,10 +37,12 @@ import tools.jackson.databind.ObjectMapper;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -85,6 +89,85 @@ class AdminServiceTest {
                 mcpServerMapper,
                 new ObjectMapper(), channels, events
         );
+    }
+
+    @Test
+    void createAndUpdatePersistTrimmedMcpQueryValues() {
+        var service = new McpServerAdminService(mcpServerMapper, bindingMapper,
+                mock(McpClientManager.class), mock(McpToolRouter.class), cryptoService, new ObjectMapper());
+        var saved = new McpServerEntity();
+        saved.setId(1L);
+        when(mcpServerMapper.insert(any())).thenAnswer(call -> {
+            McpServerEntity row = call.getArgument(0);
+            row.setId(1L);
+            saved.setEndpointUrl(row.getEndpointUrl());
+            saved.setTimeoutSeconds(row.getTimeoutSeconds());
+            return 1;
+        });
+        when(mcpServerMapper.findById(1L)).thenReturn(saved);
+
+        var created = service.create(new SaveMcpServerRequest("maps", null, "STREAMABLE_HTTP",
+                "https://mcp.amap.com/mcp?key= TEST_ONLY", null, false, null, 30, true));
+        assertThat(created.endpointUrl()).isEqualTo("https://mcp.amap.com/mcp?key=TEST_ONLY");
+
+        service.update(1L, new SaveMcpServerRequest("maps", null, "SSE",
+                "https://example.com/sse?env=dev &key=  UPDATED", null, false, null, 30, true));
+        verify(mcpServerMapper).update(saved);
+        assertThat(saved.getEndpointUrl()).isEqualTo("https://example.com/sse?env=dev&key=UPDATED");
+    }
+
+    @Test
+    void mcpHeaderEditsPreserveUntouchedValuesAndReturnOnlyKeys() {
+        var mapper = new ObjectMapper();
+        var service = new McpServerAdminService(mcpServerMapper, bindingMapper,
+                mock(McpClientManager.class), mock(McpToolRouter.class), cryptoService, mapper);
+        var saved = new McpServerEntity();
+        saved.setId(1L);
+        var original = cryptoService.encrypt("""
+                {"Authorization":"saved-value","X-Old":"before","X-Remove":"remove-me"}
+                """);
+        saved.setAuthHeadersEncrypted(original);
+        when(mcpServerMapper.findById(1L)).thenReturn(saved);
+        var unchanged = service.update(1L, headerRequest(null, false, null));
+        assertThat(saved.getAuthHeadersEncrypted()).isEqualTo(original);
+        assertThat(unchanged.authHeaderKeys()).containsExactly("Authorization", "X-Old", "X-Remove");
+
+        var changes = mapper.readValue("""
+                {"name":"maps","transportType":"SSE","endpointUrl":"https://example.com/sse",
+                 "headerChanges":{"x-old":"updated-value","X-Remove":null,"X-New":"new-value"}}
+                """, SaveMcpServerRequest.class);
+        var view = service.update(1L, changes);
+        assertThat(view.authHeaderKeys()).containsExactlyInAnyOrder("Authorization", "x-old", "X-New");
+        assertThat(mapper.writeValueAsString(view)).doesNotContain("saved-value", "updated-value", "new-value");
+        assertThat(mapper.readTree(cryptoService.decrypt(saved.getAuthHeadersEncrypted())))
+                .isEqualTo(mapper.valueToTree(Map.of("Authorization", "saved-value", "x-old", "updated-value", "X-New", "new-value")));
+
+        service.update(1L, headerRequest(Map.of("X-Only", "replacement"), false, null));
+        assertThat(service.getById(1L).authHeaderKeys()).containsExactly("X-Only");
+        service.update(1L, headerRequest(null, false, java.util.Collections.singletonMap("X-Only", null)));
+        assertThat(saved.getAuthHeadersEncrypted()).isNull();
+        service.update(1L, headerRequest(null, false, Map.of("X-New", "added")));
+        assertThat(service.getById(1L).authHeaderKeys()).containsExactly("X-New");
+        assertThat(service.update(1L, headerRequest(null, true, null)).hasAuthHeaders()).isFalse();
+    }
+
+    @Test
+    void unreadableMcpHeadersCannotBeSilentlyOverwrittenByPartialEdits() {
+        var service = new McpServerAdminService(mcpServerMapper, bindingMapper,
+                mock(McpClientManager.class), mock(McpToolRouter.class), cryptoService, new ObjectMapper());
+        var saved = new McpServerEntity();
+        saved.setAuthHeadersEncrypted("invalid-ciphertext");
+        when(mcpServerMapper.findById(1L)).thenReturn(saved);
+        assertThat(service.getById(1L).hasAuthHeaders()).isTrue();
+        assertThat(service.getById(1L).authHeaderKeys()).isEmpty();
+        assertThatThrownBy(() -> service.update(1L, headerRequest(null, false, Map.of("X-New", "sample"))))
+                .isInstanceOf(BizException.class);
+        assertThat(saved.getAuthHeadersEncrypted()).isEqualTo("invalid-ciphertext");
+    }
+
+    private SaveMcpServerRequest headerRequest(Map<String, String> headers, boolean clear, Map<String, String> changes) {
+        return new SaveMcpServerRequest("maps", null, "SSE", "https://example.com/sse",
+                headers, clear, changes, 30, true);
     }
 
     @Test

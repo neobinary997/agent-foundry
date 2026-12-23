@@ -25,6 +25,7 @@ import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 
 @Service
 public class McpServerAdminService {
@@ -74,6 +75,9 @@ public class McpServerAdminService {
 
     @Transactional
     public McpServerView create(SaveMcpServerRequest req) {
+        if (req.headerChanges() != null) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "新建 MCP 服务时请提供完整请求头");
+        }
         String name = req.name().trim();
         McpTransportType transportType = parseTransportType(req.transportType());
         String endpointUrl = validateEndpointUrl(req.endpointUrl());
@@ -113,7 +117,12 @@ public class McpServerAdminService {
         existing.setTransportType(transportType.name());
         existing.setEndpointUrl(endpointUrl);
 
-        if (Boolean.TRUE.equals(req.clearAuthHeaders())) {
+        if (req.headerChanges() != null && !req.headerChanges().isEmpty()) {
+            if (Boolean.TRUE.equals(req.clearAuthHeaders()) || req.authHeaders() != null) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "请求头不能同时按项修改和整体替换或清空");
+            }
+            existing.setAuthHeadersEncrypted(applyHeaderChanges(existing.getAuthHeadersEncrypted(), req.headerChanges()));
+        } else if (Boolean.TRUE.equals(req.clearAuthHeaders())) {
             existing.setAuthHeadersEncrypted(null);
         } else if (req.authHeaders() != null && !req.authHeaders().isEmpty()) {
             existing.setAuthHeadersEncrypted(encryptAuthHeaders(req.authHeaders()));
@@ -191,7 +200,7 @@ public class McpServerAdminService {
                 entity.getDescription(),
                 entity.getTransportType(),
                 entity.getEndpointUrl(),
-                !headerKeys.isEmpty(),
+                entity.getAuthHeadersEncrypted() != null && !entity.getAuthHeadersEncrypted().isBlank(),
                 headerKeys,
                 entity.getTimeoutSeconds() != null ? entity.getTimeoutSeconds() : DEFAULT_TIMEOUT_SECONDS,
                 entity.getSyncStatus() != null ? entity.getSyncStatus() : SYNC_PENDING,
@@ -223,8 +232,7 @@ public class McpServerAdminService {
 
     private String validateEndpointUrl(String raw) {
         try {
-            McpEndpointUriParser.parse(raw);
-            return raw.trim();
+            return McpEndpointUriParser.validatedUri(raw).toString();
         } catch (IllegalArgumentException ex) {
             throw new BizException(ErrorCode.BAD_REQUEST, ex.getMessage());
         }
@@ -246,16 +254,40 @@ public class McpServerAdminService {
         return cryptoService.encrypt(objectMapper.writeValueAsString(cleaned));
     }
 
-    private List<String> extractHeaderKeys(String encrypted) {
+    private String applyHeaderChanges(String encrypted, Map<String, String> changes) {
+        var headers = decryptHeaders(encrypted);
+        var seen = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for (var entry : changes.entrySet()) {
+            String key = entry.getKey().trim();
+            String value = entry.getValue();
+            if (key.isEmpty() || !seen.add(key) || (value != null && value.isBlank())) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "请求头名称重复或请求头未填写完整");
+            }
+            headers.keySet().removeIf(key::equalsIgnoreCase);
+            if (value != null) {
+                headers.put(key, value);
+            }
+        }
+        return encryptAuthHeaders(headers);
+    }
+
+    private LinkedHashMap<String, String> decryptHeaders(String encrypted) {
         if (encrypted == null || encrypted.isBlank()) {
-            return List.of();
+            return new LinkedHashMap<>();
         }
         try {
-            String json = cryptoService.decrypt(encrypted);
-            Map<String, String> map = objectMapper.readValue(json, new TypeReference<>() {});
-            return map == null ? List.of() : List.copyOf(map.keySet());
+            return objectMapper.readValue(cryptoService.decrypt(encrypted), new TypeReference<>() {});
         } catch (RuntimeException ex) {
-            return List.of("已配置");
+            throw new BizException(ErrorCode.CONFIGURATION_ERROR, "无法读取已保存的请求头，请检查加密配置");
+        }
+    }
+
+    private List<String> extractHeaderKeys(String encrypted) {
+        try {
+            return List.copyOf(decryptHeaders(encrypted).keySet());
+        } catch (BizException ex) {
+            // 保留已配置状态，避免将错误提示当作可编辑的请求头名称。
+            return List.of();
         }
     }
 
