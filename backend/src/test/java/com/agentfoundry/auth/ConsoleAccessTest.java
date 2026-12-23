@@ -138,6 +138,29 @@ class ConsoleAccessTest {
     }
 
     @Test
+    void displayNameChangesAreVisibleWhenRestoringIdentity() throws Exception {
+        var root = new SysUserEntity();
+        root.setUsername("profile-test");
+        root.setDisplayName("原名称");
+        root.setRole("SUPER_ADMIN");
+        root.setEnabled(true);
+        root.setMustChangePassword(false);
+        root.setPasswordHash(passwords.encode("profile test placeholder"));
+        users.insert(root);
+        var client = new MockHttpSession();
+        mvc.perform(write(client, post("/api/auth/login"))
+                        .content("{\"username\":\"profile-test\",\"password\":\"profile test placeholder\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(write(client, put("/api/admin/users/" + root.getId()))
+                        .content("{\"displayName\":\"新名称\",\"role\":\"SUPER_ADMIN\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/auth/me").session(client)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.displayName").value("新名称"))
+                .andExpect(jsonPath("$.data.role").value("SUPER_ADMIN"))
+                .andExpect(jsonPath("$.data.mustChangePassword").value(false));
+    }
+
+    @Test
     void accountChangesRevokeOldSessionsAndKeepASuperAdmin() throws Exception {
         var root = new SysUserEntity();
         root.setUsername("root");

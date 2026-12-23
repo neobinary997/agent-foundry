@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router'
-import { Bot, ChevronDown, Cpu, History, LogOut, MessagesSquare, MessageSquareCode, Moon, KeyRound, Server, Sun, Wrench } from 'lucide-react'
+import { Bot, ChevronDown, Cpu, History, LogOut, MessagesSquare, MessageSquareCode, Moon, KeyRound, ScrollText, Server, Sun, Users, Wrench } from 'lucide-react'
 import { AppShell } from '../components/saas-ui/app-shell'
 import { logout } from '../api/auth'
 import { useAuth } from '../hooks/use-auth'
@@ -17,6 +17,11 @@ const CONFIG_NAV_ITEMS = [
 const RUNTIME_NAV_ITEMS = [
   { to: '/playground', label: 'Playground', icon: MessageSquareCode },
   { to: '/runs', label: '运行记录', icon: History },
+] as const
+
+const ADMIN_NAV_ITEMS = [
+  { to: '/users', label: '用户管理', icon: Users },
+  { to: '/login-logs', label: '登录日志', icon: ScrollText },
 ] as const
 
 export function ConsoleLayout() {
@@ -77,19 +82,20 @@ export function ConsoleLayout() {
       }
       navigation={
         <>
-          <div className='su-nav-label'>配置管理</div>
-          {CONFIG_NAV_ITEMS.map(({ to, label, icon: Icon }) => (
-            <NavLink key={to} to={to} aria-label={label} data-tooltip={label}>
-              <Icon size={16} aria-hidden='true' />
-              <span data-nav-label=''>{label}</span>
-            </NavLink>
-          ))}
-          <div className='su-nav-label'>调试与观测</div>
-          {RUNTIME_NAV_ITEMS.map(({ to, label, icon: Icon }) => (
-            <NavLink key={to} to={to} aria-label={label} data-tooltip={label}>
-              <Icon size={16} aria-hidden='true' />
-              <span data-nav-label=''>{label}</span>
-            </NavLink>
+          {[
+            { title: '配置管理', items: CONFIG_NAV_ITEMS },
+            { title: '调试与观测', items: RUNTIME_NAV_ITEMS },
+            ...(user?.role === 'SUPER_ADMIN' ? [{ title: '系统管理', items: ADMIN_NAV_ITEMS }] : []),
+          ].map(({ title, items }) => (
+            <div key={title}>
+              <div className='su-nav-label'>{title}</div>
+              {items.map(({ to, label, icon: Icon }) => (
+                <NavLink key={to} to={to} aria-label={label} data-tooltip={label}>
+                  <Icon size={16} aria-hidden='true' />
+                  <span data-nav-label=''>{label}</span>
+                </NavLink>
+              ))}
+            </div>
           ))}
         </>
       }

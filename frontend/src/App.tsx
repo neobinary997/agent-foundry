@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { createBrowserRouter, Navigate, RouterProvider, useLocation } from 'react-router'
+import { createBrowserRouter, Navigate, Outlet, RouterProvider, useLocation } from 'react-router'
 import { useAuth } from './hooks/use-auth'
 import { restoreIdentity } from './api/auth'
 import { safeReturnPath, watchAuthChanges } from './utils/auth'
@@ -14,6 +14,13 @@ import { AgentsPage } from './pages/AgentsPage'
 import { PlaygroundPage } from './pages/PlaygroundPage'
 import { ChannelsPage } from './pages/ChannelsPage'
 import { RunsPage } from './pages/RunsPage'
+import { UsersPage } from './pages/UsersPage'
+import { LoginLogsPage } from './pages/LoginLogsPage'
+
+function SuperAdminRoute() {
+  const { user } = useAuth()
+  return user?.role === 'SUPER_ADMIN' ? <Outlet /> : <Navigate to='/providers' replace />
+}
 
 function ProtectedConsole() {
   const { user } = useAuth()
@@ -54,6 +61,13 @@ const router = createBrowserRouter([
       { path: 'agents', Component: AgentsPage },
       { path: 'playground', Component: PlaygroundPage },
       { path: 'runs', Component: RunsPage },
+      {
+        Component: SuperAdminRoute,
+        children: [
+          { path: 'users', Component: UsersPage },
+          { path: 'login-logs', Component: LoginLogsPage },
+        ],
+      },
       { path: '*', element: <Navigate to='/providers' replace /> },
     ],
   },

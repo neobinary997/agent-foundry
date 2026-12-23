@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import { createServer } from 'vite'
 
-const server = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true, include: [] }, server: { middlewareMode: true }, appType: 'custom' })
+const server = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true, include: [] }, server: { middlewareMode: true, ws: false }, appType: 'custom' })
 after(() => server.close())
 const client = await server.ssrLoadModule('/src/api/client.ts')
 const auth = await server.ssrLoadModule('/src/api/auth.ts')
@@ -31,6 +31,8 @@ async function withFetch(handler, run) {
 
 test('return paths are limited to known internal pages', () => {
   assert.equal(store.safeReturnPath('/playground?agentId=2#reply'), '/playground?agentId=2#reply')
+  assert.equal(store.safeReturnPath('/users'), '/users')
+  assert.equal(store.safeReturnPath('/login-logs?page=2'), '/login-logs?page=2')
   for (const path of ['//evil.example', '/\\evil.example', 'https://evil.example', '/login', '/unknown', null]) {
     assert.equal(store.safeReturnPath(path), '/providers')
   }

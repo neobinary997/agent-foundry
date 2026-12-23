@@ -13,8 +13,9 @@ server:
 logging:
   level:
     com.lark.oapi: OFF
-    # 禁止 MyBatis 调试输出账号查询结果及写入的密码哈希。
+    # 禁止 MyBatis 调试输出密码哈希和认证事件的绑定参数。
     com.agentfoundry.persistence.mapper.SysUserMapper: OFF
+    com.agentfoundry.persistence.mapper.SysLoginLogMapper: OFF
 
 spring:
   application:

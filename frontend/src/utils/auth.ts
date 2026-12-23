@@ -91,7 +91,7 @@ export function safeReturnPath(value: unknown): string {
       /[\\\u0000-\u001f]/.test(value)) return '/providers'
   try {
     const url = new URL(value, 'https://console.invalid')
-    const routes = ['/providers', '/models', '/mcp-servers', '/channels', '/agents', '/playground', '/runs']
+    const routes = ['/providers', '/models', '/mcp-servers', '/channels', '/agents', '/playground', '/runs', '/users', '/login-logs']
     if (url.origin !== 'https://console.invalid' || !routes.includes(url.pathname)) return '/providers'
     return url.pathname + url.search + url.hash
   } catch {

@@ -109,6 +109,7 @@ class AuthControllerTest {
         user.setMustChangePassword(false);
         user.setPasswordHash(passwords.encode("sample input for tests"));
         when(users.findByUsernameForUpdate("sample")).thenReturn(user);
+        when(users.findById(7L)).thenReturn(user);
         when(users.findByIdForUpdate(7L)).thenReturn(user);
         when(users.updateLoginState(any())).thenReturn(1);
         when(users.updatePassword(any())).thenReturn(1);

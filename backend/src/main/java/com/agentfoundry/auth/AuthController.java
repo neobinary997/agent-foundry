@@ -62,7 +62,7 @@ public class AuthController {
 
     @GetMapping("/me")
     public ApiResponse<CurrentUser> me(@AuthenticationPrincipal CurrentUser user) {
-        return ApiResponse.ok(user);
+        return ApiResponse.ok(accounts.currentProfile(user));
     }
 
     @PostMapping("/logout")

@@ -77,6 +77,16 @@ public class AccountAuthentication {
                 user.getDisplayName(), user.getRole(), Boolean.TRUE.equals(user.getMustChangePassword())), null, 0);
     }
 
+    public CurrentUser currentProfile(CurrentUser user) {
+        var profile = users.findById(user.id());
+        if (profile == null || !Boolean.TRUE.equals(profile.getEnabled())) {
+            throw new BizException(ErrorCode.UNAUTHENTICATED, "请重新登录");
+        }
+        // 改名不撤销登录，恢复身份时只刷新显示名，授权仍以当前会话为准。
+        return new CurrentUser(user.id(), user.username(), profile.getDisplayName(),
+                user.role(), user.mustChangePassword());
+    }
+
     @Transactional
     public void changePassword(long userId, String currentPassword, String newPassword) {
         if (currentPassword == null || currentPassword.isEmpty() || newPassword == null || newPassword.isEmpty()) {

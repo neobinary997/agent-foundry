@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
-type FilterKey = 'protocol' | 'providerId' | 'transportType' | 'enabled'
+type FilterKey = 'protocol' | 'providerId' | 'transportType' | 'enabled' | 'role'
 
 export const PAGE_SIZES = [10, 20, 50, 100]
 
@@ -14,8 +14,10 @@ export function useListQuery(extra?: Exclude<FilterKey, 'enabled'>) {
   const protocol = params.get('protocol') ?? ''
   const providerId = params.get('providerId') ?? ''
   const transportType = params.get('transportType') ?? ''
+  const role = params.get('role')
   const filters = {
     keyword,
+    role: extra === 'role' && (role === 'ADMIN' || role === 'SUPER_ADMIN') ? role : '',
     enabled: ['true', 'false'].includes(enabled) ? enabled : '',
     protocol: extra === 'protocol' && ['OPENAI', 'ANTHROPIC'].includes(protocol) ? protocol : '',
     providerId: extra === 'providerId' && /^[1-9]\d*$/.test(providerId)
@@ -52,7 +54,7 @@ export function useListQuery(extra?: Exclude<FilterKey, 'enabled'>) {
     setFilter: (key: FilterKey, value: string) => apply({ [key]: value, keyword: search.trim() }),
     clear: () => {
       setSearch('')
-      apply({ keyword: '', enabled: '', providerId: '', protocol: '', transportType: '' })
+      apply({ keyword: '', enabled: '', providerId: '', protocol: '', transportType: '', role: '' })
     },
     page: Number.isSafeInteger(page) && page > 0 ? page : 1,
     pageSize: PAGE_SIZES.includes(size) ? size : 20,

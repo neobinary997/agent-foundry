@@ -1,0 +1,49 @@
+.login-log-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.625rem;
+  flex: none;
+}
+
+.login-log-filters label {
+  display: grid;
+  gap: 0.25rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+
+.login-log-filters input {
+  width: 10rem;
+  font-size: 0.8125rem;
+}
+
+.login-log-filters input[type='datetime-local'] {
+  width: 13rem;
+}
+
+.login-log-result {
+  display: flex;
+  align-items: center;
+  min-height: var(--su-control);
+}
+
+.login-log-table {
+  min-width: 44rem;
+}
+
+.login-log-table th:first-child { width: 23%; }
+.login-log-table th:nth-child(2) { width: 22%; }
+.login-log-table th:nth-child(3) { width: 20%; }
+.login-log-table th:nth-child(4) { width: 9%; }
+
+@container (width < 40rem) {
+  .login-log-filters { gap: 0.5rem; }
+  .login-log-filters label { flex: 1 1 45%; min-width: 0; }
+  .login-log-filters input { width: 100%; }
+  .login-log-filters label:has(input[type='datetime-local']) { flex-basis: 100%; }
+  .login-log-filters input[type='datetime-local'] { width: 100%; }
+  .login-log-result { order: 1; }
+  .login-log-result .su-filter { max-width: none; }
+  .login-log-filters > button { order: 2; }
+}

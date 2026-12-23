@@ -14,7 +14,8 @@ export type Column<T> = {
 
 type ListProps<T> = SectionProps & {
   query: ListQuery
-  data: Collection<T>
+  data: Pick<Collection<T>, 'rows' | 'loading' | 'error'>
+  serverTotal?: number
   columns: Column<T>[]
   searchLabel: string
   filters?: ReactNode
@@ -25,7 +26,7 @@ type ListProps<T> = SectionProps & {
 }
 
 export function DataListPage<T extends { id: number; enabled: boolean }>({
-  query, data, columns, filters, searchLabel, onRefresh, refreshing, empty, failure, ...page
+  query, data, columns, filters, searchLabel, onRefresh, refreshing, empty, failure, serverTotal, ...page
 }: ListProps<T>) {
   const results = useRef<HTMLDivElement>(null)
   const [compact, setCompact] = useState(false)
@@ -33,12 +34,13 @@ export function DataListPage<T extends { id: number; enabled: boolean }>({
   const optional = columns.filter((col) => !col.mobile)
   const visible = columns.filter((col) => !hidden.includes(col.id))
   const { rows, loading, error } = data
-  const pages = Math.max(1, Math.ceil(rows.length / query.pageSize))
+  const total = serverTotal ?? rows.length
+  const pages = Math.max(1, Math.ceil(total / query.pageSize))
   const current = Math.min(query.page, pages)
   const offset = (current - 1) * query.pageSize
-  const items = rows.slice(offset, offset + query.pageSize)
+  const items = serverTotal === undefined ? rows.slice(offset, offset + query.pageSize) : rows
   const showError = !!failure && !items.length
-  const { keyword, protocol, enabled, providerId } = query.filters
+  const { keyword, protocol, enabled, providerId, role } = query.filters
 
   useEffect(() => {
     const node = results.current
@@ -57,7 +59,7 @@ export function DataListPage<T extends { id: number; enabled: boolean }>({
 
   useEffect(() => {
     results.current?.scrollTo(0, 0)
-  }, [current, query.pageSize, keyword, protocol, enabled, providerId])
+  }, [current, query.pageSize, keyword, protocol, enabled, providerId, role])
 
   let content: ReactNode
   if (loading && !rows.length) {
@@ -110,7 +112,7 @@ export function DataListPage<T extends { id: number; enabled: boolean }>({
 
   return (
     <SectionPage {...page} innerScroll footer={
-      <Pagination query={query} total={rows.length} page={current} pages={pages} />
+      <Pagination query={query} total={total} page={current} pages={pages} />
     }>
       <ListToolbar query={query} searchLabel={searchLabel} filters={filters}
         refresh={onRefresh} busy={refreshing} columns={optional} hidden={hidden}
