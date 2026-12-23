@@ -34,6 +34,28 @@
         WHERE id = #{id}
     </select>
 
+    <select id="findByUsernameForUpdate" resultMap="SysUserResultMap">
+        SELECT <include refid="SelectColumns"/>
+        FROM sys_user WHERE username = #{username} FOR UPDATE
+    </select>
+
+    <select id="findByIdForUpdate" resultMap="SysUserResultMap">
+        SELECT <include refid="SelectColumns"/>
+        FROM sys_user WHERE id = #{id} FOR UPDATE
+    </select>
+
+    <update id="updateLoginState">
+        UPDATE sys_user SET failed_login_count = #{failedLoginCount},
+        locked_until = #{lockedUntil}, last_login_at = #{lastLoginAt}
+        WHERE id = #{id}
+    </update>
+
+    <update id="updatePassword">
+        UPDATE sys_user SET password_hash = #{passwordHash}, must_change_password = #{mustChangePassword},
+        failed_login_count = #{failedLoginCount}, locked_until = #{lockedUntil}
+        WHERE id = #{id}
+    </update>
+
     <select id="findFirstIdForUpdate" resultType="long">
         SELECT id FROM sys_user ORDER BY id LIMIT 1 FOR UPDATE
     </select>

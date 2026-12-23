@@ -1,5 +1,12 @@
 server:
   port: 8080
+  servlet:
+    session:
+      tracking-modes: cookie
+      persistent: false
+      cookie:
+        http-only: true
+        same-site: lax
 
 # SDK 调试日志可能包含签名连接地址和请求内容。
 logging:
@@ -31,6 +38,9 @@ mybatis:
     map-underscore-to-camel-case: true
 
 agentfoundry:
+  auth:
+    idle-timeout: ${AGENTFOUNDRY_AUTH_IDLE_TIMEOUT:2h}
+    max-lifetime: ${AGENTFOUNDRY_AUTH_MAX_LIFETIME:24h}
   crypto:
     master-key: ${AGENTFOUNDRY_CRYPTO_KEY:}
   http:

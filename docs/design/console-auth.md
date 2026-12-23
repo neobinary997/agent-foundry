@@ -90,7 +90,7 @@
 | `LOGIN` | `LOCKED` | `LIMIT_REACHED`（首次触发）或 `RATE_LIMITED`（限制期内） |
 | `LOGOUT` | `SUCCESS` | `null`，仅主动退出 |
 
-一次操作只产生一条事件，触发限制时不重复记录失败。日志独立提交，认证回滚不撤销失败事件。日志写入失败时按请求 ID 告警，不改变认证结果。详细原因仅对获授权的日志查询可见。
+[认证事件发布器](../../backend/src/main/java/com/agentfoundry/auth/LoginEvents.java)在登录会话建立、主动退出或失败判定所在事务结束后发布 [LoginEvent](../../backend/src/main/java/com/agentfoundry/auth/LoginEvent.java)。一次操作只产生一条事件，触发限制时不重复记录失败。日志独立提交，认证回滚不撤销失败事件。日志写入失败时按请求 ID 告警，不改变认证结果。详细原因仅对获授权的日志查询可见。
 
 密码、哈希、初始化凭据、Cookie、会话标识、CSRF 值和原始异常不得进入日志、运行记录或错误响应。仅由专用端点发送 CSRF 信息，Session Cookie 仅通过响应头设置。禁止记录认证请求体、敏感请求头和 SQL 绑定值。用户视图不返回任何密码字段。
 
@@ -100,8 +100,8 @@
 | --- | --- |
 | #256 | 就绪探针和健康检查调用方 |
 | #257 | 建立 `SysUserMapper` 与 XML，负责账号规范化、按账号和 ID 查询、插入、初始化与 BCrypt 校验 |
-| #258 | 登录、本人身份、退出、改密、事件发布和 Session 撤销。扩展同一 Mapper 维护失败次数、锁定、最近登录时间和本人密码 |
-| #259 | CSRF 接口、安全过滤链、统一身份读取和错误响应，覆盖普通 API 和 SSE |
+| #258 | 登录、本人身份、退出、改密、事件发布和 Session 撤销。扩展同一 Mapper 维护失败次数、锁定、最近登录时间和本人密码。随登录接入基础过滤链和 CSRF 接口 |
+| #259 | 完善安全过滤链、角色矩阵、统一身份读取和错误响应，验证 CSRF、Cookie、代理与异步派发，覆盖普通 API 和 SSE |
 | #260 | 用户管理接口，复用账号插入和撤销能力，扩展 `SysUserMapper` 的分页、管理员保护、编辑、启停与重置 |
 | #261 | 消费登录事件，负责 `SysLoginLogMapper` 与 XML、日志写入和分页接口 |
 | #262 | 扩展 `ChatSessionMapper`、`AgentRunMapper`、`ChatMessageMapper` 与 XML，落实[私有会话与运行访问](../business-rules.md#playground-归属) |
