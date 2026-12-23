@@ -19,6 +19,8 @@ import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.WebApplicationContext;
@@ -46,7 +48,7 @@ class AuthControllerTest {
     @EnableWebMvc
     @EnableWebSecurity
     @Import({AuthSecurityConfig.class, AuthController.class, AccountAuthentication.class, PasswordCodec.class,
-            GlobalExceptionHandler.class, ExampleApi.class})
+            LoginEvents.class, GlobalExceptionHandler.class, ExampleApi.class})
     static class Config {
         @Bean @Primary Clock testClock() { return mock(Clock.class); }
         @Bean SysUserMapper users() { return mock(SysUserMapper.class); }
@@ -120,6 +122,41 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.data.id").value(7));
         assertThat(config.events).extracting(LoginEvent::eventType).containsExactly("LOGIN", "LOGIN", "LOGOUT");
         assertThat(config.events.toString()).doesNotContain("sample input for tests", oldToken, user.getPasswordHash());
+    }
+
+    @Test
+    void aSecondLoginThatEnteredAnonymouslyCannotReplaceAnAlreadyEstablishedSession() throws Exception {
+        var session = login();
+        var staleRequest = new MockHttpServletRequest();
+        staleRequest.setSession(session);
+        var controller = context.getBean(AuthController.class);
+        try {
+            assertThatThrownBy(() -> controller.login(new AuthController.LoginRequest("sample", "sample input for tests"),
+                    null, staleRequest, new MockHttpServletResponse()))
+                    .isInstanceOfSatisfying(BizException.class,
+                            ex -> assertThat(ex.errorCode().name()).isEqualTo("ALREADY_AUTHENTICATED"));
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+        assertThat(config.events).hasSize(1);
+    }
+
+    @Test
+    void publishesOneFailureEvenWhenTheLoginStateUpdateRollsBack() throws Exception {
+        var client = new MockHttpSession();
+        String token = csrf(client);
+        when(users.updateLoginState(any())).thenReturn(0);
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            write(client, "/login", token, LOGIN.replace("sample input", "wrong input"))
+                    .andExpect(status().isInternalServerError());
+            assertThat(config.events).isEmpty();
+            TransactionSynchronizationManager.getSynchronizations().forEach(
+                    sync -> sync.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK));
+            assertThat(config.events).extracting(LoginEvent::reasonCode).containsExactly("BAD_CREDENTIALS");
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     @Test

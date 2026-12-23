@@ -24,18 +24,20 @@ public class AccountAuthentication {
     private final SysUserMapper users;
     private final PasswordCodec passwords;
     private final Clock clock;
+    private final LoginEvents events;
     private final String dummyHash;
     private final LinkedHashMap<String, UnknownAttempts> unknown = new LinkedHashMap<>();
 
-    public AccountAuthentication(SysUserMapper users, PasswordCodec passwords, Clock clock) {
+    public AccountAuthentication(SysUserMapper users, PasswordCodec passwords, Clock clock, LoginEvents events) {
         this.users = users;
         this.passwords = passwords;
         this.clock = clock;
+        this.events = events;
         this.dummyHash = passwords.encode(UUID.randomUUID().toString());
     }
 
     @Transactional
-    public LoginAttempt login(String username, String password) {
+    public LoginAttempt login(String username, String password, String sourceIp) {
         String normalized;
         try {
             normalized = UsernamePolicy.normalize(username);
@@ -49,22 +51,23 @@ public class AccountAuthentication {
         boolean matches = passwords.matches(password, user == null ? dummyHash : user.getPasswordHash());
         LocalDateTime now = now();
         if (user == null) {
-            return unknownAttempt(normalized, now);
+            return events.failure(unknownAttempt(normalized, now), sourceIp);
         }
         LocalDateTime until = user.getLockedUntil();
         if (until != null && until.isAfter(now)) {
-            return locked(user.getId(), normalized, "RATE_LIMITED", now, until);
+            return events.failure(locked(user.getId(), normalized, "RATE_LIMITED", now, until), sourceIp);
         }
         if (!Boolean.TRUE.equals(user.getEnabled()) || !matches) {
             int failures = until == null ? user.getFailedLoginCount() + 1 : 1;
             user.setFailedLoginCount(failures);
             user.setLockedUntil(failures >= LIMIT ? now.plus(LOCK_TIME) : null);
+            LoginAttempt attempt = failures >= LIMIT
+                    ? locked(user.getId(), normalized, "LIMIT_REACHED", now, user.getLockedUntil())
+                    : new LoginAttempt(user.getId(), normalized, null,
+                            Boolean.TRUE.equals(user.getEnabled()) ? "BAD_CREDENTIALS" : "DISABLED", 0);
+            events.failure(attempt, sourceIp);
             requireUpdate(users.updateLoginState(user));
-            if (failures >= LIMIT) {
-                return locked(user.getId(), normalized, "LIMIT_REACHED", now, user.getLockedUntil());
-            }
-            return new LoginAttempt(user.getId(), normalized, null,
-                    Boolean.TRUE.equals(user.getEnabled()) ? "BAD_CREDENTIALS" : "DISABLED", 0);
+            return attempt;
         }
         user.setFailedLoginCount(0);
         user.setLockedUntil(null);
@@ -109,10 +112,7 @@ public class AccountAuthentication {
             return locked(null, username, "RATE_LIMITED", now, previous.expiresAt());
         }
         int count = previous == null ? 1 : previous.count() + 1;
-        LocalDateTime expires = previous == null ? now.plus(LOCK_TIME) : previous.expiresAt();
-        if (count >= LIMIT) {
-            expires = now.plus(LOCK_TIME);
-        }
+        LocalDateTime expires = now.plus(LOCK_TIME);
         if (previous == null && unknown.size() >= MAX_UNKNOWN_USERS) {
             unknown.pollFirstEntry();
         }

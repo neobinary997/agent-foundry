@@ -48,27 +48,27 @@ class AccountAuthenticationTest {
         when(users.findByIdForUpdate(1L)).thenReturn(user);
         when(users.updateLoginState(any())).thenReturn(1);
         when(users.updatePassword(any())).thenReturn(1);
-        authentication = new AccountAuthentication(users, passwords, clock);
+        authentication = new AccountAuthentication(users, passwords, clock, new LoginEvents(event -> {}, clock));
     }
 
     @Test
     void locksAtFiveWithoutExtensionAndResetsAtExpiry() {
         for (int i = 0; i < 4; i++) {
-            assertThat(authentication.login(" ALICE ", "wrong").reasonCode()).isEqualTo("BAD_CREDENTIALS");
+            assertThat(authentication.login(" ALICE ", "wrong", "127.0.0.1").reasonCode()).isEqualTo("BAD_CREDENTIALS");
         }
-        LoginAttempt limit = authentication.login("alice", "wrong");
+        LoginAttempt limit = authentication.login("alice", "wrong", "127.0.0.1");
         assertThat(limit.reasonCode()).isEqualTo("LIMIT_REACHED");
         assertThat(limit.retryAfterSeconds()).isEqualTo(900);
         LocalDateTime until = user.getLockedUntil();
         clock.advanceMillis(1500);
-        LoginAttempt limited = authentication.login("alice", "correct");
+        LoginAttempt limited = authentication.login("alice", "correct", "127.0.0.1");
         assertThat(limited.reasonCode()).isEqualTo("RATE_LIMITED");
         assertThat(limited.retryAfterSeconds()).isEqualTo(899);
         assertThat(user.getLockedUntil()).isEqualTo(until);
         clock.advanceMillis(898500);
-        assertThat(authentication.login("alice", "wrong").reasonCode()).isEqualTo("BAD_CREDENTIALS");
+        assertThat(authentication.login("alice", "wrong", "127.0.0.1").reasonCode()).isEqualTo("BAD_CREDENTIALS");
         assertThat(user.getFailedLoginCount()).isEqualTo(1);
-        LoginAttempt success = authentication.login("alice", "correct");
+        LoginAttempt success = authentication.login("alice", "correct", "127.0.0.1");
         assertThat(success.user()).isEqualTo(new CurrentUser(1, "alice", "Alice", "ADMIN", true));
         assertThat(success.reasonCode()).isNull();
         assertThat(user.getFailedLoginCount()).isZero();
@@ -80,16 +80,27 @@ class AccountAuthenticationTest {
     void unknownAndDisabledHaveSameThresholdAndPerformHashCheck() {
         user.setEnabled(false);
         for (int i = 0; i < 4; i++) {
-            assertThat(authentication.login("missing", "wrong").reasonCode()).isEqualTo("UNKNOWN_USER");
-            assertThat(authentication.login("alice", "correct").reasonCode()).isEqualTo("DISABLED");
+            assertThat(authentication.login("missing", "wrong", "127.0.0.1").reasonCode()).isEqualTo("UNKNOWN_USER");
+            assertThat(authentication.login("alice", "correct", "127.0.0.1").reasonCode()).isEqualTo("DISABLED");
         }
-        assertThat(authentication.login("missing", "wrong").reasonCode()).isEqualTo("LIMIT_REACHED");
-        assertThat(authentication.login("alice", "correct").reasonCode()).isEqualTo("LIMIT_REACHED");
+        assertThat(authentication.login("missing", "wrong", "127.0.0.1").reasonCode()).isEqualTo("LIMIT_REACHED");
+        assertThat(authentication.login("alice", "correct", "127.0.0.1").reasonCode()).isEqualTo("LIMIT_REACHED");
         clock.advanceMillis(899001);
-        assertThat(authentication.login("missing", "wrong").retryAfterSeconds()).isEqualTo(1);
+        assertThat(authentication.login("missing", "wrong", "127.0.0.1").retryAfterSeconds()).isEqualTo(1);
         clock.advanceMillis(999);
-        assertThat(authentication.login("missing", "wrong").reasonCode()).isEqualTo("UNKNOWN_USER");
+        assertThat(authentication.login("missing", "wrong", "127.0.0.1").reasonCode()).isEqualTo("UNKNOWN_USER");
         verify(passwords, times(7)).matches(eq("wrong"), eq("new-hash"));
+    }
+
+    @Test
+    void continuousFailuresAcrossFifteenMinutesHaveTheSameThreshold() {
+        for (int i = 0; i < 4; i++) {
+            authentication.login("missing", "wrong", "127.0.0.1");
+            authentication.login("alice", "wrong", "127.0.0.1");
+            clock.advanceMillis(5 * 60_000);
+        }
+        assertThat(authentication.login("alice", "wrong", "127.0.0.1").retryAfterSeconds()).isEqualTo(900);
+        assertThat(authentication.login("missing", "wrong", "127.0.0.1").retryAfterSeconds()).isEqualTo(900);
     }
 
     @Test
@@ -131,7 +142,7 @@ class AccountAuthenticationTest {
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             var calls = new ArrayList<Callable<LoginAttempt>>();
             for (int i = 0; i < 20; i++) {
-                calls.add(() -> authentication.login("alice", "wrong"));
+                calls.add(() -> authentication.login("alice", "wrong", "127.0.0.1"));
             }
             var results = executor.invokeAll(calls);
             var attempts = new ArrayList<LoginAttempt>();

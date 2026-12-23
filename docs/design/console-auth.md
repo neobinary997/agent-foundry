@@ -90,7 +90,7 @@
 | `LOGIN` | `LOCKED` | `LIMIT_REACHED`（首次触发）或 `RATE_LIMITED`（限制期内） |
 | `LOGOUT` | `SUCCESS` | `null`，仅主动退出 |
 
-[登录接口](../../backend/src/main/java/com/agentfoundry/auth/AuthController.java)在账号事务结束后发布 [LoginEvent](../../backend/src/main/java/com/agentfoundry/auth/LoginEvent.java)。一次操作只产生一条事件，触发限制时不重复记录失败。日志独立提交，认证回滚不撤销失败事件。日志写入失败时按请求 ID 告警，不改变认证结果。详细原因仅对获授权的日志查询可见。
+[认证事件发布器](../../backend/src/main/java/com/agentfoundry/auth/LoginEvents.java)在登录会话建立、主动退出或失败判定所在事务结束后发布 [LoginEvent](../../backend/src/main/java/com/agentfoundry/auth/LoginEvent.java)。一次操作只产生一条事件，触发限制时不重复记录失败。日志独立提交，认证回滚不撤销失败事件。日志写入失败时按请求 ID 告警，不改变认证结果。详细原因仅对获授权的日志查询可见。
 
 密码、哈希、初始化凭据、Cookie、会话标识、CSRF 值和原始异常不得进入日志、运行记录或错误响应。仅由专用端点发送 CSRF 信息，Session Cookie 仅通过响应头设置。禁止记录认证请求体、敏感请求头和 SQL 绑定值。用户视图不返回任何密码字段。
 
