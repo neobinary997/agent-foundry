@@ -4,6 +4,9 @@ import org.springframework.http.HttpStatus;
 
 public enum ErrorCode {
     BAD_REQUEST(HttpStatus.BAD_REQUEST),
+    CURRENT_PASSWORD_INVALID(HttpStatus.BAD_REQUEST),
+    UNAUTHENTICATED(HttpStatus.UNAUTHORIZED),
+    ALREADY_AUTHENTICATED(HttpStatus.CONFLICT),
     NOT_FOUND(HttpStatus.NOT_FOUND),
     CONFLICT(HttpStatus.CONFLICT),
     CONFIGURATION_ERROR(HttpStatus.UNPROCESSABLE_CONTENT),

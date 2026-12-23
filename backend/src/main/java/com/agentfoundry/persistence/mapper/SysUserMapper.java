@@ -9,6 +9,14 @@ public interface SysUserMapper {
 
     SysUserEntity findById(@Param("id") Long id);
 
+    SysUserEntity findByUsernameForUpdate(@Param("username") String username);
+
+    SysUserEntity findByIdForUpdate(@Param("id") Long id);
+
+    int updateLoginState(SysUserEntity entity);
+
+    int updatePassword(SysUserEntity entity);
+
     Long findFirstIdForUpdate();
 
     int insert(SysUserEntity entity);

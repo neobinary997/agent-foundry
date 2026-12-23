@@ -1,6 +1,6 @@
 # 单机部署与回滚
 
-**管理 API 和 Playground 没有应用层鉴权。** 示例仅监听本机。对外开放前在入口配置身份验证、访问控制和 TLS，限制绕过入口直连后端。未完成隔离时保持入口关闭。
+**登录接口需要配套的控制台版本。** 旧版占位登录无法访问要求 Session 的后端。示例仅监听本机。对外开放前在入口配置身份验证、访问控制和 TLS，限制绕过入口直连后端。未完成隔离时保持入口关闭。
 
 先核对[启动前检查](#启动前检查)，再选择 [Docker Compose](#docker-compose-单机部署) 或 [JAR 与 Nginx](#手动部署)。两种方式共用[上线检查](#开放入口前的检查)与[回滚步骤](#回滚)。
 
@@ -31,7 +31,11 @@ Compose 使用权限为 `600` 的 `.env`，手动部署通过服务管理器的�
 | `AGENTFOUNDRY_INITIAL_ADMIN_USERNAME` | 符合[账号格式](design/console-auth.md#用户管理与日志查询)，规范化后同时作为初始显示名。 |
 | `AGENTFOUNDRY_INITIAL_ADMIN_PASSWORD` | 使用独立的随机密码，遵循[密码规则](business-rules.md#账号与登录失效)。含特殊字符时注意配置文件的转义规则，优先通过进程环境注入。 |
 
-缺失或无效时启动失败，根据报错中的变量名修正后重试。成功后首位账号为 `SUPER_ADMIN`，已标记首次登录须改密。移除两项配置并重启后端，Compose 使用 `docker compose up -d --wait` 重建容器。已有账号时调整这两项无法重置密码或恢复停用账号。初始化不启用 API 鉴权。
+缺失或无效时启动失败，根据报错中的变量名修正后重试。成功后首位账号为 `SUPER_ADMIN`，已标记首次登录须改密。移除两项配置并重启后端，Compose 使用 `docker compose up -d --wait` 重建容器。已有账号时调整这两项无法重置密码或恢复停用账号。
+
+### 登录有效期
+
+后端与 Compose 可通过 `AGENTFOUNDRY_AUTH_IDLE_TIMEOUT` 和 `AGENTFOUNDRY_AUTH_MAX_LIFETIME` 分别配置空闲时间和最长有效期。使用带单位的时长，例如 `30m`、`8h`，最短 1 秒。默认值和续期规则见[账号与登录失效](business-rules.md#账号与登录失效)。修改后需重启后端并重新登录。
 
 ## Docker Compose 单机部署
 

@@ -20,6 +20,16 @@ class SysUserMapperTest {
             new XMLMapperBuilder(input, configuration, resource, configuration.getSqlFragments()).parse();
         }
         String namespace = SysUserMapper.class.getName() + ".";
+        for (String statement : new String[]{"findByUsernameForUpdate", "findByIdForUpdate"}) {
+            String sql = configuration.getMappedStatement(namespace + statement)
+                    .getBoundSql(java.util.Map.of("username", "example", "id", 1L)).getSql();
+            assertThat(sql).contains("FOR UPDATE").contains("?").doesNotContain("example");
+        }
+        for (String statement : new String[]{"updateLoginState", "updatePassword"}) {
+            String sql = configuration.getMappedStatement(namespace + statement)
+                    .getBoundSql(new com.agentfoundry.persistence.entity.SysUserEntity()).getSql();
+            assertThat(sql).contains("WHERE id = ?").doesNotContain("${");
+        }
         assertThat(configuration.hasStatement(namespace + "findById")).isTrue();
         assertThat(configuration.hasStatement(namespace + "findFirstIdForUpdate")).isTrue();
         assertThat(configuration.getMappedStatement(namespace + "findByUsername")
