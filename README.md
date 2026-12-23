@@ -40,7 +40,9 @@ cp -n .env.example .env
 chmod 600 .env
 ```
 
-本地开发只需在根目录 `.env` 填写四个 `AGENTFOUNDRY_` 变量。将模板中的容器地址改为开发库地址，例如 `jdbc:mysql://127.0.0.1:3306/agentfoundry?serverTimezone=UTC&characterEncoding=utf8`。主密钥使用 32 字节随机值的 Base64 编码，已有库必须沿用原密钥。避免在多个配置源重复定义同一项。
+在根目录 `.env` 填写数据库地址、账号、密码和加密主密钥。将模板中的容器地址改为开发库地址，例如 `jdbc:mysql://127.0.0.1:3306/agentfoundry?serverTimezone=UTC&characterEncoding=utf8`。主密钥使用 32 字节随机值的 Base64 编码，已有库必须沿用原密钥。避免在多个配置源重复定义同一项。
+
+新装或从一期升级时，按[首位管理员初始化](docs/deployment.md#首位管理员初始化)另行设置 `AGENTFOUNDRY_INITIAL_ADMIN_USERNAME` 和 `AGENTFOUNDRY_INITIAL_ADMIN_PASSWORD`。本地脚本把根目录 `.env` 作为 Spring Properties 加载，值无需加引号。初始化成功后移除这两项并执行 `make restart`。此步骤只创建账号，管理 API 仍须由入口保护。
 
 确认指向开发库，并检查已启用的渠道。启动会恢复收件箱处理并连接机器人，同一数据库只能运行一个实例。脚本默认关闭 Flyway。仅在已授权初始化或升级且有可恢复备份时使用 `make start MIGRATE=true`。
 

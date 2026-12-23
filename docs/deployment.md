@@ -22,6 +22,17 @@ Compose 使用权限为 `600` 的 `.env`，手动部署通过服务管理器的�
 | `AGENTFOUNDRY_DB_PASSWORD` | 由部署环境注入的数据库密码。 |
 | `AGENTFOUNDRY_CRYPTO_KEY` | 推荐将 32 字节随机密钥编码为 Base64。独立备份并记录版本。升级、回滚、恢复同一数据库时沿用原密钥，否则历史模型、MCP 和渠道凭据无法解密。 |
 
+### 首位管理员初始化
+
+新装或从一期升级时，先确认已按授权流程执行 V2 迁移，或在同一次启动中获准执行迁移。仅当 `sys_user` 为空时，后端才需要以下两项。通过受保护的进程环境注入，或在本地和 Compose 的 `.env` 中填写。
+
+| 变量 | 首次启动要求 |
+| --- | --- |
+| `AGENTFOUNDRY_INITIAL_ADMIN_USERNAME` | 符合[账号格式](design/console-auth.md#用户管理与日志查询)，规范化后同时作为初始显示名。 |
+| `AGENTFOUNDRY_INITIAL_ADMIN_PASSWORD` | 使用独立的随机密码，遵循[密码规则](business-rules.md#账号与登录失效)。含特殊字符时注意配置文件的转义规则，优先通过进程环境注入。 |
+
+缺失或无效时启动失败，根据报错中的变量名修正后重试。成功后首位账号为 `SUPER_ADMIN`，已标记首次登录须改密。移除两项配置并重启后端，Compose 使用 `docker compose up -d --wait` 重建容器。已有账号时调整这两项无法重置密码或恢复停用账号。初始化不启用 API 鉴权。
+
 ## Docker Compose 单机部署
 
 需要 Docker Engine 和 Compose v2.20.2+。前后端从 GHCR 拉取，支持 Linux AMD64 和 ARM64。仅 Nginx 绑定主机 `127.0.0.1:8081`。项目名固定为 `agentfoundry`，每台主机默认一套实例。
@@ -43,7 +54,7 @@ chmod 600 .env
 
 ### 选择数据库
 
-在 `.env` 中填写[连接与密钥配置](#连接与密钥配置)。不要分享 `docker compose config` 展开的配置，检查时用 `--quiet`。
+在 `.env` 中填写[连接与密钥配置](#连接与密钥配置)，首次启动还需[初始化首位管理员](#首位管理员初始化)。不要分享 `docker compose config` 展开的配置，检查时用 `--quiet`。
 
 | 配置 | 自带 MySQL | 外接 MySQL |
 | --- | --- | --- |
