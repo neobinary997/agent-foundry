@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-.PHONY: help doctor setup start stop restart status check test backend frontend build package clean deploy upgrade rollback
+.PHONY: help doctor setup start stop restart status check test backend frontend build clean deploy upgrade rollback
 
 help:
 	@awk -F ':.*## ' '/^[a-z]+:.*## / {printf "  make %-10s %s\n", $$1, $$2}' Makefile
@@ -40,18 +40,15 @@ frontend:
 
 build: backend frontend ## 测试并构建可执行 JAR 和前端静态文件
 
-package: build ## 生成部署压缩包和 SHA-256 校验文件
-	@bash scripts/package.sh
-
-deploy: build ## 构建并部署指定版本，需 VERSION
+deploy: ## 从 GHCR 拉取并部署
 	@bash scripts/deploy.sh deploy
 
-upgrade: build ## 使用新版本号升级，需 VERSION
+upgrade: ## 从 GHCR 拉取并升级
 	@bash scripts/deploy.sh upgrade
 
-rollback: ## 使用本机保留的旧镜像，需 VERSION
+rollback: ## 切换到指定旧镜像，需 VERSION
 	@bash scripts/deploy.sh rollback
 
-clean: ## 仅清理构建和打包产物
+clean: ## 仅清理构建产物
 	@bash scripts/dev.sh assert-stopped
-	rm -rf backend/target frontend/dist release
+	rm -rf backend/target frontend/dist

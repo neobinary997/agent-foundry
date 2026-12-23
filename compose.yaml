@@ -1,10 +1,29 @@
 name: agentfoundry
 services:
+  mysql:
+    image: mysql:8.4
+    profiles: [mysql]
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: agentfoundry
+      MYSQL_USER: ${AGENTFOUNDRY_DB_USERNAME:?请设置数据库账号}
+      MYSQL_PASSWORD: ${AGENTFOUNDRY_DB_PASSWORD:?请设置数据库密码}
+      MYSQL_ROOT_PASSWORD: ${COMPOSE_PROFILES:+${MYSQL_ROOT_PASSWORD:?自带 MySQL 需要独立的 root 密码}}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
+
   backend:
-    image: agentfoundry-backend:${VERSION:?请指定 VERSION}
-    build:
-      context: .
-      target: backend
+    image: ghcr.io/neobinary997/agent-foundry-backend:${VERSION:-latest}
+    depends_on:
+      mysql:
+        condition: service_healthy
+        required: false
     restart: unless-stopped
     stop_grace_period: 45s
     environment:
@@ -15,10 +34,7 @@ services:
       SPRING_FLYWAY_ENABLED: ${MIGRATE:-false}
 
   frontend:
-    image: agentfoundry-frontend:${VERSION:?请指定 VERSION}
-    build:
-      context: .
-      target: frontend
+    image: ghcr.io/neobinary997/agent-foundry-frontend:${VERSION:-latest}
     restart: unless-stopped
     depends_on:
       - backend
@@ -35,3 +51,6 @@ services:
       timeout: 8s
       retries: 6
       start_period: 60s
+
+volumes:
+  mysql-data:

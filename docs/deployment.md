@@ -4,29 +4,50 @@
 
 ## Docker Compose 单机部署
 
-需要 Docker Engine、Compose v2.20+ 和已有 MySQL 8.x。以下操作在同一 Docker 主机执行。先阅读第 2 节的备份和停机要求。默认 Compose 项目名为 `agentfoundry`，只有 Nginx 的 `127.0.0.1:8081` 对主机开放。镜像构建使用 `eclipse-temurin:25-jre`、`nginx:stable-alpine`，首次构建需能获取这两个基础镜像。
+仅需 Docker Engine 和 Compose v2.20.2+。前后端从 GHCR 拉取，支持 Linux AMD64 和 ARM64。仅 Nginx 绑定主机 `127.0.0.1:8081`。项目名固定为 `agentfoundry`，每台主机默认一套实例。先阅读第 2 节的备份和停机要求。
 
-从 GitHub Release 下载同一版本的两个文件，在空目录中校验并解压。使用 macOS 时可将 `sha256sum -c` 换成 `shasum -a 256 -c`。
+### 获取部署文件
+
+在空目录保存同一版本的 [compose.yaml](../compose.yaml) 和 [.env.example](../.env.example)。私有仓库可用已登录的 GitHub CLI 下载。私有镜像还需使用对两个包有读取权限的账号执行 `docker login ghcr.io -u <GitHub用户名>`，按提示输入有 `read:packages` 权限的 classic PAT。不要把登录令牌填进应用配置。详见 [GHCR 身份验证](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)。
 
 ```sh
 set -eu
-sha256sum -c agentfoundry-v1.0.0.tar.gz.sha256
-tar -xzf agentfoundry-v1.0.0.tar.gz
+umask 077
+for file in compose.yaml .env.example; do
+  gh api -H 'Accept: application/vnd.github.raw+json' \
+    "repos/neobinary997/agent-foundry/contents/$file?ref=main" > "$file"
+done
 cp -n .env.example .env
-chmod 600 .env
 ```
 
-填写第 2 节的四个变量，或通过部署环境注入。使用容器可访问的数据库地址，容器内的 `localhost` 指向容器自身。Compose 按自己的规则解析 `.env`，含特殊字符时优先使用环境变量。不要分享展开后的 `docker compose config`。升级时保持同一数据库和主密钥。
+### 选择数据库
 
-| 操作 | 已解压的发布包 | 源码目录（先运行 `make setup`） |
+在 `.env` 中填写第 2 节的四个变量。主密钥使用 32 字节随机值的 Base64 编码，安全保存并独立备份。不要分享 `docker compose config` 展开的配置，检查时用 `--quiet`。
+
+| 配置 | 自带 MySQL | 外接 MySQL |
 | --- | --- | --- |
-| 首次部署 | `VERSION=v1.0.0 bash scripts/deploy.sh deploy` | `make deploy VERSION=v1.0.0` |
-| 从新版本目录升级 | `VERSION=v1.1.0 bash scripts/deploy.sh upgrade` | `make upgrade VERSION=v1.1.0` |
-| 使用本机旧镜像回滚 | `VERSION=v1.0.0 bash scripts/deploy.sh rollback` | `make rollback VERSION=v1.0.0` |
+| `COMPOSE_PROFILES` | `mysql` | 留空 |
+| `MYSQL_ROOT_PASSWORD` | 独立强密码，仅传入 MySQL 容器 | 留空 |
+| `AGENTFOUNDRY_DB_URL` | 保留模板中的 `mysql:3306/agentfoundry` | 容器可访问的已有专用库 JDBC 地址 |
+| 数据库账号及密码 | 填写非 root 用户和独立密码，空卷首次启动时创建 | 填写已授权的数据库用户和密码 |
 
-启动脚本与 Compose 默认禁用 Flyway。仅在已批准初始化或迁移并完成备份时，给部署或升级命令加上 `MIGRATE=true` 环境变量。直接运行 Spring Boot 时仍沿用应用默认值。回滚强制禁用迁移，**仅切换应用镜像**。先确认数据库兼容，并使用旧版 Compose 配置、部署脚本和原有密钥。不要清理仍需回滚的镜像。
+自带模式使用 `mysql:8.4` 和命名卷 `mysql-data`，不映射数据库端口。修改环境变量不会重设已初始化卷中的密码。不要使用 `docker compose down -v`。外接模式不启动数据库，容器内的 `localhost` 指向容器自身。切换模式前先停旧实例并核对数据库、备份和密钥，切换配置不会复制数据。
 
-部署和升级先构建一对带版本号的新镜像，再等待首页与代理后的运行列表就绪。已有标签不会被覆盖。检查 `http://127.0.0.1:8081/channels`，按第 5 节验证业务。失败时用对应版本号运行 `VERSION=v1.1.0 docker compose ps`，检查本地日志，按第 6 节评估回滚。停止容器用 `VERSION=v1.1.0 docker compose stop`。这些命令不管理外部数据库。
+### 启动、升级和回滚
+
+默认 `MIGRATE=false`。仅在新库初始化或升级已获授权、备份可恢复时，首次使用 `MIGRATE=true docker compose up -d --wait`。初始化成功后用默认配置重建后端关闭迁移。启动会连接已启用渠道，详见第 3 节。
+
+```sh
+docker compose config --quiet
+docker compose up -d --wait
+docker compose ps
+```
+
+打开 `http://127.0.0.1:8081/channels`，按第 5 节验证。停止服务用 `docker compose stop`。
+
+- **升级**：先记录旧版完整提交号和配置，将 `.env` 中的 `VERSION` 设为目标 `sha-完整提交号` 或 `v1.2.3` 等已发布标签。执行 `docker compose pull backend frontend`，再执行 `docker compose up -d --wait`。首次体验可用 `latest`。
+- **回滚**：先确认旧版本兼容当前库，恢复对应的 Compose 文件、原密钥和固定镜像版本，设置 `MIGRATE=false`，再按相同的拉取和启动步骤切换。不会回退数据库。
+- **已有源码目录**：可直接用 `make deploy`、`make upgrade` 或 `make rollback VERSION=v1.0.0`。命令行覆盖仅当次生效，回滚后同步更新 `.env`，避免下次启动切回新版。
 
 ## 1. 手动构建同一版本的两个产物
 
