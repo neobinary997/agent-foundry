@@ -53,4 +53,6 @@ make status
 
 ## 开发与维护
 
+开发任务在 [GitHub Issues](https://github.com/neobinary997/agent-foundry/issues) 追踪。查看[迭代看板](https://github.com/users/neobinary997/projects/1/views/1)、[待开发任务](https://github.com/users/neobinary997/projects/1/views/2)和[版本规划](https://github.com/users/neobinary997/projects/1/views/3)。首次参与请从[开发协作](docs/workflow/development.md)开始。
+
 `make help` 列出可用命令。按任务查阅[工程约定与专题导航](AGENTS.md#按任务查阅)、[架构与规划](docs/architecture.md)、[贡献指南](CONTRIBUTING.md)或[部署与回滚](docs/deployment.md)。
