@@ -3,6 +3,8 @@ package com.agentfoundry.persistence.mapper;
 import com.agentfoundry.persistence.entity.SysUserEntity;
 import org.apache.ibatis.annotations.Param;
 
+import java.util.List;
+
 public interface SysUserMapper {
 
     SysUserEntity findByUsername(@Param("username") String username);
@@ -18,6 +20,18 @@ public interface SysUserMapper {
     int updatePassword(SysUserEntity entity);
 
     Long findFirstIdForUpdate();
+
+    long countUsers(@Param("keyword") String keyword, @Param("role") String role, @Param("enabled") Boolean enabled);
+
+    List<SysUserEntity> listUsers(@Param("keyword") String keyword, @Param("role") String role,
+                                  @Param("enabled") Boolean enabled, @Param("offset") long offset,
+                                  @Param("limit") int limit);
+
+    List<SysUserEntity> lockEnabledSuperAdmins();
+
+    int updateProfile(SysUserEntity entity);
+
+    int updateEnabled(SysUserEntity entity);
 
     int insert(SysUserEntity entity);
 }

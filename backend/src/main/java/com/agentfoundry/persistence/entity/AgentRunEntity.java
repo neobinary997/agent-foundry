@@ -9,6 +9,7 @@ public class AgentRunEntity {
     private Long agentId;
     private Long modelId;
     private Long channelId;
+    private Long ownerUserId;
     private Long triggerMsgId;
     private String status;
     private Integer stepsCount;
@@ -66,6 +67,14 @@ public class AgentRunEntity {
 
     public void setChannelId(Long channelId) {
         this.channelId = channelId;
+    }
+
+    public Long getOwnerUserId() {
+        return ownerUserId;
+    }
+
+    public void setOwnerUserId(Long ownerUserId) {
+        this.ownerUserId = ownerUserId;
     }
 
     public Long getTriggerMsgId() {

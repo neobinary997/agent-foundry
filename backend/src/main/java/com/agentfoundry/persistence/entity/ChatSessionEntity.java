@@ -8,6 +8,7 @@ public class ChatSessionEntity {
     private String sessionKey;
     private String sourceType;
     private Long channelId;
+    private Long ownerUserId;
     private Long agentId;
     private String chatType;
     private String externalChatId;
@@ -48,6 +49,14 @@ public class ChatSessionEntity {
 
     public void setChannelId(Long channelId) {
         this.channelId = channelId;
+    }
+
+    public Long getOwnerUserId() {
+        return ownerUserId;
+    }
+
+    public void setOwnerUserId(Long ownerUserId) {
+        this.ownerUserId = ownerUserId;
     }
 
     public Long getAgentId() {

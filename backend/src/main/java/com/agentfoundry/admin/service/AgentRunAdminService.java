@@ -12,6 +12,7 @@ import com.agentfoundry.persistence.entity.ChatMessageEntity;
 import com.agentfoundry.persistence.mapper.AgentRunMapper;
 import com.agentfoundry.persistence.mapper.ChatMessageMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
@@ -34,7 +35,9 @@ public class AgentRunAdminService {
         this.objectMapper = objectMapper;
     }
 
+    @Transactional(readOnly = true)
     public PageResult<AgentRunView> list(
+            long ownerUserId,
             Long agentId,
             Long channelId,
             String status,
@@ -48,21 +51,22 @@ public class AgentRunAdminService {
         String normalizedStatus = (status != null && !status.isBlank()) ? status.trim().toUpperCase() : null;
         String normalizedSource = (sourceType != null && !sourceType.isBlank()) ? sourceType.trim().toUpperCase() : null;
 
-        long total = agentRunMapper.countAll(agentId, channelId, normalizedStatus, normalizedSource);
+        long total = agentRunMapper.countAll(ownerUserId, agentId, channelId, normalizedStatus, normalizedSource);
         List<AgentRunView> items = agentRunMapper
-                .findAll(agentId, channelId, normalizedStatus, normalizedSource, safeSize, offset)
+                .findAll(ownerUserId, agentId, channelId, normalizedStatus, normalizedSource, safeSize, offset)
                 .stream()
                 .map(AgentRunView::from)
                 .toList();
         return new PageResult<>(items, total, safePage, safeSize);
     }
 
-    public AgentRunDetailView getDetail(Long id) {
-        AgentRunEntity run = agentRunMapper.findById(id);
+    @Transactional(readOnly = true)
+    public AgentRunDetailView getDetail(Long id, long ownerUserId) {
+        AgentRunEntity run = agentRunMapper.findVisibleById(id, ownerUserId);
         if (run == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "运行记录不存在: id=" + id);
         }
-        List<ChatMessageView> messages = chatMessageMapper.findByRunId(id).stream()
+        List<ChatMessageView> messages = chatMessageMapper.findByRunId(id, run.getSessionId()).stream()
                 .map(this::toMessageView)
                 .toList();
         return new AgentRunDetailView(AgentRunView.from(run), messages);

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agentfoundry.persistence.mapper.SysLoginLogMapper">
+    <resultMap id="LoginLogResultMap" type="com.agentfoundry.persistence.entity.SysLoginLogEntity">
+        <constructor>
+            <idArg column="id" javaType="java.lang.Long"/>
+            <arg column="user_id" javaType="java.lang.Long"/>
+            <arg column="username" javaType="java.lang.String"/>
+            <arg column="source_ip" javaType="java.lang.String"/>
+            <arg column="event_type" javaType="java.lang.String"/>
+            <arg column="result" javaType="java.lang.String"/>
+            <arg column="reason_code" javaType="java.lang.String"/>
+            <arg column="created_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="Filters">
+        <where>
+            <if test="userId != null">AND user_id = #{userId}</if>
+            <if test="username != null">AND username = #{username}</if>
+            <if test="result != null">AND result = #{result}</if>
+            <if test="from != null">AND created_at &gt;= #{from}</if>
+            <if test="to != null">AND created_at &lt; #{to}</if>
+        </where>
+    </sql>
+
+    <insert id="insert">
+        INSERT INTO sys_login_log (user_id, username, source_ip, event_type, result, reason_code, created_at)
+        VALUES (#{userId}, #{username}, #{sourceIp}, #{eventType}, #{result}, #{reasonCode}, #{createdAt})
+    </insert>
+
+    <select id="count" resultType="long">
+        SELECT COUNT(*) FROM sys_login_log
+        <include refid="Filters"/>
+    </select>
+
+    <select id="findPage" resultMap="LoginLogResultMap">
+        SELECT id, user_id, username, source_ip, event_type, result, reason_code, created_at
+        FROM sys_login_log
+        <include refid="Filters"/>
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+</mapper>

@@ -38,6 +38,16 @@
         created_at
     </sql>
 
+    <sql id="OwnedPlaygroundMessage">
+        EXISTS (
+            SELECT 1 FROM agent_run r JOIN chat_session s ON s.id = r.session_id
+            WHERE r.id = chat_message.run_id AND r.session_id = chat_message.session_id
+              AND r.channel_id IS NULL AND r.owner_user_id = #{ownerUserId}
+              AND s.source_type = 'PLAYGROUND' AND s.channel_id IS NULL
+              AND s.owner_user_id = r.owner_user_id AND s.agent_id = r.agent_id
+        )
+    </sql>
+
     <select id="findRecentBySessionId" resultMap="ChatMessageResultMap">
         SELECT
             <include refid="BaseColumns"/>
@@ -46,6 +56,9 @@
                 <include refid="BaseColumns"/>
             FROM chat_message
             WHERE session_id = #{sessionId}
+            <if test="ownerUserId != null">
+                AND <include refid="OwnedPlaygroundMessage"/>
+            </if>
             ORDER BY id DESC
             LIMIT #{limit}
         ) recent
@@ -57,6 +70,7 @@
             <include refid="BaseColumns"/>
         FROM chat_message
         WHERE session_id = #{sessionId}
+          AND <include refid="OwnedPlaygroundMessage"/>
         ORDER BY id ASC
     </select>
 
@@ -65,6 +79,7 @@
             <include refid="BaseColumns"/>
         FROM chat_message
         WHERE run_id = #{runId}
+          AND session_id = #{sessionId}
         ORDER BY id ASC
     </select>
 
@@ -102,6 +117,7 @@
     <delete id="deleteBySessionId">
         DELETE FROM chat_message
         WHERE session_id = #{sessionId}
+          AND <include refid="OwnedPlaygroundMessage"/>
     </delete>
 
 </mapper>

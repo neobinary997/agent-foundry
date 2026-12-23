@@ -34,6 +34,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -42,6 +43,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -79,7 +81,8 @@ class SessionDispatcherTest {
         session.setSessionKey("PLAYGROUND:1:sample");
         session.setAgentId(1L);
         session.setSourceType("PLAYGROUND");
-        when(sessions.findBySessionKey(session.getSessionKey())).thenReturn(session);
+        session.setOwnerUserId(7L);
+        when(sessions.findPlaygroundSession(session.getSessionKey(), 7L)).thenReturn(session);
         when(runs.insert(any())).thenAnswer(call -> {
             call.<AgentRunEntity>getArgument(0).setId(5L);
             return 1;
@@ -96,7 +99,31 @@ class SessionDispatcherTest {
 
     private InboundMessage message(String key) {
         return new InboundMessage(key, SessionSourceType.PLAYGROUND, ChatType.PLAYGROUND, null,
-                1L, null, null, null, null, "hello", null, null);
+                1L, null, null, "7", "示例用户", "hello", null, null, 7L);
+    }
+
+    @Test
+    void cancellationRejectsConflictsBetweenPersistedAndQueuedOwnership() throws Exception {
+        var release = new CompletableFuture<Void>();
+        queue.submit(session.getSessionKey(), release::join);
+        var handle = dispatcher.dispatch(message(session.getSessionKey()), null, null);
+        try {
+            var conflicting = new AgentRunEntity();
+            conflicting.setId(5L);
+            conflicting.setSessionId(4L);
+            conflicting.setAgentId(1L);
+            conflicting.setOwnerUserId(8L);
+            conflicting.setSessionSourceType("PLAYGROUND");
+            when(runs.findVisibleById(5L, 8L)).thenReturn(conflicting);
+            assertThatThrownBy(() -> dispatcher.cancelPlaygroundRun(5L, 8L)).isInstanceOf(BizException.class);
+            assertThat(handle.cancellationToken().isCancelled()).isFalse();
+        } finally {
+            handle.cancellationToken().cancel();
+            release.complete(null);
+        }
+        handle.completionFuture().get(3, TimeUnit.SECONDS);
+        verifyNoInteractions(messages, tools);
+        verify(executor, never()).execute(any(), any(), any());
     }
 
     @Test
@@ -115,7 +142,7 @@ class SessionDispatcherTest {
 
     @Test
     void stillNotifiesClientIfHistoryAndFailurePersistenceAreUnavailable() throws Exception {
-        when(messages.findRecentBySessionId(4L, 20)).thenThrow(new IllegalStateException("offline"));
+        when(messages.findRecentBySessionId(4L, 20, 7L)).thenThrow(new IllegalStateException("offline"));
         when(runs.updateFinished(eq(5L), eq("FAILED"), eq(0), eq(0), eq(0), eq(0), any(), any(), anyLong()))
                 .thenThrow(new IllegalStateException("offline"));
         List<AgentEvent> events = new ArrayList<>();
@@ -156,7 +183,7 @@ class SessionDispatcherTest {
             return 1;
         });
         var histories = new HashMap<Long, List<ChatMessageEntity>>();
-        when(messages.findRecentBySessionId(anyLong(), eq(20))).thenAnswer(call ->
+        when(messages.findRecentBySessionId(anyLong(), eq(20), eq(null))).thenAnswer(call ->
                 histories.getOrDefault(call.getArgument(0), List.of()));
         when(messages.insert(any())).thenAnswer(call -> {
             ChatMessageEntity user = call.getArgument(0);
@@ -191,7 +218,7 @@ class SessionDispatcherTest {
 
     private SessionExecutionHandle dispatchGroup(long agentId, String sender, String content) throws Exception {
         var inbound = new InboundMessage("7:" + agentId + ":GROUP:g", SessionSourceType.CHANNEL, ChatType.GROUP,
-                7L, agentId, "g", null, sender, sender, content, null, null);
+                7L, agentId, "g", null, sender, sender, content, null, null, null);
         var handle = dispatcher.dispatch(inbound, null, null);
         assertThat(handle.completionFuture().get(3, TimeUnit.SECONDS).status()).isEqualTo(AgentRunStatus.COMPLETED);
         return handle;
@@ -201,7 +228,7 @@ class SessionDispatcherTest {
     @CsvSource({"7:DM:u, 1", "7:2:DM:u, 1", "7:1:DM:u, 2", "7:1:DM:other, 1", "8:1:DM:u, 1"})
     void rejectsLegacyChannelKeysAndMismatchedOwnersBeforeLoadingHistory(String key, long storedAgentId) {
         var inbound = new InboundMessage(key, SessionSourceType.CHANNEL, ChatType.DM,
-                7L, 1L, "chat", "u", "u", null, "hello", null, null);
+                7L, 1L, "chat", "u", "u", null, "hello", null, null, null);
         var existing = new ChatSessionEntity();
         existing.setId(10L);
         existing.setSourceType("CHANNEL");

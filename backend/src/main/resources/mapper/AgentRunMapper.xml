@@ -10,6 +10,7 @@
         <result property="agentId" column="agent_id"/>
         <result property="modelId" column="model_id"/>
         <result property="channelId" column="channel_id"/>
+        <result property="ownerUserId" column="owner_user_id"/>
         <result property="triggerMsgId" column="trigger_msg_id"/>
         <result property="status" column="status"/>
         <result property="stepsCount" column="steps_count"/>
@@ -35,6 +36,7 @@
         r.agent_id,
         r.model_id,
         r.channel_id,
+        r.owner_user_id,
         r.trigger_msg_id,
         r.status,
         r.steps_count,
@@ -50,12 +52,32 @@
         m.model_code AS model_code,
         m.display_name AS model_display_name,
         s.session_key AS session_key,
-        s.source_type AS session_source_type,
+        <include refid="SourceType"/> AS session_source_type,
         tm.content AS trigger_content
+    </sql>
+
+    <sql id="SourceType">
+        CASE WHEN s.id IS NULL AND r.channel_id IS NULL AND r.owner_user_id IS NOT NULL
+             THEN 'PLAYGROUND' ELSE s.source_type END
+    </sql>
+
+    <sql id="VisibleWhere">
+        (
+            (r.channel_id IS NULL AND r.owner_user_id = #{ownerUserId}
+                AND (s.id IS NULL OR
+                    (s.source_type = 'PLAYGROUND' AND s.channel_id IS NULL
+                        AND s.agent_id = r.agent_id AND s.owner_user_id = r.owner_user_id)))
+            OR
+            (r.channel_id IS NOT NULL AND r.owner_user_id IS NULL
+                AND s.source_type = 'CHANNEL' AND s.channel_id = r.channel_id
+                AND s.agent_id = r.agent_id AND s.owner_user_id IS NULL
+                AND EXISTS (SELECT 1 FROM channel c WHERE c.id = r.channel_id))
+        )
     </sql>
 
     <sql id="FilterWhere">
         <where>
+            <include refid="VisibleWhere"/>
             <if test="agentId != null">
                 AND r.agent_id = #{agentId}
             </if>
@@ -66,7 +88,7 @@
                 AND r.status = #{status}
             </if>
             <if test="sourceType != null and sourceType != ''">
-                AND s.source_type = #{sourceType}
+                AND <include refid="SourceType"/> = #{sourceType}
             </if>
         </where>
     </sql>
@@ -79,6 +101,7 @@
         LEFT JOIN llm_model m ON m.id = r.model_id
         LEFT JOIN chat_session s ON s.id = r.session_id
         LEFT JOIN chat_message tm ON tm.id = r.trigger_msg_id
+            AND tm.run_id = r.id AND tm.session_id = r.session_id
         <include refid="FilterWhere"/>
         ORDER BY r.id DESC
         LIMIT #{limit} OFFSET #{offset}
@@ -91,7 +114,7 @@
         <include refid="FilterWhere"/>
     </select>
 
-    <select id="findById" resultMap="AgentRunResultMap">
+    <select id="findVisibleById" resultMap="AgentRunResultMap">
         SELECT
             <include refid="SelectColumns"/>
         FROM agent_run r
@@ -99,7 +122,8 @@
         LEFT JOIN llm_model m ON m.id = r.model_id
         LEFT JOIN chat_session s ON s.id = r.session_id
         LEFT JOIN chat_message tm ON tm.id = r.trigger_msg_id
-        WHERE r.id = #{id}
+            AND tm.run_id = r.id AND tm.session_id = r.session_id
+        WHERE r.id = #{id} AND <include refid="VisibleWhere"/>
     </select>
 
     <insert id="insert" parameterType="com.agentfoundry.persistence.entity.AgentRunEntity"
@@ -109,6 +133,7 @@
             agent_id,
             model_id,
             channel_id,
+            owner_user_id,
             trigger_msg_id,
             status,
             steps_count,
@@ -124,6 +149,7 @@
             #{agentId},
             #{modelId},
             #{channelId},
+            #{ownerUserId},
             #{triggerMsgId},
             #{status},
             #{stepsCount},

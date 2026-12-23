@@ -71,6 +71,7 @@
 | 409 | `ALREADY_AUTHENTICATED` | 已登录时重复登录 |
 | 409 | `USERNAME_EXISTS` | 规范化后账号名冲突 |
 | 409 | `SELF_DISABLE_FORBIDDEN` / `LAST_SUPER_ADMIN` | 停用本人或违反[管理员保护规则](../business-rules.md#账号与登录失效) |
+| 409 | `CONFLICT` | 删除时会话已变更，或存在[运行归属冲突](../business-rules.md#playground-归属) |
 | 429 | `LOGIN_RATE_LIMITED` | 从触发限制的请求起返回，`Retry-After` 给出剩余秒数，不返回用户或锁定详情 |
 | 500 | `INTERNAL_ERROR` | 返回通用提示，按 `requestId` 排查 |
 

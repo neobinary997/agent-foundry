@@ -9,6 +9,7 @@
         <result property="sessionKey" column="session_key"/>
         <result property="sourceType" column="source_type"/>
         <result property="channelId" column="channel_id"/>
+        <result property="ownerUserId" column="owner_user_id"/>
         <result property="agentId" column="agent_id"/>
         <result property="chatType" column="chat_type"/>
         <result property="externalChatId" column="external_chat_id"/>
@@ -25,6 +26,7 @@
         session_key,
         source_type,
         channel_id,
+        owner_user_id,
         agent_id,
         chat_type,
         external_chat_id,
@@ -50,11 +52,22 @@
         WHERE session_key = #{sessionKey}
     </select>
 
+    <sql id="OwnedPlayground">
+        source_type = 'PLAYGROUND' AND channel_id IS NULL AND owner_user_id = #{ownerUserId}
+        AND session_key LIKE CONCAT('PLAYGROUND:', agent_id, ':_%')
+    </sql>
+
+    <select id="findPlaygroundSession" resultMap="ChatSessionResultMap">
+        SELECT <include refid="BaseColumns"/>
+        FROM chat_session
+        WHERE session_key = #{sessionKey} AND <include refid="OwnedPlayground"/>
+    </select>
+
     <select id="findPlaygroundSessions" resultMap="ChatSessionResultMap">
         SELECT
             <include refid="BaseColumns"/>
         FROM chat_session
-        WHERE source_type = 'PLAYGROUND'
+        WHERE <include refid="OwnedPlayground"/>
         <if test="agentId != null">
             AND agent_id = #{agentId}
         </if>
@@ -68,6 +81,7 @@
             session_key,
             source_type,
             channel_id,
+            owner_user_id,
             agent_id,
             chat_type,
             external_chat_id,
@@ -79,6 +93,7 @@
             #{sessionKey},
             #{sourceType},
             #{channelId},
+            #{ownerUserId},
             #{agentId},
             #{chatType},
             #{externalChatId},
@@ -101,9 +116,15 @@
         WHERE id = #{id}
     </update>
 
-    <delete id="deleteById">
+    <delete id="deletePlaygroundSession">
         DELETE FROM chat_session
-        WHERE id = #{id}
+        WHERE id = #{id} AND <include refid="OwnedPlayground"/>
+          AND NOT EXISTS (
+              SELECT 1 FROM agent_run r
+              WHERE r.session_id = chat_session.id AND r.channel_id IS NULL
+                AND r.owner_user_id IS NOT NULL
+                AND (r.owner_user_id != chat_session.owner_user_id OR r.agent_id != chat_session.agent_id)
+          )
     </delete>
 
 </mapper>

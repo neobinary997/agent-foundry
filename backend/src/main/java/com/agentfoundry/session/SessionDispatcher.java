@@ -33,6 +33,7 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -52,7 +53,9 @@ public class SessionDispatcher {
     private final ChatSessionMapper sessionMapper;
     private final ChatMessageMapper messageMapper;
     private final AgentRunMapper runMapper;
-    private final ConcurrentHashMap<Long, CancellationToken> activeRunTokens = new ConcurrentHashMap<>();
+    private record ActiveRun(Long ownerUserId, Long sessionId, Long agentId, CancellationToken token) {}
+
+    private final ConcurrentHashMap<Long, ActiveRun> activeRuns = new ConcurrentHashMap<>();
 
     public SessionDispatcher(
             SessionSerialExecutor serialExecutor,
@@ -83,7 +86,9 @@ public class SessionDispatcher {
             AgentEventListener listener,
             CancellationToken cancellationToken
     ) {
-        if (inbound == null || inbound.sessionKey() == null || inbound.sessionKey().isBlank()) {
+        if (inbound == null || inbound.sourceType() == null
+                || (inbound.sessionKey() == null && inbound.sourceType() != SessionSourceType.PLAYGROUND)
+                || (inbound.sessionKey() != null && inbound.sessionKey().isBlank())) {
             throw new BizException(ErrorCode.BAD_REQUEST, "sessionKey 不能为空");
         }
         if (inbound.agentId() == null) {
@@ -93,14 +98,21 @@ public class SessionDispatcher {
             throw new BizException(ErrorCode.BAD_REQUEST, "消息内容不能为空");
         }
 
+        ChatSessionEntity session = resolveSession(inbound);
         AgentEntity agent = validateAgentReady(inbound.agentId());
-        ChatSessionEntity session = resolveOrCreateSession(inbound);
+        if (session == null) session = createSession(inbound);
+        return enqueue(inbound, listener, cancellationToken, session, agent);
+    }
 
+    private SessionExecutionHandle enqueue(InboundMessage inbound, AgentEventListener listener,
+                                            CancellationToken cancellationToken, ChatSessionEntity session,
+                                            AgentEntity agent) {
         AgentRunEntity run = new AgentRunEntity();
         run.setSessionId(session.getId());
         run.setAgentId(agent.getId());
         run.setModelId(agent.getModelId());
         run.setChannelId(inbound.channelId());
+        run.setOwnerUserId(inbound.ownerUserId());
         run.setStatus(AgentRunStatus.QUEUED.name());
         run.setStepsCount(0);
         run.setToolCallsCount(0);
@@ -111,9 +123,9 @@ public class SessionDispatcher {
         CancellationToken token = cancellationToken != null ? cancellationToken : new CancellationToken();
         AgentEventListener effectiveListener = listener != null ? listener : AgentEventListener.NOOP;
         CompletableFuture<AgentRunResult> future = new CompletableFuture<>();
-        activeRunTokens.put(run.getId(), token);
+        activeRuns.put(run.getId(), new ActiveRun(run.getOwnerUserId(), session.getId(), agent.getId(), token));
 
-        boolean accepted = serialExecutor.submit(inbound.sessionKey(), () -> {
+        boolean accepted = serialExecutor.submit(session.getSessionKey(), () -> {
             long started = System.nanoTime();
             try {
                 AgentRunResult result = executeQueuedRun(run.getId(), session, inbound, effectiveListener, token);
@@ -122,12 +134,12 @@ public class SessionDispatcher {
                 long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
                 future.complete(finishUnexpectedFailure(run.getId(), effectiveListener, durationMs, ex));
             } finally {
-                activeRunTokens.remove(run.getId());
+                activeRuns.remove(run.getId());
             }
         });
 
         if (!accepted) {
-            activeRunTokens.remove(run.getId());
+            activeRuns.remove(run.getId());
             String reason = "当前排队请求过多，请稍后再试";
             runMapper.updateFinished(
                     run.getId(),
@@ -144,12 +156,19 @@ public class SessionDispatcher {
         return new SessionExecutionHandle(run.getId(), session.getId(), session.getSessionKey(), token, future);
     }
 
-    public boolean cancelRun(long runId) {
-        CancellationToken token = activeRunTokens.get(runId);
-        if (token == null) {
-            return false;
+    public boolean cancelPlaygroundRun(long runId, long ownerUserId) {
+        AgentRunEntity run = runMapper.findVisibleById(runId, ownerUserId);
+        if (run == null || run.getChannelId() != null || !Objects.equals(run.getOwnerUserId(), ownerUserId)
+                || !SessionSourceType.PLAYGROUND.name().equals(run.getSessionSourceType())) {
+            throw new BizException(ErrorCode.NOT_FOUND, "运行记录不存在");
         }
-        token.cancel();
+        ActiveRun active = activeRuns.get(runId);
+        if (active == null) return false;
+        if (!Objects.equals(active.ownerUserId(), ownerUserId) || !active.sessionId().equals(run.getSessionId())
+                || !active.agentId().equals(run.getAgentId())) {
+            throw new BizException(ErrorCode.NOT_FOUND, "运行记录不存在");
+        }
+        active.token().cancel();
         return true;
     }
 
@@ -187,7 +206,7 @@ public class SessionDispatcher {
 
         // Load history BEFORE persisting the current USER message so history stays clean
         int windowSize = agent.getHistoryWindowSize() != null ? agent.getHistoryWindowSize() : 20;
-        List<LlmMessage> history = contextLoader.loadHistory(session.getId(), windowSize, inbound.chatType());
+        List<LlmMessage> history = contextLoader.loadHistory(session.getId(), windowSize, inbound.chatType(), inbound.ownerUserId());
 
         ChatMessageEntity userMessage = new ChatMessageEntity();
         userMessage.setSessionId(session.getId());
@@ -288,31 +307,42 @@ public class SessionDispatcher {
         return agent;
     }
 
-    private ChatSessionEntity resolveOrCreateSession(InboundMessage inbound) {
+    private ChatSessionEntity resolveSession(InboundMessage inbound) {
         if (inbound.sourceType() == SessionSourceType.PLAYGROUND) {
-            String prefix = "PLAYGROUND:" + inbound.agentId() + ":";
-            if (!inbound.sessionKey().startsWith(prefix) || inbound.sessionKey().substring(prefix.length()).isBlank()) {
-                throw new BizException(ErrorCode.BAD_REQUEST, "调试会话与当前 Agent 不匹配");
+            if (inbound.ownerUserId() == null || inbound.channelId() != null || inbound.chatType() != ChatType.PLAYGROUND) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "调试会话归属无效");
             }
-        } else {
-            String expected = InboundMessage.channelSessionKey(inbound.channelId(), inbound.agentId(),
-                    inbound.chatType(), inbound.senderId(), inbound.externalChatId());
-            if (!expected.equals(inbound.sessionKey())) {
-                throw new BizException(ErrorCode.BAD_REQUEST, "渠道会话与当前消息不匹配");
+            // 只允许服务端分配新键，不能用客户端指定的键重建已删除或不可见的会话。
+            if (inbound.sessionKey() == null) return null;
+            var session = sessionMapper.findPlaygroundSession(inbound.sessionKey(), inbound.ownerUserId());
+            if (session == null || !inbound.agentId().equals(session.getAgentId())
+                    || !inbound.ownerUserId().equals(session.getOwnerUserId()) || session.getChannelId() != null
+                    || !SessionSourceType.PLAYGROUND.name().equals(session.getSourceType())) {
+                throw new BizException(ErrorCode.NOT_FOUND, "Playground 会话不存在");
             }
+            return session;
+        }
+        String expected = InboundMessage.channelSessionKey(inbound.channelId(), inbound.agentId(),
+                inbound.chatType(), inbound.senderId(), inbound.externalChatId());
+        if (!expected.equals(inbound.sessionKey()) || inbound.ownerUserId() != null) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "渠道会话与当前消息不匹配");
         }
         ChatSessionEntity existing = sessionMapper.findBySessionKey(inbound.sessionKey());
-        if (existing != null) {
-            if (!inbound.sourceType().name().equals(existing.getSourceType())
-                    || !inbound.agentId().equals(existing.getAgentId())) {
-                throw new BizException(ErrorCode.BAD_REQUEST, "会话来源或所属 Agent 不匹配");
-            }
-            return existing;
+        if (existing != null && (!inbound.sourceType().name().equals(existing.getSourceType())
+                || !inbound.agentId().equals(existing.getAgentId()) || existing.getOwnerUserId() != null
+                || !inbound.channelId().equals(existing.getChannelId()))) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "会话来源或所属 Agent 不匹配");
         }
+        return existing;
+    }
+
+    private ChatSessionEntity createSession(InboundMessage inbound) {
         ChatSessionEntity created = new ChatSessionEntity();
-        created.setSessionKey(inbound.sessionKey());
+        created.setSessionKey(inbound.sessionKey() == null
+                ? InboundMessage.newPlaygroundKey(inbound.agentId()) : inbound.sessionKey());
         created.setSourceType(inbound.sourceType().name());
         created.setChannelId(inbound.channelId());
+        created.setOwnerUserId(inbound.ownerUserId());
         created.setAgentId(inbound.agentId());
         created.setChatType(inbound.chatType().name());
         created.setExternalChatId(inbound.externalChatId());

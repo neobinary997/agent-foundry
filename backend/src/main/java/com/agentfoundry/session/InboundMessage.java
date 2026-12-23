@@ -3,6 +3,8 @@ package com.agentfoundry.session;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
 
+import java.util.UUID;
+
 public record InboundMessage(
         String sessionKey,
         SessionSourceType sourceType,
@@ -15,8 +17,13 @@ public record InboundMessage(
         String senderName,
         String content,
         Long inboundMessageId,
-        String sessionTitle
+        String sessionTitle,
+        Long ownerUserId
 ) {
+    public static String newPlaygroundKey(long agentId) {
+        return "PLAYGROUND:" + agentId + ":" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    }
+
     public static String channelSessionKey(Long channelId, Long agentId, ChatType chatType,
                                            String senderId, String chatId) {
         String target = switch (chatType) {

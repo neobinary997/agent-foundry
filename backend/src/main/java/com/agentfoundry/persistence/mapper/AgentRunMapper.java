@@ -9,6 +9,7 @@ import java.util.List;
 public interface AgentRunMapper {
 
     List<AgentRunEntity> findAll(
+            @Param("ownerUserId") long ownerUserId,
             @Param("agentId") Long agentId,
             @Param("channelId") Long channelId,
             @Param("status") String status,
@@ -18,13 +19,14 @@ public interface AgentRunMapper {
     );
 
     long countAll(
+            @Param("ownerUserId") long ownerUserId,
             @Param("agentId") Long agentId,
             @Param("channelId") Long channelId,
             @Param("status") String status,
             @Param("sourceType") String sourceType
     );
 
-    AgentRunEntity findById(@Param("id") Long id);
+    AgentRunEntity findVisibleById(@Param("id") Long id, @Param("ownerUserId") long ownerUserId);
 
     int insert(AgentRunEntity entity);
 

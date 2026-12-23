@@ -139,7 +139,7 @@ class AuthControllerTest {
 
     @Test
     void businessWritesRequireHeaderAndAllowBothRoles() throws Exception {
-        when(playground.cancelRun(7L)).thenReturn(new PlaygroundCancelResponse(true));
+        when(playground.cancelRun(any(CurrentUser.class), eq(7L))).thenReturn(new PlaygroundCancelResponse(true));
         for (String role : List.of("ADMIN", "SUPER_ADMIN")) {
             user.setRole(role);
             var client = login();
@@ -154,7 +154,7 @@ class AuthControllerTest {
             mvc.perform(post("/api/playground/runs/7/cancel").session(client).header("X-CSRF-TOKEN", token))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.cancelled").value(true));
         }
-        verify(playground, times(2)).cancelRun(7L);
+        verify(playground, times(2)).cancelRun(argThat(current -> current.id() == 7), eq(7L));
     }
 
     @Test
@@ -183,7 +183,7 @@ class AuthControllerTest {
     void authorizedStreamCompletesAfterLogoutWithoutDispatchingAnotherRun() throws Exception {
         var admin = login();
         var emitter = new SseEmitter();
-        when(playground.streamChat(any())).thenReturn(emitter);
+        when(playground.streamChat(any(CurrentUser.class), any())).thenReturn(emitter);
         String token = csrf(admin);
         var result = mvc.perform(post("/api/playground/chat/stream").session(admin).header("X-CSRF-TOKEN", token)
                         .contentType("application/json").accept("text/event-stream")
@@ -195,7 +195,7 @@ class AuthControllerTest {
         mvc.perform(asyncDispatch(result)).andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith("text/event-stream"))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("data:sample")));
-        verify(playground).streamChat(any());
+        verify(playground).streamChat(argThat(current -> current.id() == 7), any());
         verifyNoMoreInteractions(playground);
     }
 

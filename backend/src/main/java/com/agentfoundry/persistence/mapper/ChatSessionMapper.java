@@ -12,7 +12,11 @@ public interface ChatSessionMapper {
 
     ChatSessionEntity findBySessionKey(@Param("sessionKey") String sessionKey);
 
+    ChatSessionEntity findPlaygroundSession(@Param("sessionKey") String sessionKey,
+                                             @Param("ownerUserId") long ownerUserId);
+
     List<ChatSessionEntity> findPlaygroundSessions(
+            @Param("ownerUserId") long ownerUserId,
             @Param("agentId") Long agentId,
             @Param("limit") int limit
     );
@@ -23,5 +27,5 @@ public interface ChatSessionMapper {
 
     int updateTitle(@Param("id") Long id, @Param("title") String title);
 
-    int deleteById(@Param("id") Long id);
+    int deletePlaygroundSession(@Param("id") Long id, @Param("ownerUserId") long ownerUserId);
 }

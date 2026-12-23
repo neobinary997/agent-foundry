@@ -28,9 +28,9 @@ public class SessionContextLoader {
         this.objectMapper = objectMapper;
     }
 
-    public List<LlmMessage> loadHistory(long sessionId, int historyWindowSize, ChatType chatType) {
+    public List<LlmMessage> loadHistory(long sessionId, int historyWindowSize, ChatType chatType, Long ownerUserId) {
         int limit = historyWindowSize > 0 ? historyWindowSize : 20;
-        List<ChatMessageEntity> recent = chatMessageMapper.findRecentBySessionId(sessionId, limit);
+        List<ChatMessageEntity> recent = chatMessageMapper.findRecentBySessionId(sessionId, limit, ownerUserId);
         return repairAndConvert(recent, chatType);
     }
 

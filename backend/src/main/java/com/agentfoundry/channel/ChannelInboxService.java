@@ -220,7 +220,7 @@ public class ChannelInboxService {
             InboundMessage message = new InboundMessage(sessionKey, SessionSourceType.CHANNEL,
                     chatType, row.channelId(), agentId, row.externalChatId(),
                     chatType == ChatType.DM ? row.senderId() : null, row.senderId(), senderName,
-                    row.content(), row.id(), senderName);
+                    row.content(), row.id(), senderName, null);
             sink = connection.reply(row.externalMessageId(), row.externalChatId());
             StreamingReplySink active = sink;
             var handle = dispatcher.dispatch(message, event -> {

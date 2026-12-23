@@ -2,6 +2,7 @@ package com.agentfoundry.playground;
 
 import com.agentfoundry.admin.dto.ChatMessageView;
 import com.agentfoundry.admin.service.AgentRunAdminService;
+import com.agentfoundry.auth.CurrentUser;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
 import com.agentfoundry.gateway.CancellationToken;
@@ -30,7 +31,6 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
@@ -61,24 +61,25 @@ public class PlaygroundService {
         this.objectMapper = objectMapper;
     }
 
-    public List<PlaygroundSessionView> listSessions(Long agentId, int limit) {
+    public List<PlaygroundSessionView> listSessions(CurrentUser user, Long agentId, int limit) {
         int safeLimit = Math.min(50, Math.max(1, limit));
-        return sessionMapper.findPlaygroundSessions(agentId, safeLimit).stream()
+        return sessionMapper.findPlaygroundSessions(user.id(), agentId, safeLimit).stream()
                 .map(PlaygroundSessionView::from)
                 .toList();
     }
 
     @Transactional
-    public PlaygroundSessionView createSession(CreatePlaygroundSessionRequest req) {
+    public PlaygroundSessionView createSession(CurrentUser user, CreatePlaygroundSessionRequest req) {
         AgentEntity agent = agentMapper.findById(req.agentId());
         if (agent == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "Agent 不存在: id=" + req.agentId());
         }
-        String sessionKey = generateSessionKey(req.agentId());
+        String sessionKey = InboundMessage.newPlaygroundKey(req.agentId());
         ChatSessionEntity entity = new ChatSessionEntity();
         entity.setSessionKey(sessionKey);
         entity.setSourceType(SessionSourceType.PLAYGROUND.name());
         entity.setAgentId(req.agentId());
+        entity.setOwnerUserId(user.id());
         entity.setChatType(ChatType.PLAYGROUND.name());
         entity.setTitle(req.title() != null && !req.title().isBlank() ? req.title().trim() : null);
         entity.setLastActiveAt(LocalDateTime.now(ZoneOffset.UTC));
@@ -86,30 +87,31 @@ public class PlaygroundService {
         return PlaygroundSessionView.from(entity);
     }
 
-    public List<ChatMessageView> listMessages(String sessionKey) {
-        ChatSessionEntity session = requirePlaygroundSession(sessionKey);
-        return messageMapper.findBySessionId(session.getId()).stream()
+    public List<ChatMessageView> listMessages(CurrentUser user, String sessionKey) {
+        ChatSessionEntity session = requirePlaygroundSession(sessionKey, user.id());
+        return messageMapper.findBySessionId(session.getId(), user.id()).stream()
                 .map(runAdminService::toMessageView)
                 .toList();
     }
 
     @Transactional
-    public void clearMessages(String sessionKey) {
-        ChatSessionEntity session = requirePlaygroundSession(sessionKey);
-        messageMapper.deleteBySessionId(session.getId());
+    public void clearMessages(CurrentUser user, String sessionKey) {
+        ChatSessionEntity session = requirePlaygroundSession(sessionKey, user.id());
+        messageMapper.deleteBySessionId(session.getId(), user.id());
     }
 
     @Transactional
-    public void deleteSession(String sessionKey) {
-        ChatSessionEntity session = requirePlaygroundSession(sessionKey);
-        messageMapper.deleteBySessionId(session.getId());
-        sessionMapper.deleteById(session.getId());
+    public void deleteSession(CurrentUser user, String sessionKey) {
+        ChatSessionEntity session = requirePlaygroundSession(sessionKey, user.id());
+        messageMapper.deleteBySessionId(session.getId(), user.id());
+        // 删除后只剩 Run 自身的归属，不能让原来冲突的记录因此变得可见。
+        if (sessionMapper.deletePlaygroundSession(session.getId(), user.id()) != 1) {
+            throw new BizException(ErrorCode.CONFLICT, "会话已变更或运行记录归属不一致，无法删除");
+        }
     }
 
-    public SseEmitter streamChat(PlaygroundChatRequest req) {
-        String sessionKey = (req.sessionKey() != null && !req.sessionKey().isBlank())
-                ? req.sessionKey().trim()
-                : generateSessionKey(req.agentId());
+    public SseEmitter streamChat(CurrentUser user, PlaygroundChatRequest req) {
+        String sessionKey = req.sessionKey() == null ? null : req.sessionKey().trim();
 
         SseEmitter emitter = new SseEmitter(0L);
         CancellationToken token = new CancellationToken();
@@ -150,12 +152,13 @@ public class PlaygroundService {
                 null,
                 req.agentId(),
                 null,
-                "playground-admin",
-                "playground-admin",
-                "管理员",
+                null,
+                Long.toString(user.id()),
+                user.displayName(),
                 req.message().trim(),
                 null,
-                null
+                null,
+                user.id()
         );
 
         SessionExecutionHandle handle = sessionDispatcher.dispatch(inbound, listener, token);
@@ -167,8 +170,8 @@ public class PlaygroundService {
         return emitter;
     }
 
-    public PlaygroundCancelResponse cancelRun(long runId) {
-        return new PlaygroundCancelResponse(sessionDispatcher.cancelRun(runId));
+    public PlaygroundCancelResponse cancelRun(CurrentUser user, long runId) {
+        return new PlaygroundCancelResponse(sessionDispatcher.cancelPlaygroundRun(runId, user.id()));
     }
 
     private void sendSse(
@@ -200,18 +203,14 @@ public class PlaygroundService {
         }
     }
 
-    private ChatSessionEntity requirePlaygroundSession(String sessionKey) {
+    private ChatSessionEntity requirePlaygroundSession(String sessionKey, long ownerUserId) {
         if (sessionKey == null || sessionKey.isBlank()) {
             throw new BizException(ErrorCode.BAD_REQUEST, "sessionKey 不能为空");
         }
-        ChatSessionEntity session = sessionMapper.findBySessionKey(sessionKey.trim());
-        if (session == null || !SessionSourceType.PLAYGROUND.name().equals(session.getSourceType())) {
-            throw new BizException(ErrorCode.NOT_FOUND, "Playground 会话不存在: " + sessionKey);
+        ChatSessionEntity session = sessionMapper.findPlaygroundSession(sessionKey.trim(), ownerUserId);
+        if (session == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "Playground 会话不存在");
         }
         return session;
-    }
-
-    private static String generateSessionKey(Long agentId) {
-        return "PLAYGROUND:" + agentId + ":" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     }
 }
