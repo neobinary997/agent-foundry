@@ -45,8 +45,8 @@ services:
         - CMD-SHELL
         - >-
           wget -q -T 3 -O /dev/null http://127.0.0.1:8081/ &&
-          wget -q -T 3 -O - 'http://127.0.0.1:8081/api/admin/runs?page=1&pageSize=1'
-          | grep -q '"code":"OK"'
+          response=$$(wget -q -T 3 -O - http://127.0.0.1:8081/api/health/ready) &&
+          [ "$$response" = READY ]
       interval: 5s
       timeout: 8s
       retries: 6
