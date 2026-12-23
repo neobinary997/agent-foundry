@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 umask 077
 export LC_ALL=C
 run="$PWD/.run"
-api='/api/admin/runs?page=1&pageSize=1'
+readiness_path='/api/health/ready'
 
 # 记录启动时间，防止旧 PID 被其他进程复用。
 start_time() {
@@ -52,8 +52,7 @@ ready() {
     port=5173
     curl -fsS --max-time 2 -o /dev/null "http://127.0.0.1:$port/" || return 1
   fi
-  curl -fsS --max-time 2 "http://127.0.0.1:$port$api" |
-    grep -E '"code"[[:space:]]*:[[:space:]]*"OK"' >/dev/null
+  curl -fsS --max-time 2 "http://127.0.0.1:$port$readiness_path" | grep -Fxq 'READY'
 }
 
 launch() {
