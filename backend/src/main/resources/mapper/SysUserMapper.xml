@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agentfoundry.persistence.mapper.SysUserMapper">
+
+    <resultMap id="SysUserResultMap" type="com.agentfoundry.persistence.entity.SysUserEntity">
+        <id property="id" column="id"/>
+        <result property="username" column="username"/>
+        <result property="displayName" column="display_name"/>
+        <result property="passwordHash" column="password_hash"/>
+        <result property="role" column="role"/>
+        <result property="enabled" column="enabled"/>
+        <result property="mustChangePassword" column="must_change_password"/>
+        <result property="failedLoginCount" column="failed_login_count"/>
+        <result property="lockedUntil" column="locked_until"/>
+        <result property="lastLoginAt" column="last_login_at"/>
+    </resultMap>
+
+    <sql id="SelectColumns">
+        id, username, display_name, password_hash, role, enabled, must_change_password,
+        failed_login_count, locked_until, last_login_at
+    </sql>
+
+    <select id="findByUsername" resultMap="SysUserResultMap">
+        SELECT <include refid="SelectColumns"/>
+        FROM sys_user
+        WHERE username = #{username}
+    </select>
+
+    <select id="findById" resultMap="SysUserResultMap">
+        SELECT <include refid="SelectColumns"/>
+        FROM sys_user
+        WHERE id = #{id}
+    </select>
+
+    <select id="findFirstIdForUpdate" resultType="long">
+        SELECT id FROM sys_user ORDER BY id LIMIT 1 FOR UPDATE
+    </select>
+
+    <insert id="insert" parameterType="com.agentfoundry.persistence.entity.SysUserEntity"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO sys_user (username, display_name, password_hash, role, enabled, must_change_password)
+        VALUES (#{username}, #{displayName}, #{passwordHash}, #{role}, #{enabled}, #{mustChangePassword})
+    </insert>
+</mapper>

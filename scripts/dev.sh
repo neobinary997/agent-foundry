@@ -88,13 +88,15 @@ case ${1:-} in
       fi
     done
     [[ -x frontend/node_modules/.bin/vite ]] || { echo '请先 make setup。' >&2; exit 1; }
-    make backend
+    # 仅后端运行时需要首位管理员的初始化凭据。
+    (unset AGENTFOUNDRY_INITIAL_ADMIN_USERNAME AGENTFOUNDRY_INITIAL_ADMIN_PASSWORD; make backend)
     trap 'stop_all; rmdir "$run/starting"' EXIT
     trap 'exit 1' INT TERM
     launch backend java -jar "$PWD"/backend/target/agentfoundry-backend-*.jar \
       --server.address=127.0.0.1 --server.port=8080 \
       "--spring.flyway.enabled=${MIGRATE:-false}" \
       '--spring.config.additional-location=optional:file:../.env[.properties],optional:file:./src/main/resources/application-local.yml'
+    unset AGENTFOUNDRY_INITIAL_ADMIN_USERNAME AGENTFOUNDRY_INITIAL_ADMIN_PASSWORD
     launch frontend node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5173 --strictPort
     trap 'rmdir "$run/starting"' EXIT
     echo 'http://127.0.0.1:5173'

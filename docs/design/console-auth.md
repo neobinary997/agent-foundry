@@ -51,7 +51,7 @@
 | `GET /api/admin/login-logs` | 可选 `userId`、`username`、`result`、`from`、`to`、分页 | `PageResult<LoginLog>`，按事件时间、ID 倒序 |
 
 - `User` 在 `CurrentUser` 基础上增加布尔值 `enabled` 和可空时间 `lastLoginAt`。账号名去首尾空白后仅允许 1～64 个 ASCII 字母、数字、点、下划线或连字符，统一转小写再查重、存储和登录。显示名去首尾空白后为 1～64 个字符。
-- 密码字段均为非空字符串，保留原文空白，不截断。初始、临时与新密码共用 #257 的强度与编码长度校验。本人改密须设置不同的新密码。临时密码由管理员提交，提交成功或关闭表单即清空。
+- 密码字段遵循[统一密码规则](../business-rules.md#账号与登录失效)。本人改密须设置不同的新密码。临时密码由管理员提交，提交成功或关闭表单即清空。
 - 列表使用查询参数，默认 `page=1`、`pageSize=20`，页码从 1 开始，每页 1～100 条。[PageResult](../../backend/src/main/java/com/agentfoundry/admin/dto/PageResult.java) 包含 `items` 数组、过滤后的 `total`、`page`、`pageSize`。
 - 日志筛选条件取交集，账号规范化后精确匹配。时间用 ISO 8601 UTC 字符串，按浏览器本地时间展示。查询范围为 `[from, to)`，可省任一端，同时指定时须 `from < to`。
 

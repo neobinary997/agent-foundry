@@ -5,6 +5,8 @@ server:
 logging:
   level:
     com.lark.oapi: OFF
+    # 禁止 MyBatis 调试输出账号查询结果及写入的密码哈希。
+    com.agentfoundry.persistence.mapper.SysUserMapper: OFF
 
 spring:
   application:
