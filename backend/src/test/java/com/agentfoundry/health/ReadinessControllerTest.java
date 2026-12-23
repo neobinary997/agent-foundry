@@ -12,7 +12,10 @@ import org.springframework.test.web.servlet.ResultActions;
 import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
@@ -36,8 +39,7 @@ class ReadinessControllerTest {
 
     @Test
     void readyWhenAcceptingTrafficAndConnectionIsValid() throws Exception {
-        acceptingTraffic();
-        when(dataSource.getConnection()).thenReturn(connection);
+        availableConnection();
         when(connection.isValid(1)).thenReturn(true);
 
         assertResponse(mvc.perform(get(PATH)), 200, "READY");
@@ -55,8 +57,7 @@ class ReadinessControllerTest {
 
     @Test
     void invalidConnectionIsNotReadyAndIsClosed() throws Exception {
-        acceptingTraffic();
-        when(dataSource.getConnection()).thenReturn(connection);
+        availableConnection();
         when(connection.isValid(1)).thenReturn(false);
 
         assertResponse(mvc.perform(get(PATH)), 503, "NOT_READY");
@@ -73,12 +74,33 @@ class ReadinessControllerTest {
 
     @Test
     void validationFailureClosesConnection() throws Exception {
-        acceptingTraffic();
-        when(dataSource.getConnection()).thenReturn(connection);
+        availableConnection();
         when(connection.isValid(1)).thenThrow(new SQLException("validation detail"));
 
         assertResponse(mvc.perform(get(PATH)), 503, "NOT_READY");
         verify(connection).close();
+    }
+
+    @Test
+    void slowAcquisitionReturns503WithinClientBudgetAndDoesNotQueueMoreChecks() throws Exception {
+        acceptingTraffic();
+        CountDownLatch release = new CountDownLatch(1);
+        when(dataSource.getConnection()).thenAnswer(invocation -> {
+            release.await(5, TimeUnit.SECONDS);
+            return connection;
+        });
+        when(connection.isValid(1)).thenReturn(true);
+
+        try {
+            long start = System.nanoTime();
+            assertResponse(mvc.perform(get(PATH)), 503, "NOT_READY");
+            assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(2));
+            assertResponse(mvc.perform(get(PATH)), 503, "NOT_READY");
+            verify(dataSource, times(1)).getConnection();
+        } finally {
+            release.countDown();
+        }
+        verify(connection, timeout(1000)).close();
     }
 
     @Test
@@ -100,6 +122,11 @@ class ReadinessControllerTest {
 
     private void acceptingTraffic() {
         when(availability.getReadinessState()).thenReturn(ReadinessState.ACCEPTING_TRAFFIC);
+    }
+
+    private void availableConnection() throws SQLException {
+        acceptingTraffic();
+        when(dataSource.getConnection()).thenReturn(connection);
     }
 
     private void assertResponse(ResultActions result, int statusCode, String body) throws Exception {

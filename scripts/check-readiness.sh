@@ -3,8 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 image=${1:?需要已构建的前端镜像}
+# compose config 为再次解析转义了美元符号，直接交给 shell 前还原。
 check=$(docker compose --env-file /dev/null -f compose.yaml config --format json |
-  node -e 'console.log(JSON.parse(require("node:fs").readFileSync(0)).services.frontend.healthcheck.test[1])')
+  node -e 'console.log(JSON.parse(require("node:fs").readFileSync(0)).services.frontend.healthcheck.test[1].replaceAll("$$", "$"))')
 proxy=
 upstream=
 network=$(docker network create --internal "readiness-$$")
@@ -23,7 +24,7 @@ server {
     listen 8080;
     location = /api/health/ready {
         if (-f /tmp/down) { return 503 "NOT_READY"; }
-        if (-f /tmp/fallback) { return 200 "<html>READY</html>"; }
+        if (-f /tmp/fallback) { return 200 "<html>\nREADY\n</html>"; }
         return 200 "READY";
     }
     location / { return 404; }

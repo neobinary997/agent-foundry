@@ -47,12 +47,13 @@ stop_all() {
 }
 
 ready() {
-  local port=8080
+  local port=8080 response
   if [[ $1 == frontend ]]; then
     port=5173
     curl -fsS --max-time 2 -o /dev/null "http://127.0.0.1:$port/" || return 1
   fi
-  curl -fsS --max-time 2 "http://127.0.0.1:$port$readiness_path" | grep -Fxq 'READY'
+  response=$(curl -fsS --max-time 2 -w ' %{http_code}' "http://127.0.0.1:$port$readiness_path") || return 1
+  [[ $response == 'READY 200' ]]
 }
 
 launch() {
