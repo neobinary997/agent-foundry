@@ -19,7 +19,7 @@ logging:
 
 spring:
   application:
-    name: backend
+    name: agent-foundry
   threads:
     virtual:
       enabled: true
