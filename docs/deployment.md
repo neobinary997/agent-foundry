@@ -13,14 +13,16 @@
 
 ### 连接与密钥配置
 
+从旧版升级时，去掉环境变量名开头的项目名和下划线，保留原值。同步更新 `.env`、服务管理器和启动参数。自定义 YAML 中将 `auth`、`crypto`、`http`、`channel` 移到顶层，例如 `crypto.master-key`。新版本只读取新键名，回滚时恢复配套配置和 Compose 文件。
+
 Compose 使用权限为 `600` 的 `.env`，手动部署通过服务管理器的受保护配置注入下列变量。不要把值写入命令行、前端构建变量或发布记录。
 
 | 变量 | 要求 |
 | --- | --- |
-| `AGENTFOUNDRY_DB_URL` | 指向已准备好的专用库，例如 `jdbc:mysql://<数据库主机>:3306/agentfoundry?serverTimezone=UTC&characterEncoding=utf8`。按目标环境配置数据库连接保护。 |
-| `AGENTFOUNDRY_DB_USERNAME` | 专用账号。确认具备业务表读写和本次已批准的 Flyway 脚本所需权限。 |
-| `AGENTFOUNDRY_DB_PASSWORD` | 由部署环境注入的数据库密码。 |
-| `AGENTFOUNDRY_CRYPTO_KEY` | 推荐将 32 字节随机密钥编码为 Base64。独立备份并记录版本。升级、回滚、恢复同一数据库时沿用原密钥，否则历史模型、MCP 和渠道凭据无法解密。 |
+| `DB_URL` | 指向已准备好的专用库，例如 `jdbc:mysql://<数据库主机>:3306/agentfoundry?serverTimezone=UTC&characterEncoding=utf8`。按目标环境配置数据库连接保护。 |
+| `DB_USERNAME` | 专用账号。确认具备业务表读写和本次已批准的 Flyway 脚本所需权限。 |
+| `DB_PASSWORD` | 由部署环境注入的数据库密码。 |
+| `CRYPTO_KEY` | 推荐将 32 字节随机密钥编码为 Base64。独立备份并记录版本。升级、回滚、恢复同一数据库时沿用原密钥，否则历史模型、MCP 和渠道凭据无法解密。 |
 
 ### 首位管理员初始化
 
@@ -28,14 +30,14 @@ Compose 使用权限为 `600` 的 `.env`，手动部署通过服务管理器的�
 
 | 变量 | 首次启动要求 |
 | --- | --- |
-| `AGENTFOUNDRY_INITIAL_ADMIN_USERNAME` | 符合[账号格式](design/console-auth.md#用户管理与日志查询)，规范化后同时作为初始显示名。 |
-| `AGENTFOUNDRY_INITIAL_ADMIN_PASSWORD` | 使用独立的随机密码，遵循[密码规则](business-rules.md#账号与登录失效)。含特殊字符时注意配置文件的转义规则，优先通过进程环境注入。 |
+| `INITIAL_ADMIN_USERNAME` | 符合[账号格式](design/console-auth.md#用户管理与日志查询)，规范化后同时作为初始显示名。 |
+| `INITIAL_ADMIN_PASSWORD` | 使用独立的随机密码，遵循[密码规则](business-rules.md#账号与登录失效)。含特殊字符时注意配置文件的转义规则，优先通过进程环境注入。 |
 
 缺失或无效时启动失败，根据报错中的变量名修正后重试。成功后首位账号为 `SUPER_ADMIN`，已标记首次登录须改密。移除两项配置并重启后端，Compose 使用 `docker compose up -d --wait` 重建容器。登录后按提示改密并重新登录。已有账号时调整这两项无法重置密码或恢复停用账号。
 
 ### 登录有效期
 
-后端与 Compose 可通过 `AGENTFOUNDRY_AUTH_IDLE_TIMEOUT` 和 `AGENTFOUNDRY_AUTH_MAX_LIFETIME` 分别配置空闲时间和最长有效期。使用带单位的时长，例如 `30m`、`8h`，最短 1 秒。默认值和续期规则见[账号与登录失效](business-rules.md#账号与登录失效)。修改后需重启后端并重新登录。
+后端与 Compose 可通过 `AUTH_IDLE_TIMEOUT` 和 `AUTH_MAX_LIFETIME` 分别配置空闲时间和最长有效期。使用带单位的时长，例如 `30m`、`8h`，最短 1 秒。默认值和续期规则见[账号与登录失效](business-rules.md#账号与登录失效)。修改后需重启后端并重新登录。
 
 ## Docker Compose 单机部署
 
@@ -64,7 +66,7 @@ chmod 600 .env
 | --- | --- | --- |
 | `COMPOSE_PROFILES` | `mysql` | 留空 |
 | `MYSQL_ROOT_PASSWORD` | 独立强密码，仅传入 MySQL 容器 | 留空 |
-| `AGENTFOUNDRY_DB_URL` | 保留模板中的 `mysql:3306/agentfoundry` | 容器可访问的已有专用库 JDBC 地址 |
+| `DB_URL` | 保留模板中的 `mysql:3306/agentfoundry` | 容器可访问的已有专用库 JDBC 地址 |
 | 数据库账号及密码 | 填写非 root 用户和独立密码，空卷首次启动时创建 | 填写已授权的数据库用户和密码 |
 
 自带模式使用 `mysql:8.4` 和命名卷 `mysql-data`，不映射数据库端口。修改环境变量不会重设已初始化卷中的密码。不要使用 `docker compose down -v`。外接模式不启动数据库，容器内的 `localhost` 指向容器自身。切换模式前先停旧实例并核对数据库、备份和密钥，切换配置不会复制数据。
@@ -97,7 +99,7 @@ make setup
 make build
 ```
 
-构建包含 [JAR 内容检查](../scripts/check-jar.sh)。失败时停止发布。记录提交号和产物校验值，保留上一版。只分发 `target/agentfoundry-backend-*.jar` 和 `frontend/dist/` 下的静态文件。
+构建包含 [JAR 内容检查](../scripts/check-jar.sh)。失败时停止发布。记录提交号和产物校验值，保留上一版。只分发 `target/backend-*.jar` 和 `frontend/dist/` 下的静态文件。
 
 ### 启动后端
 
@@ -107,11 +109,11 @@ make build
 
 ```sh
 set -eu
-: "${AGENTFOUNDRY_DB_URL:?缺少数据库地址}"
-: "${AGENTFOUNDRY_DB_USERNAME:?缺少数据库账号}"
-: "${AGENTFOUNDRY_DB_PASSWORD:?缺少数据库密码}"
-: "${AGENTFOUNDRY_CRYPTO_KEY:?缺少主密钥}"
-exec java -jar agentfoundry-backend-*.jar --server.address=127.0.0.1 --server.port=8080
+: "${DB_URL:?缺少数据库地址}"
+: "${DB_USERNAME:?缺少数据库账号}"
+: "${DB_PASSWORD:?缺少数据库密码}"
+: "${CRYPTO_KEY:?缺少主密钥}"
+exec java -jar backend-*.jar --server.address=127.0.0.1 --server.port=8080
 ```
 
 ### 托管静态页面与流式接口

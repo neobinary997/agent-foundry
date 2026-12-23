@@ -11,8 +11,8 @@ import java.util.function.Function;
 @Service
 public class InitialAdminInitializer {
 
-    static final String USERNAME_ENV = "AGENTFOUNDRY_INITIAL_ADMIN_USERNAME";
-    static final String PASSWORD_ENV = "AGENTFOUNDRY_INITIAL_ADMIN_PASSWORD";
+    static final String USERNAME_ENV = "INITIAL_ADMIN_USERNAME";
+    static final String PASSWORD_ENV = "INITIAL_ADMIN_PASSWORD";
 
     private final SysUserMapper users;
     private final PasswordCodec passwords;

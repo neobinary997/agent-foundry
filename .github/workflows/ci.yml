@@ -40,18 +40,18 @@ jobs:
           make build
       - name: Verify Compose profiles and runtime images
         env:
-          AGENTFOUNDRY_DB_URL: jdbc:mysql://db.invalid:3306/agentfoundry
-          AGENTFOUNDRY_DB_USERNAME: placeholder
-          AGENTFOUNDRY_DB_PASSWORD: placeholder
-          AGENTFOUNDRY_CRYPTO_KEY: placeholder
+          DB_URL: jdbc:mysql://db.invalid:3306/agentfoundry
+          DB_USERNAME: placeholder
+          DB_PASSWORD: placeholder
+          CRYPTO_KEY: placeholder
         run: |
           test "$(docker compose config --services | sort | xargs)" = "backend frontend"
           test "$(COMPOSE_PROFILES=mysql MYSQL_ROOT_PASSWORD=placeholder docker compose config --services | sort | xargs)" = "backend frontend mysql"
-          docker build --target backend -t agentfoundry-backend:ci .
-          docker build --target frontend -t agentfoundry-frontend:ci .
-          docker run --rm --entrypoint java agentfoundry-backend:ci -version
-          docker run --rm agentfoundry-frontend:ci nginx -t
-          bash scripts/check-readiness.sh agentfoundry-frontend:ci
+          docker build --target backend -t backend:ci .
+          docker build --target frontend -t frontend:ci .
+          docker run --rm --entrypoint java backend:ci -version
+          docker run --rm frontend:ci nginx -t
+          bash scripts/check-readiness.sh frontend:ci
       - name: Set up Buildx
         if: github.event_name == 'push'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4

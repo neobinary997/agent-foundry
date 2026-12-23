@@ -40,7 +40,7 @@ public class ChannelInboxService {
 
     public ChannelInboxService(ChannelInboxMapper inbox, ChannelMapper channels,
                                ChannelConnections connections, SessionDispatcher dispatcher, SessionSerialExecutor sessions,
-                               @Value("${agentfoundry.channel.receive-only:false}") boolean receiveOnly) {
+                               @Value("${channel.receive-only:false}") boolean receiveOnly) {
         this.receiveOnly = receiveOnly;
         this.inbox = inbox;
         this.channels = channels;

@@ -11,8 +11,7 @@ import java.util.concurrent.TimeUnit;
 public class OkHttpConfig {
 
     @Bean
-    public OkHttpClient okHttpClient(AgentFoundryProperties properties) {
-        AgentFoundryProperties.Http http = properties.getHttp();
+    public OkHttpClient okHttpClient(HttpProperties http) {
         ConnectionPool pool = new ConnectionPool(
                 http.getMaxIdleConnections(),
                 http.getKeepAliveMinutes(),

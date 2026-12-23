@@ -15,7 +15,7 @@ type AuthState = {
 let state: AuthState = { status: 'loading', user: null, error: null }
 let generation = 0
 const listeners = new Set<() => void>()
-const authMarkerKey = 'agentfoundry-auth-change'
+const authMarkerKey = 'auth-change'
 let authMarker: string | null | undefined
 let onAuthChange: (() => void) | undefined
 

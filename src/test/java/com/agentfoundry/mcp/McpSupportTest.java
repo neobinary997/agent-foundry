@@ -1,6 +1,6 @@
 package com.agentfoundry.mcp;
 
-import com.agentfoundry.config.AgentFoundryProperties;
+import com.agentfoundry.config.HttpProperties;
 import com.agentfoundry.gateway.CancellationToken;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
@@ -220,7 +220,7 @@ class McpSupportTest {
 
             server.start();
             String endpointUrl = server.url("/api/mcp?env=test") + "&key= TEST_ONLY";
-            AgentFoundryProperties props = new AgentFoundryProperties();
+            HttpProperties props = new HttpProperties();
             McpClientManager manager = new McpClientManager(props, objectMapper);
             try {
                 McpServerConfig config = new McpServerConfig(

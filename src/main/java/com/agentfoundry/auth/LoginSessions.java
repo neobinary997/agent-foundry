@@ -32,8 +32,8 @@ public class LoginSessions {
     final HttpSessionCsrfTokenRepository csrf = new HttpSessionCsrfTokenRepository();
 
     public LoginSessions(Clock clock,
-                         @Value("${agentfoundry.auth.idle-timeout}") Duration idleTimeout,
-                         @Value("${agentfoundry.auth.max-lifetime}") Duration maxLifetime) {
+                         @Value("${auth.idle-timeout}") Duration idleTimeout,
+                         @Value("${auth.max-lifetime}") Duration maxLifetime) {
         if (idleTimeout.compareTo(Duration.ofSeconds(1)) < 0 || maxLifetime.compareTo(Duration.ofSeconds(1)) < 0) {
             throw new IllegalArgumentException("登录空闲时间与最长有效期须至少为 1 秒");
         }

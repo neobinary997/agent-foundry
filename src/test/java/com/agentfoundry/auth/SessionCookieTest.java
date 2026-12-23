@@ -26,8 +26,8 @@ import static org.mockito.Mockito.mock;
 
 @SpringBootTest(classes = SessionCookieTest.Config.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"spring.config.name=cookie-test", "server.address=127.0.0.1",
-                "server.servlet.session.cookie.secure=true", "agentfoundry.auth.idle-timeout=2h",
-                "agentfoundry.auth.max-lifetime=24h"})
+                "server.servlet.session.cookie.secure=true", "auth.idle-timeout=2h",
+                "auth.max-lifetime=24h"})
 class SessionCookieTest {
     @Configuration
     @EnableAutoConfiguration(exclude = {DataSourceAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})

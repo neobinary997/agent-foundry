@@ -220,14 +220,14 @@ test('another tab changing identity clears state before restore and blocks an ol
         assert.equal(store.getAuthState().user, null)
         refresh = auth.restoreIdentity()
       })
-      values.set('agentfoundry-auth-change', 'another-tab')
+      values.set('auth-change', 'another-tab')
       // The storage event may still be queued when the old tab submits.
       await assert.rejects(client.apiRequest('/api/admin/example', { method: 'POST' }), { code: 'SESSION_CHANGED' })
       await refresh
       assert.equal(store.getAuthState().user.id, 2)
       assert.equal(calls.filter(c => c.path === '/api/admin/example').length, 0)
-      values.set('agentfoundry-auth-change', 'logout')
-      events.get('storage')({ key: 'agentfoundry-auth-change' })
+      values.set('auth-change', 'logout')
+      events.get('storage')({ key: 'auth-change' })
       assert.equal(store.getAuthState().user, null)
       await refresh
     })
@@ -295,8 +295,8 @@ test('each marker change invalidates an earlier identity restore while loading',
       })
       const initial = auth.restoreIdentity()
       for (const marker of ['first', 'second']) {
-        values.set('agentfoundry-auth-change', marker)
-        events.get('storage')({ key: 'agentfoundry-auth-change' })
+        values.set('auth-change', marker)
+        events.get('storage')({ key: 'auth-change' })
       }
       assert.equal(responses.length, 3)
       responses[1](ok({ ...user, id: 2 }))

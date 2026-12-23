@@ -1,6 +1,6 @@
 package com.agentfoundry.mcp;
 
-import com.agentfoundry.config.AgentFoundryProperties;
+import com.agentfoundry.config.HttpProperties;
 import com.agentfoundry.gateway.CancellationToken;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
@@ -37,12 +37,12 @@ public class McpClientManager implements DisposableBean {
     public record RawCallResult(boolean isError, String content) {
     }
 
-    private final AgentFoundryProperties properties;
+    private final HttpProperties properties;
     private final ObjectMapper objectMapper;
     private final ConcurrentHashMap<Long, CachedClient> clientCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, ReentrantLock> serverLocks = new ConcurrentHashMap<>();
 
-    public McpClientManager(AgentFoundryProperties properties, ObjectMapper objectMapper) {
+    public McpClientManager(HttpProperties properties, ObjectMapper objectMapper) {
         this.properties = properties;
         this.objectMapper = objectMapper;
     }
@@ -200,7 +200,7 @@ public class McpClientManager implements DisposableBean {
     private McpClientTransport buildTransport(McpServerConfig config) {
         McpEndpointUriParser.ParsedEndpoint parsed = McpEndpointUriParser.parse(config.endpointUrl());
         Duration connectTimeout = Duration.ofSeconds(
-                Math.max(3, properties.getHttp().getConnectTimeoutSeconds())
+                Math.max(3, properties.getConnectTimeoutSeconds())
         );
         Map<String, String> headers = config.authHeaders();
         McpSyncHttpClientRequestCustomizer customizer = (builder, method, uri, body, context) -> {

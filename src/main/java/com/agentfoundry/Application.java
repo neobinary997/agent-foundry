@@ -9,10 +9,10 @@ import java.util.TimeZone;
 
 @SpringBootApplication(exclude = UserDetailsServiceAutoConfiguration.class)
 @MapperScan("com.agentfoundry.persistence.mapper")
-public class AgentFoundryApplication {
+public class Application {
 
     public static void main(String[] args) {
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
-        SpringApplication.run(AgentFoundryApplication.class, args);
+        SpringApplication.run(Application.class, args);
     }
 }

@@ -11,7 +11,7 @@
 | CardKit 流式卡片 | `cardkit:card:write` |
 | 发言人姓名（可选） | `contact:user.base:readonly`，无权限或查询超时时使用简写 ID |
 
-开发联调可临时设置 `--agentfoundry.channel.receive-only=true`。它影响该进程的全部渠道，新消息去重后记为 `IGNORED`，不查姓名、不回复、不执行或补跑。移除参数重启后，测试消息仍不会补发。
+开发联调可临时设置 `--channel.receive-only=true`。它影响该进程的全部渠道，新消息去重后记为 `IGNORED`，不查姓名、不回复、不执行或补跑。移除参数重启后，测试消息仍不会补发。
 
 ## 连接与入站
 

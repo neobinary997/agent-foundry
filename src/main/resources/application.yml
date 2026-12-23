@@ -19,16 +19,16 @@ logging:
 
 spring:
   application:
-    name: agentfoundry-backend
+    name: backend
   threads:
     virtual:
       enabled: true
   config:
     import: optional:classpath:application-local.yml
   datasource:
-    url: ${AGENTFOUNDRY_DB_URL:jdbc:mysql://127.0.0.1:3306/agentfoundry?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8}
-    username: ${AGENTFOUNDRY_DB_USERNAME:root}
-    password: ${AGENTFOUNDRY_DB_PASSWORD:}
+    url: ${DB_URL:jdbc:mysql://127.0.0.1:3306/agentfoundry?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8}
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:}
     driver-class-name: com.mysql.cj.jdbc.Driver
   flyway:
     enabled: true
@@ -39,13 +39,14 @@ mybatis:
   configuration:
     map-underscore-to-camel-case: true
 
-agentfoundry:
-  auth:
-    idle-timeout: ${AGENTFOUNDRY_AUTH_IDLE_TIMEOUT:2h}
-    max-lifetime: ${AGENTFOUNDRY_AUTH_MAX_LIFETIME:24h}
-  crypto:
-    master-key: ${AGENTFOUNDRY_CRYPTO_KEY:}
-  http:
-    connect-timeout-seconds: 15
-    max-idle-connections: 32
-    keep-alive-minutes: 5
+auth:
+  idle-timeout: ${AUTH_IDLE_TIMEOUT:2h}
+  max-lifetime: ${AUTH_MAX_LIFETIME:24h}
+
+crypto:
+  master-key: ${CRYPTO_KEY:}
+
+http:
+  connect-timeout-seconds: 15
+  max-idle-connections: 32
+  keep-alive-minutes: 5

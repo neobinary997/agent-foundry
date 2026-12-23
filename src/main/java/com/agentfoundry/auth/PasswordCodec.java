@@ -14,7 +14,7 @@ public class PasswordCodec {
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
     private final int minLength;
 
-    public PasswordCodec(@Value("${agentfoundry.auth.local-development:false}") boolean localDevelopment) {
+    public PasswordCodec(@Value("${auth.local-development:false}") boolean localDevelopment) {
         minLength = localDevelopment ? 5 : 15;
     }
 

@@ -1,6 +1,6 @@
 package com.agentfoundry.mcp;
 
-import com.agentfoundry.config.AgentFoundryProperties;
+import com.agentfoundry.config.HttpProperties;
 import com.agentfoundry.gateway.CancellationToken;
 import com.agentfoundry.gateway.ToolCall;
 import io.modelcontextprotocol.client.McpSyncClient;
@@ -36,7 +36,7 @@ class McpClientManagerFailureTest {
 
     @Test
     void connectionFailureDoesNotReplayToolCall() {
-        var manager = spy(new McpClientManager(new AgentFoundryProperties(), new ObjectMapper()));
+        var manager = spy(new McpClientManager(new HttpProperties(), new ObjectMapper()));
         var client = mock(McpSyncClient.class);
         var config = new McpServerConfig(1L, "test", McpTransportType.STREAMABLE_HTTP,
                 "http://localhost/mcp", Map.of(), "", 5);
@@ -50,7 +50,7 @@ class McpClientManagerFailureTest {
 
     @Test
     void cancelledCallDoesNotConnect() {
-        var manager = spy(new McpClientManager(new AgentFoundryProperties(), new ObjectMapper()));
+        var manager = spy(new McpClientManager(new HttpProperties(), new ObjectMapper()));
         var config = new McpServerConfig(1L, "test", McpTransportType.STREAMABLE_HTTP,
                 "http://localhost/mcp", Map.of(), "", 5);
         var token = new CancellationToken();

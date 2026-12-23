@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-jars=(target/agentfoundry-backend-*.jar)
+jars=(target/backend-*.jar)
 if [[ ${#jars[@]} != 1 || ! -s ${jars[0]} ]]; then
   echo '需要唯一的后端 JAR，请检查 target。' >&2
   exit 1
@@ -13,7 +13,7 @@ if grep -Eq '(^|/)(application-local\.[^/]+|\.env(\.[^/]+)?)$' <<< "$entries"; t
   exit 1
 fi
 for item in application.yml db/migration/V1__init.sql db/migration/V2__auth_and_playground_ownership.sql \
-    mapper/ChannelMapper.xml com/agentfoundry/AgentFoundryApplication.class; do
+    mapper/ChannelMapper.xml com/agentfoundry/Application.class; do
   grep -Fxq "BOOT-INF/classes/$item" <<< "$entries" || { echo "JAR 缺少 $item" >&2; exit 1; }
 done
 echo "JAR 校验通过 · ${jars[0]}"

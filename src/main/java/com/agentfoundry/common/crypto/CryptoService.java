@@ -2,8 +2,7 @@ package com.agentfoundry.common.crypto;
 
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
-import com.agentfoundry.config.AgentFoundryProperties;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.Cipher;
@@ -27,12 +26,7 @@ public class CryptoService {
     private final SecureRandom secureRandom = new SecureRandom();
     private final SecretKey secretKey;
 
-    @Autowired
-    public CryptoService(AgentFoundryProperties properties) {
-        this(properties.getCrypto().getMasterKey());
-    }
-
-    public CryptoService(String rawMasterKey) {
+    public CryptoService(@Value("${crypto.master-key:}") String rawMasterKey) {
         this.secretKey = parseKeyOrNull(rawMasterKey);
     }
 
@@ -80,7 +74,7 @@ public class CryptoService {
             byte[] plainBytes = cipher.doFinal(cipherBytes);
             return new String(plainBytes, StandardCharsets.UTF_8);
         } catch (GeneralSecurityException ex) {
-            throw new BizException(ErrorCode.CONFIGURATION_ERROR, "凭据解密失败，请检查 AGENTFOUNDRY_CRYPTO_KEY 是否匹配", ex);
+            throw new BizException(ErrorCode.CONFIGURATION_ERROR, "凭据解密失败，请检查 CRYPTO_KEY 是否匹配", ex);
         }
     }
 
@@ -88,7 +82,7 @@ public class CryptoService {
         if (secretKey == null) {
             throw new BizException(
                     ErrorCode.CONFIGURATION_ERROR,
-                    "未配置有效的 AGENTFOUNDRY_CRYPTO_KEY（需为 Base64 编码的 32 字节密钥）"
+                    "未配置有效的 CRYPTO_KEY（需为 Base64 编码的 32 字节密钥）"
             );
         }
         return secretKey;
