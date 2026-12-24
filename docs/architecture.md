@@ -1,6 +1,6 @@
 # AgentFoundry 架构与演进
 
-平台面向单家企业，控制台与 Agent 运行时共用一个 Java 进程和一个 [PostgreSQL 数据库](decisions/0002-postgresql.md)。前端独立构建，发布时将静态文件放入工作目录的 `public/`，由 Spring Boot 在同一端口提供页面和 API。详见[静态页面与流式接口](deployment.md#托管静态页面与流式接口)。
+平台面向单家企业。控制台和 Agent 运行时共用一个 Java 进程，由 Spring Boot [同端口提供页面和 API](deployment.md#托管静态页面与流式接口)。
 
 ## 为什么只运行一个实例
 
@@ -37,10 +37,14 @@ flowchart LR
     MCP --> DB
 ```
 
-- **身份与归属**　[登录会话](decisions/0001-login-session.md)管理控制台身份，退出不会删除业务对话。[Playground 数据按用户隔离](business-rules.md#playground-归属)，飞书回调独立于控制台登录。
-- **配置生效**　[会话调度器](../src/main/java/com/agentfoundry/session/SessionDispatcher.java)在消息出队时重新读取 Agent、模型和厂商配置，按[工具权限](design/mcp-integration.md#工具权限)建立本轮 MCP 工具注册表。知识库索引任务使用[入队时的分片配置快照](design/knowledge-base.md#配置与重建)。切换渠道连接要等配置事务提交，避免使用已回滚的凭据。
-- **消息与执行**　[渠道适配器](../src/main/java/com/agentfoundry/channel/ChannelAdapter.java)负责协议和送达。飞书与 Playground 共用[会话调度与执行器](design/agent-runtime.md)，执行器决定下一步动作，网关只处理[模型协议](design/model-gateway.md)。
-- **[知识库](design/knowledge-base.md)**　管理端负责手动上传和测试，执行器控制[检索时机与上下文注入](design/knowledge-base.md#运行时检索)。内置检索工具由运行时直接调用知识库服务，与远程 MCP 分开路由。知识库通过[来源接口](design/knowledge-base.md#文档来源与原件存储)获取标准化文档，通过网关调用向量模型，通过 `VectorStore` 访问 pgvector。上传原件由 `FileStorage` 保存在本地磁盘。
+- **消息与执行**　[渠道适配器](../src/main/java/com/agentfoundry/channel/ChannelAdapter.java)负责协议和送达。飞书与 Playground 共用[会话调度与执行器](design/agent-runtime.md)，执行器决定下一步动作，[网关](design/agent-runtime.md#模型网关)只处理模型协议。
+- **配置生效**　[会话调度器](../src/main/java/com/agentfoundry/session/SessionDispatcher.java)在消息出队时读取 Agent、模型和厂商配置，按[工具权限](design/mcp-integration.md#工具权限)建立本轮注册表。知识库索引任务使用[入队时的配置快照](design/knowledge-base.md#配置与重建)。切换渠道连接要等配置事务提交，避免使用已回滚的凭据。
+
+## 存储约定
+
+业务数据与向量共用 [PostgreSQL](decisions/0002-postgresql.md)，上传原件[单独持久化并配套备份](deployment.md#知识库原件与备份)。表结构见 [Flyway 脚本](../src/main/resources/db/postgresql/)，无时区时间戳统一按 UTC 读写。
+
+表间引用由应用维护，无物理外键。改动 [Mapper](../src/main/resources/mapper/) 时须核对[删除保护](business-rules.md#配置与删除保护)、[会话与 Run 归属](business-rules.md#playground-归属)和[检索时的版本约束](design/knowledge-base.md#数据与索引)。
 
 ## 后续规划
 

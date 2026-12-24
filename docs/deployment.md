@@ -5,7 +5,7 @@
 ## 启动前检查
 
 1. **升级先停旧实例。** 暂停新请求，等待在途任务结束，记录版本、渠道状态和未处理消息。保留旧配置、前后端产物和[数据库与原件的一致备份](#知识库原件与备份)。同一数据库或机器人只允许[一个实例](architecture.md#为什么只运行一个实例)运行。
-2. **核对目标库。** 新部署使用[独立的 PostgreSQL 空库](database-schema.md#postgresql-基线与兼容性)。升级已有 PostgreSQL 库时，对照 `flyway_schema_history` 和[迁移脚本](../src/main/resources/db/postgresql/)。建表或升级前取得迁移授权，已有数据先验证备份可恢复。校验失败时暂停，勿直接执行 `clean`、`repair` 或手改业务表。
+2. **核对目标库。** 新部署使用[独立的 PostgreSQL 空库](#选择数据库)。升级时对照 `flyway_schema_history` 和[迁移脚本](../src/main/resources/db/postgresql/)。建表或升级前取得迁移授权，已有数据先验证备份可恢复。校验失败时暂停，勿直接执行 `clean`、`repair` 或手改业务表。
 3. **核对外部连接和原件目录。** 检查模型、MCP 和[飞书配置](design/channel-feishu.md#应用配置)。容器内的 `127.0.0.1` 指容器自身。关闭 Flyway 只跳过表结构迁移。启动后仍会连接已启用渠道、[处理积压](business-rules.md#积压与补跑)，并[恢复知识库后台任务](architecture.md#为什么只运行一个实例)，可能再次调用向量模型或删除待清理的原件。用副本演练前先隔离真实服务和原件目录。
 
 ### 连接与密钥配置
@@ -17,7 +17,7 @@
 
 ### 首位管理员初始化
 
-确认已执行或本次获准执行 [PostgreSQL 基线迁移](database-schema.md#postgresql-基线与兼容性)。仅当 `sys_user` 为空时配置 `INITIAL_ADMIN_USERNAME` 和 `INITIAL_ADMIN_PASSWORD`。使用合规的[账号名](design/console-auth.md#用户管理与日志查询)和独立的[随机密码](business-rules.md#账号与登录失效)，缺失或无效会导致启动失败。
+仅当 `sys_user` 为空时配置 `INITIAL_ADMIN_USERNAME` 和 `INITIAL_ADMIN_PASSWORD`。使用合规的[账号名](design/console-auth.md#用户管理与日志查询)和独立的[随机密码](business-rules.md#账号与登录失效)，缺失或无效会导致启动失败。
 
 首次启动成功后移除这两项并重启后端。使用首位超级管理员账号登录，按提示改密后重新登录。已有账号时更改初始化配置不能重置密码或恢复账号。
 
@@ -148,6 +148,6 @@ curl -fsS --max-time 10 -o /dev/null -w '%{http_code} %{content_type}\n' \
 ## 回滚
 
 1. 关闭入口并停止新进程。记录版本、时间、请求 ID、Run ID 和收件箱状态，排除凭据、消息正文和完整请求头。
-2. **切换应用不会回退数据库或原件目录。** 核对[表结构和数据兼容性](database-schema.md#postgresql-基线与兼容性)。若不兼容，先评估新增数据和已发生的外部操作，经授权后按[一致备份](#知识库原件与备份)恢复，勿直接覆盖现库或原件。
+2. **切换应用不会回退数据库或原件目录。** 对照两版[迁移脚本](../src/main/resources/db/postgresql/)确认旧版能否读取现有数据。若不兼容，先评估新增数据和已发生的外部操作，经授权后按[一致备份](#知识库原件与备份)恢复，勿直接覆盖现库或原件。
 3. 恢复原密钥、配套配置并关闭迁移。Compose 跨版本回滚使用旧版配套文件和镜像标签，在 `.env` 固定旧版 `VERSION` 和 `MIGRATE=false`，按对应版本的启动步骤执行。源码目录也可用 `make rollback VERSION=v1.0.0`，命令行覆盖只对当次有效。手动部署切回同一版本的静态文件和 [JAR](#启动后端)。
 4. 确认仅旧实例运行，重复[入口检查](#开放入口前的检查)。核对中断任务的外部结果与积压处理情况，确认无重复操作后再开放入口。

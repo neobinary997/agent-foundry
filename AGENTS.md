@@ -17,11 +17,11 @@
 | 配置与业务规则 | [删除保护](docs/business-rules.md#配置与删除保护) · [触发与隔离](docs/business-rules.md#消息触发与会话隔离) · [积压补跑](docs/business-rules.md#积压与补跑) · [飞书换绑](docs/business-rules.md#飞书换绑后的历史会话) |
 | 控制台登录、角色与用户隔离 | [认证契约](docs/design/console-auth.md) · [权限矩阵](docs/business-rules.md#控制台认证与权限) · [会话归属](docs/business-rules.md#playground-归属) |
 | 同会话串行、上下文、Agent Loop、Playground 取消 | [运行时](docs/design/agent-runtime.md) |
-| 模型协议、SSE 分片、工具参数拼接 | [模型网关](docs/design/model-gateway.md) |
-| 知识库、Embedding、向量存储、RAG 检索 | [知识库一期设计](docs/design/knowledge-base.md) |
+| 模型协议、SSE 分片、工具参数拼接 | [模型网关](docs/design/agent-runtime.md#模型网关) · [协议测试](src/test/java/com/agentfoundry/gateway/) |
+| 知识库、Embedding、向量存储、RAG 检索 | [知识库](docs/design/knowledge-base.md) |
 | 远程 MCP、工具权限、截断、调用失败 | [MCP](docs/design/mcp-integration.md) |
 | 飞书接入、ACK、卡片送达、连接故障 | [飞书](docs/design/channel-feishu.md) |
-| 表结构、迁移、数据归属 | [数据结构](docs/database-schema.md) |
+| 表结构、迁移、数据归属 | [存储约定](docs/architecture.md#存储约定) · [Flyway 脚本](src/main/resources/db/postgresql/) |
 | 后端 API、前端页面 | [后端](CONTRIBUTING.md#后端) · [前端](CONTRIBUTING.md#前端) |
 | 提交、评审、镜像发布 | [提交规范](CONTRIBUTING.md#提交与评审) · [发布流程](CONTRIBUTING.md#维护者发布流程) |
 | 本地启动、部署或回滚 | [本地运行](README.md#本地运行) · [部署前检查](docs/deployment.md#启动前检查) · [回滚](docs/deployment.md#回滚) |
