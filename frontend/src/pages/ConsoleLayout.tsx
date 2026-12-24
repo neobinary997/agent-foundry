@@ -1,14 +1,13 @@
 import { useId, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router'
-import { Bot, ChevronDown, Cpu, History, LogOut, MessagesSquare, MessageSquareCode, Moon, KeyRound, ScrollText, Server, Sun, Users, Wrench } from 'lucide-react'
+import { Bot, ChevronDown, Cpu, History, LogOut, MessagesSquare, MessageSquareCode, Moon, KeyRound, ScrollText, Sun, Users, Wrench } from 'lucide-react'
 import { AppShell } from '../components/saas-ui/app-shell'
 import { logout } from '../api/auth'
 import { useAuth } from '../hooks/use-auth'
 import { getCurrentTheme, toggleTheme, type ThemeMode } from '../utils/theme'
 
 const CONFIG_NAV_ITEMS = [
-  { to: '/providers', label: '模型厂商', icon: Server },
-  { to: '/models', label: '模型列表', icon: Cpu },
+  { to: '/providers', label: '模型管理', icon: Cpu },
   { to: '/mcp-servers', label: 'MCP 工具', icon: Wrench },
   { to: '/agents', label: 'Agent 管理', icon: Bot },
   { to: '/channels', label: '渠道管理', icon: MessagesSquare },

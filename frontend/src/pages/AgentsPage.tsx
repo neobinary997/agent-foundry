@@ -198,7 +198,7 @@ export function AgentsPage() {
       options={models}
       query={query}
       searchLabel='搜索 Agent 名称、描述或模型'
-      prerequisite={!models.loading && !models.error && !preferred ? <span>请先<Link className='af-link-btn' to='/models'>配置可用模型</Link>。</span> : undefined}
+      prerequisite={!models.loading && !models.error && !preferred ? <span>请先<Link className='af-link-btn' to='/providers'>配置可用模型</Link>。</span> : undefined}
       emptyHint='创建不同职责的 Agent，绑定模型与 MCP 工具，并设置系统提示词与安全运行护栏。'
       create={() => editor.create(createEmptyDraft(preferred ? String(preferred.id) : ''))}
       edit={editor.edit}

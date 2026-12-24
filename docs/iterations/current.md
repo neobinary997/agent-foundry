@@ -1,6 +1,6 @@
 # 当前迭代
 
-身份认证、基础安全和 PostgreSQL 切换已验收。下一轮按[本地任务管理](../workflow/issue-management.md)填写下表。
+身份认证、基础安全、PostgreSQL 切换和模型管理页面合并已验收。下一轮按[本地任务管理](../workflow/issue-management.md)填写下表。
 
 | 编号 | 交付与验收要点 | 优先级 | 直接前置 | 状态 | 交接 |
 | --- | --- | --- | --- | --- | --- |

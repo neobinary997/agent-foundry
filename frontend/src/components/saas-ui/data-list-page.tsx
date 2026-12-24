@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Collection } from '../../hooks/use-collection'
 import type { ListQuery } from '../../hooks/use-list-query'
 import { ListToolbar, Pagination } from './list-controls'
@@ -15,6 +15,7 @@ export type Column<T> = {
 type ListProps<T> = SectionProps & {
   query: ListQuery
   data: Pick<Collection<T>, 'rows' | 'loading' | 'error'>
+  detail?: (item: T) => ReactNode
   serverTotal?: number
   columns: Column<T>[]
   searchLabel: string
@@ -26,7 +27,7 @@ type ListProps<T> = SectionProps & {
 }
 
 export function DataListPage<T extends { id: number; enabled: boolean }>({
-  query, data, columns, filters, searchLabel, onRefresh, refreshing, empty, failure, serverTotal, ...page
+  query, data, columns, filters, searchLabel, onRefresh, refreshing, empty, failure, serverTotal, detail, ...page
 }: ListProps<T>) {
   const results = useRef<HTMLDivElement>(null)
   const [compact, setCompact] = useState(false)
@@ -40,7 +41,7 @@ export function DataListPage<T extends { id: number; enabled: boolean }>({
   const offset = (current - 1) * query.pageSize
   const items = serverTotal === undefined ? rows.slice(offset, offset + query.pageSize) : rows
   const showError = !!failure && !items.length
-  const { keyword, protocol, enabled, providerId, role } = query.filters
+  const { keyword, protocol, enabled, modelEnabled, providerId, role } = query.filters
 
   useEffect(() => {
     const node = results.current
@@ -59,7 +60,7 @@ export function DataListPage<T extends { id: number; enabled: boolean }>({
 
   useEffect(() => {
     results.current?.scrollTo(0, 0)
-  }, [current, query.pageSize, keyword, protocol, enabled, providerId, role])
+  }, [current, query.pageSize, keyword, protocol, enabled, modelEnabled, providerId, role])
 
   let content: ReactNode
   if (loading && !rows.length) {
@@ -84,6 +85,7 @@ export function DataListPage<T extends { id: number; enabled: boolean }>({
               ))}
             </dl>
             {visible.find((col) => col.mobile === 'action')?.cell(item)}
+            {detail?.(item)}
           </li>
         ))}
       </ul>
@@ -100,11 +102,17 @@ export function DataListPage<T extends { id: number; enabled: boolean }>({
         </tr></thead>
         <tbody>
           {!items.length && <tr><td colSpan={visible.length}>{empty}</td></tr>}
-          {items.map((item) => (
-            <tr key={item.id} data-disabled={!item.enabled}>
-              {visible.map((col) => <td key={col.id}>{col.cell(item)}</td>)}
-            </tr>
-          ))}
+          {items.map((item) => {
+            const content = detail?.(item)
+            return (
+              <Fragment key={item.id}>
+                <tr data-disabled={!item.enabled}>
+                  {visible.map((col) => <td key={col.id}>{col.cell(item)}</td>)}
+                </tr>
+                {content && <tr className='su-detail-row'><td colSpan={visible.length}>{content}</td></tr>}
+              </Fragment>
+            )
+          })}
         </tbody>
       </table>
     )

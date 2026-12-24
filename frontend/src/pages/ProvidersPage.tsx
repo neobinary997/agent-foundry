@@ -1,11 +1,14 @@
 import { useCallback, useState } from 'react'
-import { Link } from 'react-router'
-import { LockKeyhole } from 'lucide-react'
-import { Identity, ManagementList } from '../components/management-list'
+import { ChevronRight, Cpu, LockKeyhole, Plus } from 'lucide-react'
+import { EnabledBadge, Identity, ManagementList, useRowActions } from '../components/management-list'
 import { ProviderTestDrawer } from '../components/provider-test-drawer'
 import { FieldGroup, FormDrawer, SwitchField } from '../components/saas-ui/form-drawer'
 import { ListFilter } from '../components/saas-ui/list-controls'
-import { useCollection } from '../hooks/use-collection'
+import { useListResult } from '../hooks/use-collection'
+import { deleteModel, listModels, toggleModelEnabled, type ModelView } from '../api/models'
+import { groupProviderModels } from '../utils/provider-models'
+import { ModelDrawer, useModelEditor } from './ModelDrawer'
+import './provider-models.css'
 import { useEditor } from '../hooks/use-editor'
 import { useListQuery } from '../hooks/use-list-query'
 import {
@@ -80,16 +83,41 @@ function parseExtraHeadersInput(raw: string): Record<string, string> | null {
   return result
 }
 
+async function loadCatalog(signal: AbortSignal) {
+  const [providers, models] = await Promise.all([listProviders({}, signal), listModels({}, signal)])
+  return { providers, models }
+}
+
+type Group = ReturnType<typeof groupProviderModels>[number]
+
 export function ProvidersPage() {
-  const query = useListQuery('protocol')
-  const { keyword, protocol, enabled } = query.filters
-  const data = useCollection(useCallback(
-    (signal: AbortSignal) => listProviders({ keyword, protocol, enabled }, signal),
-    [keyword, protocol, enabled],
-  ))
+  const query = useListQuery('protocol', 'providerId', 'modelEnabled')
+  const { protocol, providerId, modelEnabled } = query.filters
+  const { data: catalog, ...result } = useListResult(loadCatalog)
+  const providers = catalog?.providers ?? []
+  const rows = groupProviderModels(providers, catalog?.models ?? [], query.filters)
+  const data = { ...result, rows }
   const editor = useEditor(EMPTY_DRAFT, toDraft, data.reload)
   const { draft, setDraft, editing } = editor
   const [testTarget, setTestTarget] = useState<ProviderView | null>(null)
+  const modelEditor = useModelEditor(data.reload)
+  const modelActions = useRowActions<ModelView>({
+    noun: '模型', name: (item) => item.displayName, data, edit: modelEditor.edit,
+    toggle: toggleModelEnabled, remove: deleteModel, setNotice: modelEditor.setNotice,
+    deleteHint: '此操作不可恢复。若模型已被 Agent 引用，请先解除绑定。',
+  })
+  const setNotice = useCallback((text: string) => {
+    modelEditor.setNotice('')
+    editor.setNotice(text)
+  }, [modelEditor.setNotice, editor.setNotice])
+
+  const filterKey = JSON.stringify(query.filters)
+  const [expansion, setExpansion] = useState<{ key: string; overrides: Record<number, boolean> }>({ key: '', overrides: {} })
+  const overrides = expansion.key === filterKey ? expansion.overrides : {}
+  const isOpen = (item: Group) => overrides[item.id] ?? item.expand
+  function toggleGroup(item: Group) {
+    setExpansion({ key: filterKey, overrides: { ...overrides, [item.id]: !isOpen(item) } })
+  }
 
   function save() {
     const name = draft.name.trim()
@@ -126,16 +154,62 @@ export function ProvidersPage() {
   return (
     <>
       <ManagementList
-        title='模型厂商' noun='厂商' name={(item) => item.name}
-        data={data} query={query} searchLabel='搜索厂商名称、地址或备注'
-        filters={
+        title='模型管理' noun='厂商' name={(item) => item.name}
+        data={data} detailError={modelActions} query={query} searchLabel='搜索厂商、模型名称或标识'
+        filters={<>
+          <ListFilter label='厂商' value={providerId}
+            options={providers.map((p) => ({ value: String(p.id), label: p.name }))}
+            onSelect={(value) => query.setFilter('providerId', value)} />
           <ListFilter label='协议' value={protocol} options={protocols}
             onSelect={(value) => query.setFilter('protocol', value)} />
-        }
+          <ListFilter label='模型状态' value={modelEnabled}
+            options={[{ value: 'true', label: '模型已启用' }, { value: 'false', label: '模型已停用' }]}
+            onSelect={(value) => query.setFilter('modelEnabled', value)} />
+        </>}
+        detail={(item) => isOpen(item) && (
+          <section className='af-models' id={'models-' + item.id} aria-label={item.name + '的模型'}>
+            <div className='af-models-bar'>
+              <strong>{item.children.length ? '已配置模型' : '暂未配置模型'}</strong>
+              {!item.enabled && <span className='af-badge af-badge-warning'>厂商已停用</span>}
+              <button type='button' onClick={() => modelEditor.createFor(item)}>
+                <Plus size={15} aria-hidden='true' />新增模型
+              </button>
+            </div>
+            {item.children.map((model) => (
+              <div key={model.id} className='af-model-row' data-disabled={!model.enabled}>
+                <div className='af-model-title'>
+                  <Cpu size={16} aria-hidden='true' />
+                  <div>
+                    <div className='af-name' title={model.displayName}>{model.displayName}</div>
+                    <div className='af-detail af-mono' title={model.modelCode}>{model.modelCode}</div>
+                  </div>
+                </div>
+                <div className='af-model-limits'>
+                  <span>上下文 {model.contextWindow.toLocaleString()}</span>
+                  <span>最大输出 {model.maxOutputTokens?.toLocaleString() ?? '默认'}</span>
+                </div>
+                <div className='af-capabilities'>
+                  {model.supportTools && <span className='af-badge'>工具调用</span>}
+                  {model.supportReasoning && <span className='af-badge'>推理</span>}
+                  {!model.supportTools && !model.supportReasoning && <span className='af-muted'>纯对话</span>}
+                </div>
+                <EnabledBadge enabled={model.enabled} />
+                {modelActions.renderActions(model)}
+              </div>
+            ))}
+          </section>
+        )}
         columns={[
           {
             id: 'name', label: '厂商名称', mobile: 'title',
-            cell: (item) => <Identity name={item.name} note={item.remark} detail={item.baseUrl} />,
+            cell: (item) => (
+              <button type='button' className='af-provider-toggle' aria-expanded={isOpen(item)}
+                aria-controls={isOpen(item) ? 'models-' + item.id : undefined}
+                aria-label={(isOpen(item) ? '收起' : '展开') + item.name + '的模型'} onClick={() => toggleGroup(item)}>
+                <ChevronRight size={16} aria-hidden='true' />
+                <Identity name={item.name} note={item.remark} detail={item.baseUrl} />
+              </button>
+            ),
           },
           {
             id: 'protocol', label: '接口协议', width: '14%',
@@ -151,23 +225,25 @@ export function ProvidersPage() {
             ),
           },
           {
-            id: 'models', label: '挂载模型', width: '12%',
+            id: 'models', label: '模型数量', width: '12%',
             cell: (item) => (
-              <Link className='af-link-btn' to={`/models?providerId=${item.id}`}>
-                {item.modelCount} 个模型
-              </Link>
+              <button type='button' className='af-link-btn' aria-expanded={isOpen(item)} onClick={() => toggleGroup(item)}>
+                {item.children.length !== item.modelCount ? item.children.length + ' / ' : ''}{item.modelCount} 个模型
+              </button>
             ),
           },
         ]}
         emptyHint='添加厂商后，即可配置模型并测试连接。'
         create={() => editor.create()} edit={editor.edit}
         toggle={toggleProviderEnabled} remove={deleteProvider}
-        deleteHint='此操作不可恢复。若厂商下仍有模型，请先解除关联。'
+        deleteHint='此操作不可恢复。请先删除厂商下的所有模型或将模型移至其他厂商。'
         extraAction={(item) => <button type='button' className='af-link-btn' onClick={() => setTestTarget(item)}>测试</button>}
-        notice={editor.notice} setNotice={editor.setNotice}
+        notice={modelEditor.notice || editor.notice} setNotice={setNotice}
       />
 
-      <FormDrawer {...editor.drawer} title={editing ? `编辑厂商 · ${editing.name}` : '新建厂商'}
+      {modelActions.confirmation}
+      {modelEditor.drawer.open && <ModelDrawer editor={modelEditor} providers={providers} />}
+      {editor.drawer.open && <FormDrawer {...editor.drawer} title={editing ? `编辑厂商 · ${editing.name}` : '新建厂商'}
         labels={{ cancel: '取消', save: editing ? '保存修改' : '创建厂商', saving: '保存中...' }} onSave={save}>
         <FieldGroup title='基本信息'>
           <div className='su-field-pair'>
@@ -225,7 +301,7 @@ export function ProvidersPage() {
           )}
         </FieldGroup>
         <SwitchField label='启用厂商' checked={draft.enabled} onChange={(enabled) => setDraft({ ...draft, enabled })} />
-      </FormDrawer>
+      </FormDrawer>}
       {testTarget && <ProviderTestDrawer key={testTarget.id} provider={testTarget} onClose={() => setTestTarget(null)} />}
     </>
   )

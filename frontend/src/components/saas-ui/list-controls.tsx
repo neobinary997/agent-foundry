@@ -133,7 +133,7 @@ export function ListToolbar({ query, searchLabel, filters, refresh, busy, column
           onCompositionEnd={() => query.setComposing(false)} />
       </label>
       {filters}
-      <ListFilter label='状态' value={query.filters.enabled}
+      <ListFilter label={query.enabledLabel} value={query.filters.enabled}
         options={[{ value: 'true', label: '已启用' }, { value: 'false', label: '已停用' }]}
         onSelect={(value) => query.setFilter('enabled', value)} />
       {query.hasFilters && (

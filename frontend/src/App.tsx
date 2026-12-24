@@ -8,7 +8,7 @@ import { LoginPage } from './pages/LoginPage'
 import { ChangePasswordPage } from './pages/ChangePasswordPage'
 import { ConsoleLayout } from './pages/ConsoleLayout'
 import { ProvidersPage } from './pages/ProvidersPage'
-import { ModelsPage } from './pages/ModelsPage'
+import { legacyModelPath } from './utils/provider-models'
 import { McpServersPage } from './pages/McpServersPage'
 import { AgentsPage } from './pages/AgentsPage'
 import { PlaygroundPage } from './pages/PlaygroundPage'
@@ -16,6 +16,10 @@ import { ChannelsPage } from './pages/ChannelsPage'
 import { RunsPage } from './pages/RunsPage'
 import { UsersPage } from './pages/UsersPage'
 import { LoginLogsPage } from './pages/LoginLogsPage'
+
+function LegacyModelsRoute() {
+  return <Navigate replace to={legacyModelPath(useLocation().search)} />
+}
 
 function SuperAdminRoute() {
   const { user } = useAuth()
@@ -55,7 +59,7 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <Navigate to='/providers' replace /> },
       { path: 'providers', Component: ProvidersPage },
-      { path: 'models', Component: ModelsPage },
+      { path: 'models', Component: LegacyModelsRoute },
       { path: 'mcp-servers', Component: McpServersPage },
       { path: 'channels', Component: ChannelsPage },
       { path: 'agents', Component: AgentsPage },

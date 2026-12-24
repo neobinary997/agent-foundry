@@ -1,14 +1,7 @@
-import { useCallback } from 'react'
-import { Link } from 'react-router'
-import { Identity, ManagementList } from '../components/management-list'
 import { FormDrawer, FieldGroup, SwitchField } from '../components/saas-ui/form-drawer'
-import { ListFilter } from '../components/saas-ui/list-controls'
-import { type Column } from '../components/saas-ui/data-list-page'
-import { useCollection } from '../hooks/use-collection'
-import { useListQuery } from '../hooks/use-list-query'
 import { useEditor } from '../hooks/use-editor'
-import { listProviders } from '../api/providers'
-import { createModel, deleteModel, listModels, toggleModelEnabled, updateModel, type ModelView } from '../api/models'
+import type { ProviderView } from '../api/providers'
+import { createModel, updateModel, type ModelView } from '../api/models'
 
 type ModelDraft = {
   providerId: string
@@ -47,34 +40,27 @@ function toDraft(item: ModelView): ModelDraft {
   }
 }
 
-const loadProviders = (signal: AbortSignal) => listProviders({}, signal)
+export function useModelEditor(reload: () => void) {
+  const editor = useEditor(createEmptyDraft(''), toDraft, reload)
+  return { ...editor, createFor: (provider: ProviderView) => editor.create(createEmptyDraft(String(provider.id))) }
+}
 
-export function ModelsPage() {
-  const query = useListQuery('providerId')
-  const { keyword, enabled, providerId } = query.filters
-  const data = useCollection(useCallback(
-    (signal: AbortSignal) => listModels({ providerId, keyword, enabled }, signal),
-    [providerId, keyword, enabled],
-  ))
-  const providers = useCollection(loadProviders)
-  const editor = useEditor(createEmptyDraft(''), toDraft, data.reload)
+export function ModelDrawer({ editor, providers }: {
+  editor: ReturnType<typeof useModelEditor>
+  providers: ProviderView[]
+}) {
   const { draft, setDraft, editing } = editor
-
-  function create() {
-    const selected = providers.rows.find((provider) => String(provider.id) === providerId)
-    editor.create(createEmptyDraft(String(selected?.id ?? providers.rows[0]?.id ?? '')))
-  }
+  const provider = providers.find((item) => String(item.id) === draft.providerId)
 
   function save() {
-    const id = Number(draft.providerId)
-    if (!Number.isInteger(id) || id <= 0) return editor.setError('请选择所属厂商')
+    if (!provider) return editor.setError('请选择所属厂商')
     if (!draft.modelCode.trim() || !draft.displayName.trim()) return editor.setError('请填写模型标识与展示名称')
     const contextWindow = Number(draft.contextWindow)
     if (!Number.isInteger(contextWindow) || contextWindow < 1024) return editor.setError('上下文窗口需为不小于 1024 的整数')
     const maxOutputTokens = draft.maxOutputTokens.trim() ? Number(draft.maxOutputTokens) : null
     if (maxOutputTokens !== null && (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 1)) return editor.setError('最大输出 Token 必须为正整数')
     const payload = {
-      providerId: id, modelCode: draft.modelCode.trim(), displayName: draft.displayName.trim(),
+      providerId: provider.id, modelCode: draft.modelCode.trim(), displayName: draft.displayName.trim(),
       contextWindow, maxOutputTokens, supportTools: draft.supportTools,
       supportReasoning: draft.supportReasoning, enabled: draft.enabled,
     }
@@ -82,47 +68,16 @@ export function ModelsPage() {
       '已' + (editing ? '更新' : '添加') + '模型「' + payload.displayName + '」')
   }
 
-  const columns: Column<ModelView>[] = [
-    { id: 'name', label: '模型名称 / 标识', mobile: 'title',
-      cell: (item) => <Identity name={item.displayName} detail={item.modelCode} /> },
-    { id: 'provider', label: '所属厂商', width: '16%',
-      cell: (item) => <div>
-        <div className='af-truncate' title={item.providerName ?? '#' + item.providerId}>{item.providerName ?? '#' + item.providerId}</div>
-        {item.providerProtocol && <span className='af-detail'>{item.providerProtocol === 'OPENAI' ? 'OpenAI 兼容' : 'Anthropic'}</span>}
-        {!item.providerEnabled && <span className='af-badge af-badge-warning'>厂商已停用</span>}
-      </div> },
-    { id: 'window', label: '上下文 / 最大输出', width: '19%',
-      cell: (item) => <span className='af-mono'>{item.contextWindow.toLocaleString()} / {item.maxOutputTokens?.toLocaleString() ?? '默认'}</span> },
-    { id: 'capabilities', label: '能力支持', width: '18%',
-      cell: (item) => <div className='af-capabilities'>
-        {item.supportTools && <span className='af-badge'>工具调用</span>}
-        {item.supportReasoning && <span className='af-badge'>推理</span>}
-        {!item.supportTools && !item.supportReasoning && <span className='af-muted'>纯对话</span>}
-      </div> },
-  ]
-
-  return <>
-    <ManagementList title='模型列表' noun='模型' name={(item) => item.displayName}
-      data={data} options={providers} query={query} columns={columns}
-      searchLabel='搜索模型标识或展示名称'
-      filters={<ListFilter label='厂商' value={providerId}
-        options={providers.rows.map((p) => ({ value: String(p.id), label: p.name }))}
-        onSelect={(value) => query.setFilter('providerId', value)} />}
-      prerequisite={!providers.loading && !providers.error && !providers.rows.length
-        ? <Link className='af-link-btn' to='/providers'>请先创建模型厂商</Link> : undefined}
-      emptyHint='在厂商下添加模型供 Agent 绑定。'
-      create={create} edit={editor.edit} toggle={toggleModelEnabled} remove={deleteModel}
-      deleteHint='此操作不可恢复。若该模型正被 Agent 绑定引用，系统将拒绝删除。'
-      notice={editor.notice} setNotice={editor.setNotice} />
-    <FormDrawer {...editor.drawer} title={editing ? '编辑模型 · ' + editing.displayName : '新建模型'}
+  return (
+    <FormDrawer {...editor.drawer} title={editing ? '编辑模型 · ' + editing.displayName : '新增模型 · ' + provider?.name}
       labels={{ cancel: '取消', save: editing ? '保存修改' : '创建模型', saving: '保存中...' }} onSave={save}>
       <FieldGroup title='模型信息'>
-        <label><span>所属厂商 *</span>
+        {editing && <label><span>所属厂商 *</span>
           <select required value={draft.providerId} onChange={(event) => setDraft({ ...draft, providerId: event.target.value })}>
             <option value=''>请选择厂商</option>
-            {providers.rows.map((p) => <option key={p.id} value={String(p.id)}>{p.name} ({p.protocol}){p.enabled ? '' : ' [已停用]'}</option>)}
+            {providers.map((p) => <option key={p.id} value={String(p.id)}>{p.name} ({p.protocol}){p.enabled ? '' : ' [已停用]'}</option>)}
           </select>
-        </label>
+        </label>}
         <label><span>模型标识 *</span>
           <input required maxLength={128} placeholder='例如 deepseek-chat' value={draft.modelCode}
             onChange={(event) => setDraft({ ...draft, modelCode: event.target.value })} />
@@ -151,5 +106,5 @@ export function ModelsPage() {
         <SwitchField label='启用该模型' checked={draft.enabled} onChange={(value) => setDraft({ ...draft, enabled: value })} />
       </FieldGroup>
     </FormDrawer>
-  </>
+  )
 }

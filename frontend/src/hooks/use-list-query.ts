@@ -1,28 +1,30 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
-type FilterKey = 'protocol' | 'providerId' | 'transportType' | 'enabled' | 'role'
+type FilterKey = 'modelEnabled' | 'protocol' | 'providerId' | 'transportType' | 'enabled' | 'role'
 
 export const PAGE_SIZES = [10, 20, 50, 100]
 
-export function useListQuery(extra?: Exclude<FilterKey, 'enabled'>) {
+export function useListQuery(...extra: Exclude<FilterKey, 'enabled'>[]) {
   const [params, setParams] = useSearchParams()
   const keyword = params.get('keyword') ?? ''
   const [search, setSearch] = useState(keyword)
   const [composing, setComposing] = useState(false)
   const enabled = params.get('enabled') ?? ''
+  const modelEnabled = params.get('modelEnabled') ?? ''
   const protocol = params.get('protocol') ?? ''
   const providerId = params.get('providerId') ?? ''
   const transportType = params.get('transportType') ?? ''
   const role = params.get('role')
   const filters = {
     keyword,
-    role: extra === 'role' && (role === 'ADMIN' || role === 'SUPER_ADMIN') ? role : '',
+    role: extra.includes('role') && (role === 'ADMIN' || role === 'SUPER_ADMIN') ? role : '',
     enabled: ['true', 'false'].includes(enabled) ? enabled : '',
-    protocol: extra === 'protocol' && ['OPENAI', 'ANTHROPIC'].includes(protocol) ? protocol : '',
-    providerId: extra === 'providerId' && /^[1-9]\d*$/.test(providerId)
+    modelEnabled: extra.includes('modelEnabled') && ['true', 'false'].includes(modelEnabled) ? modelEnabled : '',
+    protocol: extra.includes('protocol') && ['OPENAI', 'ANTHROPIC'].includes(protocol) ? protocol : '',
+    providerId: extra.includes('providerId') && /^[1-9]\d*$/.test(providerId)
       && Number.isSafeInteger(Number(providerId)) ? providerId : '',
-    transportType: extra === 'transportType' && ['STREAMABLE_HTTP', 'SSE'].includes(transportType)
+    transportType: extra.includes('transportType') && ['STREAMABLE_HTTP', 'SSE'].includes(transportType)
       ? transportType : '',
   }
   const page = Number(params.get('page'))
@@ -47,6 +49,7 @@ export function useListQuery(extra?: Exclude<FilterKey, 'enabled'>) {
 
   return {
     filters,
+    enabledLabel: extra.includes('modelEnabled') ? '厂商状态' : '状态',
     search,
     setSearch,
     setComposing,
@@ -54,7 +57,7 @@ export function useListQuery(extra?: Exclude<FilterKey, 'enabled'>) {
     setFilter: (key: FilterKey, value: string) => apply({ [key]: value, keyword: search.trim() }),
     clear: () => {
       setSearch('')
-      apply({ keyword: '', enabled: '', providerId: '', protocol: '', transportType: '', role: '' })
+      apply({ keyword: '', enabled: '', modelEnabled: '', providerId: '', protocol: '', transportType: '', role: '' })
     },
     page: Number.isSafeInteger(page) && page > 0 ? page : 1,
     pageSize: PAGE_SIZES.includes(size) ? size : 20,
