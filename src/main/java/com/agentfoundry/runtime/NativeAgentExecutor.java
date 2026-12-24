@@ -53,6 +53,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
     private final ChatMessageMapper chatMessageMapper;
     private final AgentRunMapper agentRunMapper;
     private final ObjectMapper objectMapper;
+    private final KnowledgeContext knowledge;
     private final ScheduledExecutorService timeoutScheduler;
 
     public NativeAgentExecutor(
@@ -61,7 +62,8 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
             CryptoService cryptoService,
             ChatMessageMapper chatMessageMapper,
             AgentRunMapper agentRunMapper,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            KnowledgeContext knowledge
     ) {
         this.llmClientRegistry = llmClientRegistry;
         this.mcpToolRouter = mcpToolRouter;
@@ -69,6 +71,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
         this.chatMessageMapper = chatMessageMapper;
         this.agentRunMapper = agentRunMapper;
         this.objectMapper = objectMapper;
+        this.knowledge = knowledge;
         this.timeoutScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "agent-run-timeout");
             t.setDaemon(true);
@@ -126,7 +129,19 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
             boolean allowTools = Boolean.TRUE.equals(model.getSupportTools()) && !context.toolRegistry().isEmpty();
 
             List<LlmMessage> workingMessages = new ArrayList<>(context.historyMessages());
-            workingMessages.add(LlmMessage.user(context.currentUserPrompt()));
+            KnowledgeContext.Prompt prompt;
+            try {
+                prompt = knowledge.prepare(context, token);
+            } catch (RuntimeException ex) {
+                if (token.isCancelled()) {
+                    return finishCancelledOrTimedOut(context.runId(), timedOut.get(), 0, 0, 0, 0, startNanos, effectiveListener);
+                }
+                log.warn("Knowledge retrieval failed: runId={}, type={}", context.runId(), ex.getClass().getName());
+                String reason = "知识库检索失败，请稍后重试或检查知识库配置";
+                return finishFailed(context.runId(), "KNOWLEDGE_ERROR", reason, reason, 0, 0, 0, 0,
+                        startNanos, effectiveListener);
+            }
+            workingMessages.add(LlmMessage.user(prompt.user()));
 
             for (int step = 1; step <= maxSteps; step++) {
                 if (token.isCancelled()) {
@@ -144,7 +159,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                         apiKey,
                         extraHeaders,
                         model.getModelCode(),
-                        agent.getSystemPrompt(),
+                        prompt.system(),
                         workingMessages,
                         allowTools ? context.toolRegistry().toolDefinitions() : List.of(),
                         agent.getTemperature(),

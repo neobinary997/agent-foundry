@@ -43,6 +43,15 @@ test('provider status, protocol, and model status filter independently', () => {
   assert.equal(groups({ providerId: '3' })[0].expand, true)
 })
 
+test('按模型类型只保留有匹配项的厂商并自动展开，兼容状态和关键词筛选', () => {
+  const typed = models.map((model) => ({ ...model, modelType: model.id === 12 ? 'EMBEDDING' : 'CHAT' }))
+  const embeddings = groups({ modelType: 'EMBEDDING' }, typed)
+  assert.deepEqual(ids(embeddings), [[12]])
+  assert.equal(embeddings[0].expand, true)
+  assert.deepEqual(ids(groups({ keyword: 'Alpha', modelType: 'CHAT' }, typed)), [[11]])
+  assert.deepEqual(groups({ modelEnabled: 'true', modelType: 'EMBEDDING' }, typed), [])
+})
+
 test('legacy links preserve the provider and apply status to models, not providers', () => {
   assert.equal(legacyModelPath(''), '/providers')
   assert.equal(legacyModelPath('?providerId=1&enabled=false&keyword=chat&page=4'),

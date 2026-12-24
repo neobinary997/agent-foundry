@@ -1,12 +1,22 @@
 import { apiRequest, buildQuery } from './client'
 import type { LlmProtocol } from './providers'
 
+export type ModelType = 'CHAT' | 'EMBEDDING'
+
+export const modelTypes: { value: ModelType; label: string }[] = [
+  { value: 'CHAT', label: '对话' },
+  { value: 'EMBEDDING', label: '向量化' },
+]
+
 export type ModelView = {
   id: number
   providerId: number
   providerName: string | null
   providerProtocol: LlmProtocol | null
   providerEnabled: boolean
+  modelType: ModelType
+  embeddingDimension: number | null
+  maxInputTokens: number | null
   modelCode: string
   displayName: string
   contextWindow: number
@@ -19,10 +29,13 @@ export type ModelView = {
 }
 
 export type SaveModelPayload = {
+  modelType: ModelType
+  embeddingDimension: number | null
+  maxInputTokens: number | null
   providerId: number
   modelCode: string
   displayName: string
-  contextWindow: number
+  contextWindow?: number
   maxOutputTokens: number | null
   supportTools: boolean
   supportReasoning: boolean
@@ -31,6 +44,7 @@ export type SaveModelPayload = {
 
 export type ModelListFilter = {
   providerId?: string
+  modelType?: ModelType
   keyword?: string
   enabled?: string
 }
@@ -41,6 +55,7 @@ export function listModels(
 ): Promise<ModelView[]> {
   const qs = buildQuery({
     providerId: filter.providerId,
+    modelType: filter.modelType,
     keyword: filter.keyword,
     enabled: filter.enabled === 'true' ? true : filter.enabled === 'false' ? false : undefined,
   })

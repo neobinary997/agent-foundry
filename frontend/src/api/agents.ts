@@ -15,7 +15,14 @@ export type AgentMcpBindingView = {
   allowedTools: string[] | null
 }
 
-export type AgentView = {
+type KnowledgeSettings = {
+  knowledgeBaseIds: number[]
+  knowledgeTopK: number
+  knowledgeMinScore: number
+  knowledgeMaxChars: number
+}
+
+export type AgentView = KnowledgeSettings & {
   id: number
   name: string
   description: string | null
@@ -41,7 +48,7 @@ export type AgentView = {
   updatedAt: string
 }
 
-export type SaveAgentPayload = {
+export type SaveAgentPayload = KnowledgeSettings & {
   name: string
   description: string | null
   runtimeType: string

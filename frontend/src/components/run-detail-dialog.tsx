@@ -56,6 +56,7 @@ export function RunDetailDialog({
   }, [runId, revision])
 
   const current = detail?.run
+  const knowledge = detail?.knowledge
   const status = current ? runStatusMeta(current.status) : null
 
   return (
@@ -97,6 +98,20 @@ export function RunDetailDialog({
           {current.errorMessage && (
             <div className='af-field-error'>错误信息：{current.errorMessage}</div>
           )}
+        </Card>
+      </FieldGroup>}
+
+      {knowledge && <FieldGroup title='知识库检索'>
+        <Card className='af-binding-card'>
+          <div className='af-binding-head'>
+            <strong>{knowledge.status === 'FAILED' ? '检索失败' : knowledge.status === 'EMPTY'
+              ? '未命中相关资料' : `引用 ${knowledge.hits.length} 个分片`}</strong>
+            <span className='af-muted'>{knowledge.durationMs} ms</span>
+          </div>
+          {knowledge.hits.map((hit, index) => <div className='af-binding-head flex-wrap' key={hit.chunkId}>
+            <span>资料 {index + 1} · 知识库 #{hit.knowledgeBaseId} · 文档 #{hit.documentId} · 分片 #{hit.chunkId}</span>
+            <span className='af-mono'>相似度 {hit.score.toFixed(4)}</span>
+          </div>)}
         </Card>
       </FieldGroup>}
 

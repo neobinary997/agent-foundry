@@ -11,6 +11,8 @@ import com.agentfoundry.gateway.LlmResponse;
 import com.agentfoundry.gateway.LlmStreamHandler;
 import com.agentfoundry.gateway.TokenUsage;
 import com.agentfoundry.gateway.ToolCall;
+import com.agentfoundry.knowledge.retrieval.KnowledgeHit;
+import com.agentfoundry.knowledge.retrieval.KnowledgeRetrievalService;
 import com.agentfoundry.mcp.McpServerConfig;
 import com.agentfoundry.mcp.McpToolDescriptor;
 import com.agentfoundry.mcp.McpToolRouter;
@@ -58,6 +60,13 @@ class NativeAgentExecutorTest {
     @Mock
     private AgentRunMapper agentRunMapper;
 
+    @Mock
+    private KnowledgeRetrievalService retrieval;
+
+    private KnowledgeContext knowledgeContext() {
+        return new KnowledgeContext(retrieval, agentRunMapper, new ObjectMapper());
+    }
+
     private CryptoService cryptoService;
     private NativeAgentExecutor executor;
     private LlmProviderEntity provider;
@@ -96,6 +105,8 @@ class NativeAgentExecutorTest {
     void multiStepToolCallLoopCompletesAndPersistsMetrics() {
         AtomicInteger callIndex = new AtomicInteger(0);
         LlmClient stubClient = new StubOpenAiClient((req, handler, token) -> {
+            assertThat(req.messages().getFirst().content()).contains("参考正文", "查一下 1001 订单");
+            assertThat(req.systemPrompt()).doesNotContain("参考正文");
             int step = callIndex.incrementAndGet();
             if (step == 1) {
                 handler.onReasoningDelta("先查询订单");
@@ -123,14 +134,23 @@ class NativeAgentExecutorTest {
                 cryptoService,
                 chatMessageMapper,
                 agentRunMapper,
-                new ObjectMapper()
+                new ObjectMapper(), knowledgeContext()
         );
 
         when(mcpToolRouter.execute(any(), any(), anyInt(), any()))
                 .thenReturn(new ToolExecutionResult(false, "{\"status\":\"signed\"}", 18L, "erp / get_order"));
 
         List<AgentEvent> events = new ArrayList<>();
-        AgentRunResult result = executor.execute(buildContext(5, 30), events::add, CancellationToken.none());
+        var ctx = buildContext(5, 30);
+        ctx.agent().setKnowledgeBaseIds(new Long[]{3L});
+        var token = CancellationToken.none();
+        when(retrieval.search(List.of(3L), ctx.rawQuestion(), 5, 0.3, 6000, token))
+                .thenReturn(List.of(new KnowledgeHit(3, "手册", 7, "订单", 9, 0, "第 1 页", "参考正文", 0.94)));
+        AgentRunResult result = executor.execute(ctx, events::add, token);
+        verify(retrieval).search(List.of(3L), ctx.rawQuestion(), 5, 0.3, 6000, token);
+        verify(agentRunMapper).updateKnowledge(eq(99L), org.mockito.ArgumentMatchers.argThat(json ->
+                json.contains("HIT") && json.contains("0.94") && !json.contains("参考正文")));
+        assertThat(ctx.currentUserPrompt()).doesNotContain("参考正文");
 
         assertThat(result.status()).isEqualTo(AgentRunStatus.COMPLETED);
         assertThat(result.stepsCount()).isEqualTo(2);
@@ -169,7 +189,7 @@ class NativeAgentExecutorTest {
                 cryptoService,
                 chatMessageMapper,
                 agentRunMapper,
-                new ObjectMapper()
+                new ObjectMapper(), knowledgeContext()
         );
 
         when(mcpToolRouter.execute(any(), any(), anyInt(), any()))
@@ -202,10 +222,14 @@ class NativeAgentExecutorTest {
                 cryptoService,
                 chatMessageMapper,
                 agentRunMapper,
-                new ObjectMapper()
+                new ObjectMapper(), knowledgeContext()
         );
 
-        AgentRunResult recovered = executor.execute(buildContext(3, 30), AgentEventListener.NOOP, CancellationToken.none());
+        var ctx = buildContext(3, 30);
+        ctx.agent().setKnowledgeBaseIds(new Long[]{9L});
+        var token = CancellationToken.none();
+        AgentRunResult recovered = executor.execute(ctx, AgentEventListener.NOOP, token);
+        verify(retrieval).search(List.of(9L), ctx.rawQuestion(), 5, 0.3, 6000, token);
         assertThat(recovered.status()).isEqualTo(AgentRunStatus.COMPLETED);
         assertThat(attempts.get()).isEqualTo(2);
 
@@ -215,6 +239,30 @@ class NativeAgentExecutorTest {
         AgentRunResult stopped = executor.execute(buildContext(3, 30), cancelEvents::add, cancelled);
         assertThat(stopped.status()).isEqualTo(AgentRunStatus.FAILED);
         assertThat(((AgentEvent.RunFailed) cancelEvents.getLast()).errorCode()).isEqualTo("CANCELLED");
+    }
+
+    @Test
+    void retrievalFailureOrCancellationStopsBeforeChat() {
+        LlmClient client = new StubOpenAiClient((req, handler, token) -> {
+            throw new AssertionError("检索失败或取消后不应调用对话模型");
+        });
+        executor = new NativeAgentExecutor(new LlmClientRegistry(List.of(client)), mcpToolRouter,
+                cryptoService, chatMessageMapper, agentRunMapper, new ObjectMapper(), knowledgeContext());
+        var ctx = buildContext(3, 30);
+        ctx.agent().setKnowledgeBaseIds(new Long[]{9L});
+        for (boolean cancel : List.of(false, true)) {
+            CancellationToken token = CancellationToken.none();
+            when(retrieval.search(List.of(9L), ctx.rawQuestion(), 5, 0.3, 6000, token)).thenAnswer(call -> {
+                if (cancel) token.cancel();
+                throw new IllegalStateException("private");
+            });
+            var events = new ArrayList<AgentEvent>();
+            var result = executor.execute(ctx, events::add, token);
+            assertThat(result.status()).isEqualTo(AgentRunStatus.FAILED);
+            assertThat(events.toString()).doesNotContain("private");
+            assertThat(((AgentEvent.RunFailed) events.getLast()).errorCode())
+                    .isEqualTo(cancel ? "CANCELLED" : "KNOWLEDGE_ERROR");
+        }
     }
 
     @Test
@@ -229,7 +277,7 @@ class NativeAgentExecutorTest {
             throw new LlmApiException(503, true, "连接中断");
         });
         executor = new NativeAgentExecutor(new LlmClientRegistry(List.of(client)), mcpToolRouter,
-                cryptoService, chatMessageMapper, agentRunMapper, new ObjectMapper());
+                cryptoService, chatMessageMapper, agentRunMapper, new ObjectMapper(), knowledgeContext());
         when(mcpToolRouter.execute(any(), any(), anyInt(), any()))
                 .thenReturn(new ToolExecutionResult(false, "ok", 1L, "订单"));
         List<AgentEvent> events = new ArrayList<>();
@@ -252,7 +300,7 @@ class NativeAgentExecutorTest {
                     new ToolCall("tc_2", "mcp_1__get_order", "{}")), "tool_calls", new TokenUsage(10, 2));
         });
         executor = new NativeAgentExecutor(new LlmClientRegistry(List.of(client)), mcpToolRouter,
-                cryptoService, chatMessageMapper, agentRunMapper, new ObjectMapper());
+                cryptoService, chatMessageMapper, agentRunMapper, new ObjectMapper(), knowledgeContext());
         when(mcpToolRouter.execute(any(), any(), anyInt(), any())).thenAnswer(invocation -> {
             cancellation.cancel();
             return new ToolExecutionResult(false, "ok", 1L, "订单");
@@ -281,7 +329,7 @@ class NativeAgentExecutorTest {
             throw new LlmApiException(408, true, "请求取消");
         });
         executor = new NativeAgentExecutor(new LlmClientRegistry(List.of(client)), mcpToolRouter,
-                cryptoService, chatMessageMapper, agentRunMapper, new ObjectMapper());
+                cryptoService, chatMessageMapper, agentRunMapper, new ObjectMapper(), knowledgeContext());
         List<AgentEvent> events = new ArrayList<>();
         AgentRunResult result = executor.execute(buildContext(5, 1), events::add, CancellationToken.none());
         assertThat(result.status()).isEqualTo(AgentRunStatus.TIMEOUT);
@@ -317,6 +365,7 @@ class NativeAgentExecutorTest {
                 model,
                 provider,
                 List.of(),
+                "查一下 1001 订单",
                 "查一下 1001 订单",
                 registry,
                 LocalDateTime.now(ZoneOffset.UTC)

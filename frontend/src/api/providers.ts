@@ -1,4 +1,5 @@
 import { apiRequest, buildQuery } from './client'
+import type { ModelType } from './models'
 
 export type LlmProtocol = 'OPENAI' | 'ANTHROPIC'
 
@@ -42,11 +43,14 @@ export type UpdateProviderPayload = {
 }
 
 export type TestProviderPayload = {
+  modelType?: ModelType
   modelId?: number | null
   modelCode?: string | null
 }
 
 export type ProviderTestResult = {
+  modelType: ModelType
+  embeddingDimension: number | null
   success: boolean
   modelCode: string
   ttftMs: number | null

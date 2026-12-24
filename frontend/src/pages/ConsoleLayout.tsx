@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router'
-import { Bot, ChevronDown, Cpu, History, LogOut, MessagesSquare, MessageSquareCode, Moon, KeyRound, ScrollText, Sun, Users, Wrench } from 'lucide-react'
+import { BookOpen, Bot, ChevronDown, Cpu, History, LogOut, MessagesSquare, MessageSquareCode, Moon, KeyRound, ScrollText, Sun, Users, Wrench } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -17,6 +17,7 @@ import { getCurrentTheme, toggleTheme, type ThemeMode } from '../utils/theme'
 
 const CONFIG_NAV_ITEMS = [
   { to: '/providers', label: '模型管理', icon: Cpu },
+  { to: '/knowledge-bases', label: '知识库', icon: BookOpen },
   { to: '/mcp-servers', label: 'MCP 工具', icon: Wrench },
   { to: '/agents', label: 'Agent 管理', icon: Bot },
   { to: '/channels', label: '渠道管理', icon: MessagesSquare },

@@ -55,7 +55,7 @@ export function DataListPage<T extends { id: number; enabled: boolean }>({
   const offset = (current - 1) * query.pageSize
   const items = serverTotal === undefined ? rows.slice(offset, offset + query.pageSize) : rows
   const showError = !!failure && !items.length
-  const { keyword, protocol, enabled, modelEnabled, providerId, role } = query.filters
+  const { keyword, protocol, enabled, modelEnabled, modelType, providerId, role } = query.filters
 
   useEffect(() => {
     const node = results.current
@@ -74,7 +74,7 @@ export function DataListPage<T extends { id: number; enabled: boolean }>({
 
   useEffect(() => {
     results.current?.scrollTo(0, 0)
-  }, [current, query.pageSize, keyword, protocol, enabled, modelEnabled, providerId, role])
+  }, [current, query.pageSize, keyword, protocol, enabled, modelEnabled, modelType, providerId, role])
 
   let content: ReactNode
   if (loading && !rows.length) {

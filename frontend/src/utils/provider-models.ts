@@ -12,7 +12,7 @@ export function legacyModelPath(search: string) {
 }
 
 export function groupProviderModels(providers: ProviderView[], models: ModelView[], filters: ListQuery['filters']) {
-  const { providerId, enabled, protocol, modelEnabled } = filters
+  const { providerId, enabled, protocol, modelEnabled, modelType } = filters
   const keyword = filters.keyword.trim().toLowerCase()
   const matches = (text: string | null) => text?.toLowerCase().includes(keyword)
   const grouped = new Map<number, ModelView[]>()
@@ -29,8 +29,9 @@ export function groupProviderModels(providers: ProviderView[], models: ModelView
     const matchProvider = !keyword || [provider.name, provider.baseUrl, provider.remark].some(matches)
     const children = (grouped.get(provider.id) ?? []).filter((model) =>
       (!modelEnabled || String(model.enabled) === modelEnabled)
+      && (!modelType || model.modelType === modelType)
       && (matchProvider || matches(model.modelCode) || matches(model.displayName)))
-    if ((!matchProvider || modelEnabled) && !children.length) return []
-    return [{ ...provider, children, expand: !!providerId || !!modelEnabled || (!!keyword && children.length > 0) }]
+    if ((!matchProvider || modelEnabled || modelType) && !children.length) return []
+    return [{ ...provider, children, expand: !!providerId || !!modelEnabled || !!modelType || (!!keyword && children.length > 0) }]
   })
 }

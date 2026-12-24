@@ -10,6 +10,7 @@ import com.agentfoundry.common.crypto.CryptoService;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
 import com.agentfoundry.gateway.LlmClientRegistry;
+import com.agentfoundry.gateway.EmbeddingClient;
 import com.agentfoundry.mcp.McpClientManager;
 import com.agentfoundry.mcp.McpToolRouter;
 import com.agentfoundry.persistence.entity.AgentEntity;
@@ -79,6 +80,7 @@ class AdminServiceTest {
                 modelMapper,
                 cryptoService,
                 new LlmClientRegistry(List.of()),
+                mock(EmbeddingClient.class),
                 new ObjectMapper()
         );
         modelAdminService = new ModelAdminService(modelMapper, providerMapper, agentMapper);
@@ -204,6 +206,7 @@ class AdminServiceTest {
         existing.setTimeoutSeconds(120);
         existing.setEnabled(true);
 
+        when(providerMapper.findByIdForUpdate(1L)).thenReturn(existing);
         when(providerMapper.findById(1L)).thenReturn(existing);
         when(providerMapper.findByName("DeepSeek Prod")).thenReturn(null);
 
@@ -231,7 +234,7 @@ class AdminServiceTest {
     void providerDeleteBlockedWhenModelsExist() {
         LlmProviderEntity existing = new LlmProviderEntity();
         existing.setId(2L);
-        when(providerMapper.findById(2L)).thenReturn(existing);
+        when(providerMapper.findByIdForUpdate(2L)).thenReturn(existing);
         when(modelMapper.countByProviderId(2L)).thenReturn(3L);
 
         assertThatThrownBy(() -> providerAdminService.delete(2L))
@@ -244,11 +247,11 @@ class AdminServiceTest {
     void modelCreateRejectsDuplicateCodeAndDeleteBlockedWhenReferencedByAgent() {
         LlmProviderEntity provider = new LlmProviderEntity();
         provider.setId(10L);
-        when(providerMapper.findById(10L)).thenReturn(provider);
+        when(providerMapper.findByIdForUpdate(10L)).thenReturn(provider);
         when(modelMapper.findByProviderAndCode(10L, "deepseek-chat")).thenReturn(new LlmModelEntity());
 
         assertThatThrownBy(() -> modelAdminService.create(new SaveModelRequest(
-                10L, "deepseek-chat", "DeepSeek-V3", 128000, null, true, false, true
+                10L, "deepseek-chat", "DeepSeek-V3", 128000, null, true, false, true, null, null, null
         )))
                 .isInstanceOf(BizException.class)
                 .extracting(ex -> ((BizException) ex).errorCode())
@@ -256,7 +259,7 @@ class AdminServiceTest {
 
         LlmModelEntity model = new LlmModelEntity();
         model.setId(20L);
-        when(modelMapper.findById(20L)).thenReturn(model);
+        when(modelMapper.findByIdForUpdate(20L)).thenReturn(model);
         when(agentMapper.countByModelId(20L)).thenReturn(1L);
 
         assertThatThrownBy(() -> modelAdminService.delete(20L))
@@ -291,12 +294,36 @@ class AdminServiceTest {
     }
 
     @Test
+    void knowledgeBindingsRejectDisabledOrMissingBasesAndCanBeCleared() {
+        var existing = new AgentEntity();
+        existing.setId(1L);
+        existing.setKnowledgeBaseIds(new Long[]{3L});
+        when(agentMapper.findById(1L)).thenReturn(existing);
+        when(agentMapper.update(existing)).thenReturn(1);
+        var model = new LlmModelEntity();
+        when(modelMapper.findByIdForUpdate(5L)).thenReturn(model);
+        when(agentMapper.lockKnowledgeBases(1L, List.of(3L, 4L))).thenReturn(List.of(3L));
+        assertThatThrownBy(() -> agentAdminService.update(1L, agentWithKnowledge(List.of(3L, 4L))))
+                .isInstanceOf(BizException.class).hasMessageContaining("知识库");
+        agentAdminService.update(1L, agentWithKnowledge(List.of()));
+        verify(agentMapper).deleteKnowledgeBindings(1L);
+        model.setModelType("EMBEDDING");
+        assertThatThrownBy(() -> agentAdminService.update(1L, agentWithKnowledge(null)))
+                .isInstanceOf(BizException.class).hasMessageContaining("对话模型");
+    }
+
+    private SaveAgentRequest agentWithKnowledge(List<Long> ids) {
+        return new SaveAgentRequest("助手", null, "NATIVE", null, 5L, "请回答",
+                null, null, 10, 180, 8000, 20, true, null, ids, 3, 0.5, 2000);
+    }
+
+    @Test
     void agentCreateValidatesNativeModelAndMaxStepsBounds() {
         when(agentMapper.findByName(any())).thenReturn(null);
 
         assertThatThrownBy(() -> agentAdminService.create(new SaveAgentRequest(
                 "NoModelAgent", null, "NATIVE", null, null, "You are helpful",
-                null, null, 10, 180, 8000, 20, true, null
+                null, null, 10, 180, 8000, 20, true, null, null, null, null, null
         )))
                 .isInstanceOf(BizException.class)
                 .extracting(ex -> ((BizException) ex).errorCode())
@@ -304,11 +331,11 @@ class AdminServiceTest {
 
         LlmModelEntity model = new LlmModelEntity();
         model.setId(5L);
-        when(modelMapper.findById(5L)).thenReturn(model);
+        when(modelMapper.findByIdForUpdate(5L)).thenReturn(model);
 
         assertThatThrownBy(() -> agentAdminService.create(new SaveAgentRequest(
                 "TooManyStepsAgent", null, "NATIVE", null, 5L, "You are helpful",
-                null, null, 31, 180, 8000, 20, true, null
+                null, null, 31, 180, 8000, 20, true, null, null, null, null, null
         )))
                 .isInstanceOf(BizException.class)
                 .extracting(ex -> ((BizException) ex).errorCode())

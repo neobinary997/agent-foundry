@@ -24,5 +24,11 @@ public interface AgentMapper {
 
     int updateEnabled(@Param("id") Long id, @Param("enabled") boolean enabled);
 
+    List<Long> lockKnowledgeBases(@Param("id") Long id, @Param("ids") List<Long> ids);
+
+    int deleteKnowledgeBindings(@Param("id") Long id);
+
+    int insertKnowledgeBindings(@Param("id") Long id, @Param("ids") List<Long> ids);
+
     int deleteById(@Param("id") Long id);
 }

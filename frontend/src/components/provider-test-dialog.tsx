@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select } from './saas-ui/select'
 import { DialogFrame, FieldGroup } from './saas-ui/form-dialog'
-import { listModels } from '../api/models'
+import { listModels, modelTypes, type ModelType } from '../api/models'
 import { useCollection } from '../hooks/use-collection'
 import { testProviderConnectivity, type ProviderTestResult, type ProviderView } from '../api/providers'
 
@@ -19,6 +19,8 @@ export function ProviderTestDialog({ provider, onClose }: { provider: ProviderVi
   const [selection, setSelection] = useState('')
   const modelId = selection || String(models[0]?.id ?? '')
   const [customCode, setCustomCode] = useState('')
+  const [customType, setCustomType] = useState<ModelType>('CHAT')
+  const type = customCode.trim() ? customType : models.find((m) => String(m.id) === modelId)?.modelType
   const [testing, setTesting] = useState(false)
   const [result, setResult] = useState<ProviderTestResult | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -46,7 +48,8 @@ export function ProviderTestDialog({ provider, onClose }: { provider: ProviderVi
     testController.current = controller
     setTesting(true)
     try {
-      const data = await testProviderConnectivity(provider.id, code ? { modelCode: code } : { modelId: Number(modelId) }, controller.signal)
+      const data = await testProviderConnectivity(provider.id, code
+        ? { modelCode: code, modelType: customType } : { modelId: Number(modelId) }, controller.signal)
       if (!controller.signal.aborted) setResult(data)
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '连通性测试请求失败')
@@ -77,7 +80,7 @@ export function ProviderTestDialog({ provider, onClose }: { provider: ProviderVi
             placeholder={loading ? '正在加载模型...' : '暂无可选模型'}
             onValueChange={(value) => { setSelection(value); clearResult() }}
             options={models.map((model) => ({
-              value: String(model.id), label: model.displayName + ' (' + model.modelCode + ')',
+              value: String(model.id), label: model.displayName + ' · ' + (model.modelType === 'EMBEDDING' ? '向量化' : '对话') + ' (' + model.modelCode + ')',
             }))} />
         </Label>
         {loadError && (
@@ -92,8 +95,15 @@ export function ProviderTestDialog({ provider, onClose }: { provider: ProviderVi
             setCustomCode(event.target.value)
             clearResult()
           }} />
-          <small>发送极简流式请求（max_tokens=16），验证地址、密钥与首字延迟。</small>
         </Label>
+        {!!customCode.trim() && provider.protocol === 'OPENAI' && <Label>
+          <span>手动测试的模型类型</span>
+          <Select value={customType} options={modelTypes}
+            onValueChange={(value) => { setCustomType(value as ModelType); clearResult() }} />
+        </Label>}
+        <small className='af-muted'>{type === 'EMBEDDING'
+          ? '发送简短文本，验证向量维度与响应耗时。'
+          : '发送简短流式请求，验证地址、密钥与首字延迟。'}</small>
       </FieldGroup>
       {result && (
         <FieldGroup title='测试结果'>
@@ -105,11 +115,14 @@ export function ProviderTestDialog({ provider, onClose }: { provider: ProviderVi
               <span className='af-mono'>{result.modelCode}</span>
             </div>
             <div className='af-test-metrics'>
-              <Card className='af-test-metric'><span>首字延迟 (TTFT)</span><strong>{result.ttftMs != null ? `${result.ttftMs} ms` : '—'}</strong></Card>
+              {result.modelType === 'EMBEDDING'
+                ? <Card className='af-test-metric'><span>实际向量维度</span><strong>{result.embeddingDimension ?? '—'}</strong></Card>
+                : <Card className='af-test-metric'><span>首字延迟 (TTFT)</span><strong>{result.ttftMs != null ? `${result.ttftMs} ms` : '—'}</strong></Card>}
               <Card className='af-test-metric'><span>总耗时</span><strong>{result.latencyMs} ms</strong></Card>
-              <Card className='af-test-metric'><span>Token 用量</span><strong>{result.promptTokens != null ? `${result.promptTokens} / ${result.completionTokens ?? 0}` : '—'}</strong></Card>
+              <Card className='af-test-metric'><span>Token 用量</span><strong>{result.modelType === 'EMBEDDING'
+                ? result.promptTokens ?? '—' : result.promptTokens != null ? `${result.promptTokens} / ${result.completionTokens ?? 0}` : '—'}</strong></Card>
             </div>
-            {result.success ? (
+            {result.success ? result.replyPreview && (
               <div><div className='af-field-hint'>模型返回摘要</div><div className='af-mono'>{result.replyPreview}</div></div>
             ) : <div className='af-field-error'>错误信息：{result.errorMessage}</div>}
           </Card>

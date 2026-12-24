@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agentfoundry.persistence.mapper.KnowledgeMapper">
+    <sql id="baseQuery">
+        SELECT b.id, b.name, b.description, b.embedding_model_id, m.display_name, b.pending_model_id,
+               b.active_version, b.chunk_size, b.chunk_overlap, b.enabled,
+               (SELECT count(*) FROM knowledge_document d WHERE d.knowledge_base_id = b.id),
+               CASE WHEN b.pending_model_id IS NOT NULL THEN 'PROCESSING'
+                    WHEN b.last_error IS NOT NULL THEN 'FAILED'
+                    ELSE 'READY' END AS status, b.last_error, b.updated_at
+        FROM knowledge_base b LEFT JOIN llm_model m ON m.id = b.embedding_model_id
+    </sql>
+    <select id="base" resultType="com.agentfoundry.persistence.entity.KnowledgeBase">
+        <include refid="baseQuery"/> WHERE b.id = #{id}
+        <if test="lock">FOR UPDATE OF b</if>
+    </select>
+    <select id="list" resultType="com.agentfoundry.persistence.entity.KnowledgeBase">
+        <include refid="baseQuery"/>
+        <where>
+            <if test="enabled != null">b.enabled = #{enabled}</if>
+            <if test="keyword != null">AND b.name ILIKE concat('%', #{keyword}, '%')</if>
+        </where>
+        ORDER BY b.id DESC
+    </select>
+    <select id="bindings" resultType="com.agentfoundry.persistence.mapper.KnowledgeMapper$Binding">
+        SELECT k.knowledge_base_id, coalesce(a.name, '已失效 Agent')
+        FROM agent_knowledge_binding k LEFT JOIN agent a ON k.agent_id = a.id
+        <if test="baseId != null">WHERE k.knowledge_base_id = #{baseId}</if>
+        ORDER BY k.id
+    </select>
+    <select id="insert" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO knowledge_base(name, description, embedding_model_id, chunk_size, chunk_overlap, enabled)
+        VALUES (#{name}, #{description}, #{model}, #{size}, #{overlap}, #{enabled}) RETURNING id
+    </select>
+    <update id="update">
+        UPDATE knowledge_base SET name = #{name}, description = #{description}, enabled = #{enabled}
+        WHERE id = #{id}
+    </update>
+    <update id="toggle">
+        UPDATE knowledge_base SET enabled = #{enabled} WHERE id = #{id}
+    </update>
+    <update id="startRebuild">
+        UPDATE knowledge_base SET pending_model_id = #{model}, last_error = NULL WHERE id = #{id}
+    </update>
+    <delete id="deleteBase">DELETE FROM knowledge_base WHERE id = #{id}</delete>
+
+    <select id="insertDocument" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO knowledge_document
+            (knowledge_base_id, name, source_type, source_id, source_version, source_updated_at,
+             file_name, file_format, size_bytes, storage_key)
+        VALUES (#{baseId}, #{name}, 'UPLOAD', #{sourceId}, '1', statement_timestamp() AT TIME ZONE 'UTC',
+                #{name}, #{format}, #{size}, #{key}) RETURNING id
+    </select>
+    <sql id="scope">
+        knowledge_base_id = #{baseId}
+        <if test="docId != null">AND id = #{docId}</if>
+    </sql>
+    <select id="documents" resultType="com.agentfoundry.persistence.entity.KnowledgeDocument">
+        SELECT d.id, d.name, d.size_bytes, j.status, j.progress, j.last_error,
+            (SELECT count(*) FROM knowledge_chunk c WHERE c.document_id = d.id AND c.version = d.active_version),
+            greatest(j.updated_at, d.updated_at)
+        FROM knowledge_document d JOIN knowledge_index_job j ON j.id = d.latest_job_id
+        WHERE d.knowledge_base_id = #{baseId}
+        <if test="docId != null">AND d.id = #{docId}</if>
+        ORDER BY d.id DESC
+    </select>
+    <select id="chunks" resultType="com.agentfoundry.persistence.entity.KnowledgeChunk">
+        SELECT c.id, c.chunk_index, c.content, c.location FROM knowledge_chunk c
+        JOIN knowledge_document d ON d.id = c.document_id AND d.active_version = c.version
+        WHERE d.knowledge_base_id = #{baseId} AND c.knowledge_base_id = #{baseId} AND c.document_id = #{docId}
+        ORDER BY c.chunk_index LIMIT #{limit} OFFSET #{offset}
+    </select>
+    <insert id="enqueueFileDeletion">
+        INSERT INTO knowledge_index_job (knowledge_base_id, document_id, storage_key)
+        SELECT knowledge_base_id, id, storage_key FROM knowledge_document
+        WHERE <include refid="scope"/> AND storage_key IS NOT NULL
+    </insert>
+    <delete id="deleteDocuments">
+        DELETE FROM knowledge_document WHERE <include refid="scope"/>
+    </delete>
+</mapper>

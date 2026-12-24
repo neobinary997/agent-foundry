@@ -33,9 +33,10 @@ public class ModelAdminController {
     public ApiResponse<List<ModelView>> list(
             @RequestParam(name = "providerId", required = false) Long providerId,
             @RequestParam(name = "keyword", required = false) String keyword,
-            @RequestParam(name = "enabled", required = false) Boolean enabled
+            @RequestParam(name = "enabled", required = false) Boolean enabled,
+            @RequestParam(name = "modelType", required = false) String modelType
     ) {
-        return ApiResponse.ok(modelAdminService.list(providerId, keyword, enabled));
+        return ApiResponse.ok(modelAdminService.list(providerId, keyword, enabled, modelType));
     }
 
     @GetMapping("/{id}")

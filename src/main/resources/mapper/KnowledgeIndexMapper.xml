@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agentfoundry.persistence.mapper.KnowledgeIndexMapper">
+    <select id="hasWork" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM knowledge_index_job WHERE knowledge_base_id = #{baseId}
+            AND storage_key IS NULL AND status IN ('PENDING', 'PROCESSING'))
+    </select>
+    <select id="enqueue" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO knowledge_index_job (knowledge_base_id, document_id, model_id, chunk_size, chunk_overlap)
+        VALUES (#{baseId}, #{docId}, #{model}, #{size}, #{overlap}) RETURNING id
+    </select>
+    <update id="linkJob">
+        UPDATE knowledge_document SET latest_job_id = #{id}
+        WHERE knowledge_base_id = #{baseId} AND id = #{docId}
+    </update>
+    <update id="recover">
+        UPDATE knowledge_index_job SET status = 'PENDING', progress = 0 WHERE status = 'PROCESSING'
+    </update>
+    <select id="claim" resultType="com.agentfoundry.persistence.entity.KnowledgeIndexJob" affectData="true" flushCache="true">
+        UPDATE knowledge_index_job SET status = 'PROCESSING', attempts = attempts + 1
+        WHERE id = (SELECT id FROM knowledge_index_job WHERE status = 'PENDING'
+            AND available_at &lt;= (statement_timestamp() AT TIME ZONE 'UTC')
+            ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
+        RETURNING id, knowledge_base_id, document_id, model_id, chunk_size, chunk_overlap, storage_key
+    </select>
+    <select id="sources" resultType="com.agentfoundry.persistence.mapper.KnowledgeIndexMapper$Source">
+        SELECT id, source_id, source_version, source_updated_at, storage_key, file_name FROM knowledge_document
+        WHERE knowledge_base_id = #{knowledgeBaseId}
+        <if test="documentId != null">AND id = #{documentId} AND latest_job_id = #{id}</if>
+        ORDER BY id
+    </select>
+    <select id="running" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM knowledge_index_job WHERE id = #{id} AND status = 'PROCESSING')
+    </select>
+    <select id="insertChunks" resultType="com.agentfoundry.persistence.mapper.KnowledgeIndexMapper$InsertedChunk"
+            affectData="true" flushCache="true">
+        INSERT INTO knowledge_chunk (knowledge_base_id, document_id, version, chunk_index, content, location) VALUES
+        <foreach collection="chunks" item="c" index="i" separator=",">
+            (#{job.knowledgeBaseId}, #{docId}, #{job.id}, #{start} + #{i}, #{c.content}, #{c.location})
+        </foreach>
+        RETURNING id, chunk_index
+    </select>
+    <update id="progress">
+        UPDATE knowledge_index_job SET progress = #{progress} WHERE id = #{id}
+    </update>
+    <update id="publishDocuments">
+        UPDATE knowledge_document SET active_version = #{id}, latest_job_id = #{id}
+        WHERE knowledge_base_id = #{knowledgeBaseId}
+        <if test="documentId != null">AND id = #{documentId} AND latest_job_id = #{id}</if>
+    </update>
+    <update id="finish">
+        UPDATE knowledge_index_job SET
+        <choose>
+            <when test="error == null">status = 'READY', progress = 100, last_error = NULL</when>
+            <otherwise>status = 'FAILED', last_error = #{error}</otherwise>
+        </choose>
+        WHERE id = #{id}
+    </update>
+    <update id="finishRebuild">
+        UPDATE knowledge_base SET pending_model_id = NULL, last_error = #{error}
+        <if test="error == null">
+            , embedding_model_id = #{job.modelId}, chunk_size = #{job.chunkSize},
+              chunk_overlap = #{job.chunkOverlap}, active_version = #{job.id}
+        </if>
+        WHERE id = #{job.knowledgeBaseId}
+    </update>
+    <delete id="deleteChunks">
+        DELETE FROM knowledge_chunk WHERE knowledge_base_id = #{baseId}
+        <if test="docId != null">AND document_id = #{docId}</if>
+        <if test="version != null">AND version <choose><when test="except">!=</when><otherwise>=</otherwise></choose> #{version}</if>
+    </delete>
+    <delete id="deleteJobs">
+        DELETE FROM knowledge_index_job WHERE knowledge_base_id = #{baseId} AND storage_key IS NULL
+        <if test="docId != null">AND document_id = #{docId}</if>
+    </delete>
+    <delete id="finishCleanup">
+        DELETE FROM knowledge_index_job WHERE id = #{id} AND storage_key IS NOT NULL
+    </delete>
+    <update id="retryCleanup">
+        UPDATE knowledge_index_job SET status = 'PENDING',
+            available_at = (statement_timestamp() AT TIME ZONE 'UTC') + INTERVAL '1 minute'
+        WHERE id = #{id} AND storage_key IS NOT NULL
+    </update>
+</mapper>

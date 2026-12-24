@@ -7,6 +7,8 @@
 - 执行队列满时 Run 记为 `FAILED`，错误码为 `QUEUE_FULL`。容量与空闲回收见 [SessionSerialExecutor](../../src/main/java/com/agentfoundry/session/SessionSerialExecutor.java)。
 - [历史窗口](../../src/main/java/com/agentfoundry/session/SessionContextLoader.java)可能切断工具调用。从首条用户消息开始，保留助手正文及结果齐全的调用组，跳过孤立结果。
 
+绑定知识库时，首次推理前执行[自动检索](knowledge-base.md#运行时检索)，计入总超时，不额外占用推理步数。
+
 ## 步数与超时
 
 每轮模型推理计一步，包括最终回答。同轮多个工具调用和模型请求重试不额外计步。最后一轮仍要求调用工具时，工具照常执行，随后以 `MAX_STEPS_EXCEEDED` 结束。**达到步数上限不代表工具没有执行。**

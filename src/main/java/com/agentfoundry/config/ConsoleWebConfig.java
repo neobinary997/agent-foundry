@@ -17,7 +17,7 @@ import static org.springframework.http.HttpMethod.HEAD;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnResource(resources = "file:./public/index.html")
 public class ConsoleWebConfig implements WebMvcConfigurer {
-    private static final String PAGE = "/{page:login|change-password|providers|models|mcp-servers|channels|agents|playground|runs|users|login-logs}";
+    private static final String PAGE = "/{page:login|change-password|providers|models|knowledge-bases|mcp-servers|channels|agents|playground|runs|users|login-logs}";
 
     // 静态资源不续期登录会话，API 仍由控制台认证链逐项授权。
     @Bean

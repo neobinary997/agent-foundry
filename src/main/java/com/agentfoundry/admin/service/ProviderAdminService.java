@@ -10,6 +10,7 @@ import com.agentfoundry.common.crypto.MaskingUtils;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
 import com.agentfoundry.gateway.CancellationToken;
+import com.agentfoundry.gateway.EmbeddingClient;
 import com.agentfoundry.gateway.LlmApiException;
 import com.agentfoundry.gateway.LlmClient;
 import com.agentfoundry.gateway.LlmClientRegistry;
@@ -44,6 +45,7 @@ public class ProviderAdminService {
     private final LlmModelMapper modelMapper;
     private final CryptoService cryptoService;
     private final LlmClientRegistry llmClientRegistry;
+    private final EmbeddingClient embeddingClient;
     private final ObjectMapper objectMapper;
 
     public ProviderAdminService(
@@ -51,12 +53,14 @@ public class ProviderAdminService {
             LlmModelMapper modelMapper,
             CryptoService cryptoService,
             LlmClientRegistry llmClientRegistry,
+            EmbeddingClient embeddingClient,
             ObjectMapper objectMapper
     ) {
         this.providerMapper = providerMapper;
         this.modelMapper = modelMapper;
         this.cryptoService = cryptoService;
         this.llmClientRegistry = llmClientRegistry;
+        this.embeddingClient = embeddingClient;
         this.objectMapper = objectMapper;
     }
 
@@ -103,7 +107,7 @@ public class ProviderAdminService {
 
     @Transactional
     public ProviderView update(Long id, UpdateProviderRequest req) {
-        LlmProviderEntity existing = requireProvider(id);
+        LlmProviderEntity existing = lockProvider(id);
         String name = req.name().trim();
         LlmProtocol protocol = parseProtocol(req.protocol());
         String baseUrl = validateBaseUrl(req.baseUrl());
@@ -113,6 +117,15 @@ public class ProviderAdminService {
             throw new BizException(ErrorCode.CONFLICT, "厂商名称已存在: " + name);
         }
 
+        if (protocol != LlmProtocol.OPENAI || !existing.getBaseUrl().equals(baseUrl)) {
+            List<Long> embeddings = modelMapper.lockEmbeddingIdsByProvider(id);
+            if (protocol != LlmProtocol.OPENAI && !embeddings.isEmpty()) {
+                throw new BizException(ErrorCode.CONFLICT, "该厂商包含向量模型，须保留 OpenAI 兼容协议");
+            }
+            if (embeddings.stream().anyMatch(modelId -> modelMapper.countKnowledgeReferences(modelId) > 0)) {
+                throw new BizException(ErrorCode.CONFLICT, "该厂商的向量模型已被知识库引用，请创建新厂商并重建索引后再切换地址");
+            }
+        }
         existing.setName(name);
         existing.setProtocol(protocol.name());
         existing.setBaseUrl(baseUrl);
@@ -148,7 +161,7 @@ public class ProviderAdminService {
 
     @Transactional
     public void delete(Long id) {
-        requireProvider(id);
+        lockProvider(id);
         long modelCount = modelMapper.countByProviderId(id);
         if (modelCount > 0) {
             throw new BizException(
@@ -162,7 +175,8 @@ public class ProviderAdminService {
     public ProviderTestResult testConnectivity(Long id, TestProviderRequest req) {
         LlmProviderEntity provider = requireProvider(id);
         LlmProtocol protocol = parseProtocol(provider.getProtocol());
-        String modelCode = resolveTestModelCode(id, req);
+        TestModel model = resolveTestModel(id, req);
+        String modelCode = model.code();
 
         String apiKey = cryptoService.decrypt(provider.getApiKeyEncrypted());
         Map<String, String> extraHeaders = decryptExtraHeaders(provider.getExtraHeadersEnc());
@@ -170,6 +184,14 @@ public class ProviderAdminService {
                 provider.getTimeoutSeconds() != null ? provider.getTimeoutSeconds() : DEFAULT_TIMEOUT_SECONDS,
                 TEST_MAX_TIMEOUT_SECONDS
         );
+
+        if ("EMBEDDING".equals(model.type())) {
+            if (protocol != LlmProtocol.OPENAI) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "向量模型仅支持 OpenAI 兼容协议");
+            }
+            return testEmbedding(model, new EmbeddingClient.Request(provider.getBaseUrl(), apiKey,
+                    extraHeaders, modelCode, List.of("OK"), timeoutSeconds));
+        }
 
         LlmRequest llmRequest = new LlmRequest(
                 provider.getBaseUrl(),
@@ -210,6 +232,8 @@ public class ProviderAdminService {
             return new ProviderTestResult(
                     true,
                     modelCode,
+                    model.type(),
+                    null,
                     ttftMs,
                     totalMs,
                     preview,
@@ -222,6 +246,8 @@ public class ProviderAdminService {
             return new ProviderTestResult(
                     false,
                     modelCode,
+                    model.type(),
+                    null,
                     null,
                     totalMs,
                     null,
@@ -232,22 +258,51 @@ public class ProviderAdminService {
         }
     }
 
-    private String resolveTestModelCode(Long providerId, TestProviderRequest req) {
+    private ProviderTestResult testEmbedding(TestModel model, EmbeddingClient.Request request) {
+        long start = System.nanoTime();
+        try {
+            EmbeddingClient.Result result = embeddingClient.embed(request, CancellationToken.none());
+            int actual = result.vectors().getFirst().length;
+            boolean matches = model.dimension() == null || actual == model.dimension();
+            return new ProviderTestResult(matches, model.code(), model.type(), actual, null,
+                    nanosToMs(System.nanoTime() - start), null, result.promptTokens(), null,
+                    matches ? null : "实际维度 " + actual + " 与配置维度 " + model.dimension() + " 不一致");
+        } catch (LlmApiException ex) {
+            return new ProviderTestResult(false, model.code(), model.type(), null, null,
+                    nanosToMs(System.nanoTime() - start), null, null, null, ex.safeMessage());
+        }
+    }
+
+    private record TestModel(String code, String type, Integer dimension) {
+        static TestModel from(LlmModelEntity model) {
+            return new TestModel(model.getModelCode(), model.getModelType(), model.getEmbeddingDimension());
+        }
+    }
+
+    private TestModel resolveTestModel(Long providerId, TestProviderRequest req) {
         if (req != null && req.modelId() != null) {
             LlmModelEntity model = modelMapper.findById(req.modelId());
             if (model == null || !model.getProviderId().equals(providerId)) {
                 throw new BizException(ErrorCode.BAD_REQUEST, "所选测试模型不存在或不属于当前厂商");
             }
-            return model.getModelCode();
+            return TestModel.from(model);
         }
         if (req != null && req.modelCode() != null && !req.modelCode().isBlank()) {
-            return req.modelCode().trim();
+            return new TestModel(req.modelCode().trim(), ModelAdminService.parseType(req.modelType()), null);
         }
-        List<LlmModelEntity> models = modelMapper.findAll(providerId, null, true);
+        List<LlmModelEntity> models = modelMapper.findAll(providerId, null, true, null);
         if (!models.isEmpty()) {
-            return models.getFirst().getModelCode();
+            return TestModel.from(models.getFirst());
         }
         throw new BizException(ErrorCode.BAD_REQUEST, "请先为该厂商添加模型或在测试请求中指定 modelCode");
+    }
+
+    private LlmProviderEntity lockProvider(Long id) {
+        LlmProviderEntity entity = providerMapper.findByIdForUpdate(id);
+        if (entity == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "模型厂商不存在: id=" + id);
+        }
+        return entity;
     }
 
     private LlmProviderEntity requireProvider(Long id) {

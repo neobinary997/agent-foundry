@@ -164,7 +164,8 @@ async function request<T>(
   const { method = 'GET', body, signal } = options
   const generation = getAuthGeneration()
   const headers: Record<string, string> = { Accept: accept }
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const multipart = body instanceof FormData
+  if (body !== undefined && !multipart) headers['Content-Type'] = 'application/json'
   if (method !== 'GET') {
     if (syncAuthMarker()) throw new ApiError('SESSION_CHANGED', '登录状态已变化，请重新操作', 0)
     if (identityCheck?.generation === generation) await identityCheck.request
@@ -177,7 +178,7 @@ async function request<T>(
   }
   if (generation !== getAuthGeneration()) throw new ApiError('SESSION_CHANGED', '登录状态已变化，请重新操作', 0)
   const response = await fetchResponse(path, {
-    method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, signal,
+    method, headers, body: multipart ? body : JSON.stringify(body), signal,
   })
   try {
     const result = await parse(response)

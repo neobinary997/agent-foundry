@@ -107,7 +107,9 @@ public class AgentAdminService {
         entity.setHistoryWindowSize(req.historyWindowSize() != null ? req.historyWindowSize() : DEFAULT_HISTORY_WINDOW_SIZE);
         entity.setEnabled(req.enabled() == null || req.enabled());
 
+        configureKnowledge(entity, req);
         agentMapper.insert(entity);
+        if (req.knowledgeBaseIds() != null) replaceKnowledge(entity.getId(), req.knowledgeBaseIds());
         if (req.mcpBindings() != null) {
             replaceBindings(entity.getId(), req.mcpBindings());
         }
@@ -153,7 +155,11 @@ public class AgentAdminService {
             existing.setEnabled(req.enabled());
         }
 
-        agentMapper.update(existing);
+        configureKnowledge(existing, req);
+        if (agentMapper.update(existing) == 0) {
+            throw new BizException(ErrorCode.NOT_FOUND, "Agent 已被删除");
+        }
+        if (req.knowledgeBaseIds() != null) replaceKnowledge(id, req.knowledgeBaseIds());
         if (!wasEnabled && Boolean.TRUE.equals(existing.getEnabled())) {
             resumeChannels(id);
         }
@@ -187,8 +193,23 @@ public class AgentAdminService {
         if (channels.countByAgentId(id) > 0) {
             throw new BizException(ErrorCode.CONFLICT, "请先解除渠道与该 Agent 的绑定");
         }
-        bindingMapper.deleteByAgentId(id);
         agentMapper.deleteById(id);
+        bindingMapper.deleteByAgentId(id);
+        agentMapper.deleteKnowledgeBindings(id);
+    }
+
+    private void configureKnowledge(AgentEntity agent, SaveAgentRequest req) {
+        if (req.knowledgeTopK() != null) agent.setKnowledgeTopK(req.knowledgeTopK());
+        if (req.knowledgeMinScore() != null) agent.setKnowledgeMinScore(req.knowledgeMinScore());
+        if (req.knowledgeMaxChars() != null) agent.setKnowledgeMaxChars(req.knowledgeMaxChars());
+    }
+
+    private void replaceKnowledge(Long id, List<Long> ids) {
+        if (!ids.isEmpty() && agentMapper.lockKnowledgeBases(id, ids).size() != ids.size()) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "知识库不存在、已停用或绑定重复");
+        }
+        agentMapper.deleteKnowledgeBindings(id);
+        if (!ids.isEmpty()) agentMapper.insertKnowledgeBindings(id, ids);
     }
 
     private void resumeChannels(Long agentId) {
@@ -282,8 +303,12 @@ public class AgentAdminService {
             if (modelId == null) {
                 throw new BizException(ErrorCode.BAD_REQUEST, "NATIVE 模式必须绑定一个具体模型");
             }
-            if (modelMapper.findById(modelId) == null) {
+            var model = modelMapper.findByIdForUpdate(modelId);
+            if (model == null) {
                 throw new BizException(ErrorCode.BAD_REQUEST, "绑定的模型不存在: modelId=" + modelId);
+            }
+            if (!"CHAT".equals(model.getModelType())) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "Agent 只能绑定对话模型");
             }
         }
     }

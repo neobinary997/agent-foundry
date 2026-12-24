@@ -11,6 +11,7 @@ import com.agentfoundry.persistence.entity.AgentRunEntity;
 import com.agentfoundry.persistence.entity.ChatMessageEntity;
 import com.agentfoundry.persistence.mapper.AgentRunMapper;
 import com.agentfoundry.persistence.mapper.ChatMessageMapper;
+import com.agentfoundry.runtime.KnowledgeTrace;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
@@ -69,7 +70,9 @@ public class AgentRunAdminService {
         List<ChatMessageView> messages = chatMessageMapper.findByRunId(id, run.getSessionId()).stream()
                 .map(this::toMessageView)
                 .toList();
-        return new AgentRunDetailView(AgentRunView.from(run), messages);
+        String trace = agentRunMapper.findKnowledge(id);
+        return new AgentRunDetailView(AgentRunView.from(run), messages,
+                trace == null ? null : objectMapper.readValue(trace, KnowledgeTrace.class));
     }
 
     public ChatMessageView toMessageView(ChatMessageEntity entity) {

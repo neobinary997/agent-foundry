@@ -18,6 +18,10 @@
         <result property="runTimeoutSeconds" column="run_timeout_seconds"/>
         <result property="toolResultMaxChars" column="tool_result_max_chars"/>
         <result property="historyWindowSize" column="history_window_size"/>
+        <result property="knowledgeBaseIds" column="knowledge_base_ids" typeHandler="org.apache.ibatis.type.ArrayTypeHandler"/>
+        <result property="knowledgeTopK" column="knowledge_top_k"/>
+        <result property="knowledgeMinScore" column="knowledge_min_score"/>
+        <result property="knowledgeMaxChars" column="knowledge_max_chars"/>
         <result property="enabled" column="enabled"/>
         <result property="createdAt" column="created_at"/>
         <result property="updatedAt" column="updated_at"/>
@@ -44,12 +48,17 @@
         a.run_timeout_seconds,
         a.tool_result_max_chars,
         a.history_window_size,
+        a.knowledge_top_k,
+        a.knowledge_min_score,
+        a.knowledge_max_chars,
+        ARRAY(SELECT b.knowledge_base_id FROM agent_knowledge_binding b
+              WHERE b.agent_id = a.id ORDER BY b.id) AS knowledge_base_ids,
         a.enabled,
         a.created_at,
         a.updated_at,
         m.model_code AS model_code,
         m.display_name AS model_display_name,
-        m.enabled AS model_enabled,
+        (m.enabled AND m.model_type = 'CHAT') AS model_enabled,
         p.id AS provider_id,
         p.name AS provider_name,
         p.protocol AS provider_protocol,
@@ -115,6 +124,7 @@
             max_steps,
             run_timeout_seconds,
             tool_result_max_chars,
+            knowledge_top_k, knowledge_min_score, knowledge_max_chars,
             history_window_size,
             enabled
         ) VALUES (
@@ -129,6 +139,7 @@
             #{maxSteps},
             #{runTimeoutSeconds},
             #{toolResultMaxChars},
+            #{knowledgeTopK}, #{knowledgeMinScore}, #{knowledgeMaxChars},
             #{historyWindowSize},
             #{enabled}
         )
@@ -148,6 +159,9 @@
             max_steps = #{maxSteps},
             run_timeout_seconds = #{runTimeoutSeconds},
             tool_result_max_chars = #{toolResultMaxChars},
+            knowledge_top_k = #{knowledgeTopK},
+            knowledge_min_score = #{knowledgeMinScore},
+            knowledge_max_chars = #{knowledgeMaxChars},
             history_window_size = #{historyWindowSize},
             enabled = #{enabled}
         WHERE id = #{id}
@@ -158,6 +172,25 @@
         SET enabled = #{enabled}
         WHERE id = #{id}
     </update>
+
+    <select id="lockKnowledgeBases" resultType="long">
+        SELECT id FROM knowledge_base WHERE id IN
+        <foreach collection="ids" item="base" open="(" separator="," close=")">#{base}</foreach>
+        AND (enabled OR EXISTS (
+            SELECT 1 FROM agent_knowledge_binding b
+            WHERE b.agent_id = #{id} AND b.knowledge_base_id = knowledge_base.id
+        ))
+        ORDER BY id FOR UPDATE
+    </select>
+
+    <delete id="deleteKnowledgeBindings">
+        DELETE FROM agent_knowledge_binding WHERE agent_id = #{id}
+    </delete>
+
+    <insert id="insertKnowledgeBindings">
+        INSERT INTO agent_knowledge_binding (agent_id, knowledge_base_id) VALUES
+        <foreach collection="ids" item="base" separator=",">(#{id}, #{base})</foreach>
+    </insert>
 
     <delete id="deleteById">
         DELETE FROM agent

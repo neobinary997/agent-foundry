@@ -43,4 +43,8 @@ public final class CancellationToken {
             listener.run();
         }
     }
+
+    public void removeOnCancel(Runnable listener) {
+        listeners.remove(listener);
+    }
 }

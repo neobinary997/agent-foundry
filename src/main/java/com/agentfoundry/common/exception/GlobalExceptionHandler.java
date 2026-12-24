@@ -56,6 +56,11 @@ public class GlobalExceptionHandler {
         return error(ErrorCode.BAD_REQUEST, message);
     }
 
+    @ExceptionHandler(org.springframework.web.multipart.MultipartException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUpload() {
+        return error(ErrorCode.BAD_REQUEST, "请检查上传请求，单个文件不能超过 10 MB");
+    }
+
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ApiResponse<Void>> handleDataIntegrity(DataIntegrityViolationException ex) {
         log.warn("Data integrity violation: requestId={}, type={}", RequestIdHolder.current(),

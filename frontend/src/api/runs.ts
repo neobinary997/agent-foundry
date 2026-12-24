@@ -56,6 +56,11 @@ export type AgentRunView = {
 
 export type AgentRunDetailView = {
   run: AgentRunView
+  knowledge?: {
+    status: 'HIT' | 'EMPTY' | 'FAILED'
+    durationMs: number
+    hits: { knowledgeBaseId: number; documentId: number; chunkId: number; score: number }[]
+  } | null
   messages: ChatMessageView[]
 }
 

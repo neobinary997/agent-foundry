@@ -11,6 +11,7 @@ import { LoginPage } from './pages/LoginPage'
 import { ChangePasswordPage } from './pages/ChangePasswordPage'
 import { ConsoleLayout } from './pages/ConsoleLayout'
 import { ProvidersPage } from './pages/ProvidersPage'
+import { KnowledgeBasesPage } from './pages/KnowledgeBasesPage'
 import { legacyModelPath } from './utils/provider-models'
 import { McpServersPage } from './pages/McpServersPage'
 import { AgentsPage } from './pages/AgentsPage'
@@ -62,6 +63,7 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <Navigate to='/providers' replace /> },
       { path: 'providers', Component: ProvidersPage },
+      { path: 'knowledge-bases', Component: KnowledgeBasesPage },
       { path: 'models', Component: LegacyModelsRoute },
       { path: 'mcp-servers', Component: McpServersPage },
       { path: 'channels', Component: ChannelsPage },

@@ -22,6 +22,23 @@ public class AgentEntity {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
+    private Long[] knowledgeBaseIds = new Long[0];
+    private int knowledgeTopK = 5;
+    private double knowledgeMinScore = 0.3;
+    private int knowledgeMaxChars = 6000;
+
+    public Long[] getKnowledgeBaseIds() { return knowledgeBaseIds.clone(); }
+    public void setKnowledgeBaseIds(Long[] ids) { knowledgeBaseIds = ids.clone(); }
+
+    public int getKnowledgeTopK() { return knowledgeTopK; }
+    public void setKnowledgeTopK(int value) { knowledgeTopK = value; }
+
+    public double getKnowledgeMinScore() { return knowledgeMinScore; }
+    public void setKnowledgeMinScore(double value) { knowledgeMinScore = value; }
+
+    public int getKnowledgeMaxChars() { return knowledgeMaxChars; }
+    public void setKnowledgeMaxChars(int value) { knowledgeMaxChars = value; }
+
     private String modelCode;
     private String modelDisplayName;
     private Boolean modelEnabled;

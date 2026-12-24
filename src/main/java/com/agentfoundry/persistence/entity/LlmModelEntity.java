@@ -7,6 +7,8 @@ public class LlmModelEntity {
     private Long id;
     private Long providerId;
     private String modelCode;
+    private String modelType = "CHAT";
+    private Integer embeddingDimension;
     private String displayName;
     private Integer contextWindow;
     private Integer maxOutputTokens;
@@ -42,6 +44,26 @@ public class LlmModelEntity {
 
     public void setModelCode(String modelCode) {
         this.modelCode = modelCode;
+    }
+
+    public String getModelType() {
+        return modelType;
+    }
+
+    public void setModelType(String modelType) {
+        this.modelType = modelType;
+    }
+
+    public Integer getEmbeddingDimension() {
+        return embeddingDimension;
+    }
+
+    public void setEmbeddingDimension(Integer embeddingDimension) {
+        this.embeddingDimension = embeddingDimension;
+    }
+
+    public Integer getMaxInputTokens() {
+        return "EMBEDDING".equals(modelType) ? contextWindow : null;
     }
 
     public String getDisplayName() {

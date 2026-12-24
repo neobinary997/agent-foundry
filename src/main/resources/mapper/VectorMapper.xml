@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agentfoundry.persistence.mapper.VectorMapper">
+    <insert id="upsert">
+        INSERT INTO knowledge_embedding (chunk_id, knowledge_base_id, document_id, version,
+                                         model_id, dimension, embedding) VALUES
+        <foreach collection="rows" item="r" separator=",">
+            (#{r.chunkId}, #{baseId}, #{documentId}, #{version}, #{modelId}, #{r.dimension}, CAST(#{r.value} AS vector))
+        </foreach>
+        ON CONFLICT (chunk_id) DO UPDATE SET embedding = excluded.embedding
+        WHERE knowledge_embedding.knowledge_base_id = excluded.knowledge_base_id
+          AND knowledge_embedding.document_id = excluded.document_id
+          AND knowledge_embedding.version = excluded.version
+          AND knowledge_embedding.model_id = excluded.model_id
+          AND knowledge_embedding.dimension = excluded.dimension
+    </insert>
+
+    <delete id="delete">
+        DELETE FROM knowledge_embedding WHERE knowledge_base_id = #{baseId}
+        <if test="documentId != null">AND document_id = #{documentId}</if>
+        <if test="version != null">
+            AND version <choose><when test="keepVersion">!=</when><otherwise>=</otherwise></choose> #{version}
+        </if>
+    </delete>
+
+    <!-- 强制先筛选维度与生效版本，防止优化器在其他维度的行上计算距离。 -->
+    <select id="search" resultType="com.agentfoundry.knowledge.store.VectorStore$Match" timeout="10">
+        WITH candidates AS MATERIALIZED (
+            SELECT e.chunk_id, e.embedding FROM knowledge_embedding e
+            JOIN knowledge_document d ON d.id = e.document_id AND d.knowledge_base_id = e.knowledge_base_id
+                AND d.active_version = e.version
+            JOIN knowledge_base b ON b.id = e.knowledge_base_id AND b.embedding_model_id = e.model_id
+                AND b.enabled AND b.active_version = #{scope.activeVersion}
+            WHERE e.knowledge_base_id = #{scope.baseId} AND e.model_id = #{scope.modelId}
+                AND e.dimension = #{scope.dimension}
+            <if test="scope.documentId != null">AND e.document_id = #{scope.documentId}</if>
+        )
+        SELECT chunk_id, 1 - (embedding &lt;=&gt; CAST(#{query} AS vector)) AS score FROM candidates
+        WHERE 1 - (embedding &lt;=&gt; CAST(#{query} AS vector)) >= #{minScore}
+        ORDER BY score DESC, chunk_id LIMIT #{topK}
+    </select>
+</mapper>

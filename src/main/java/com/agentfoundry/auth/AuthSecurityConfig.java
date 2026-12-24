@@ -31,7 +31,10 @@ import static org.springframework.security.web.servlet.util.matcher.PathPatternR
 public class AuthSecurityConfig {
     private static final RequestMatcher LOGIN = pathPattern(POST, "/api/auth/login");
     private static final RequestMatcher STREAM = pathPattern(POST, "/api/playground/chat/stream");
-    private static final String CONFIG = "/api/admin/{resource:providers|models|agents|channels|mcp-servers}";
+    private static final String CONFIG = "/api/admin/{resource:providers|models|agents|channels|mcp-servers|knowledge-bases}";
+    private static final String KNOWLEDGE = "/api/admin/knowledge-bases/{id:[0-9]+}";
+    private static final String DOCUMENTS = KNOWLEDGE + "/documents";
+    private static final String DOCUMENT = DOCUMENTS + "/{documentId:[0-9]+}";
     private static final String ITEM = CONFIG + "/{id:[0-9]+}";
 
     @Bean
@@ -93,6 +96,10 @@ public class AuthSecurityConfig {
                                 pathPattern(GET, CONFIG), pathPattern(POST, CONFIG),
                                 pathPattern(GET, ITEM), pathPattern(PUT, ITEM), pathPattern(DELETE, ITEM),
                                 pathPattern(PATCH, ITEM + "/enabled"),
+                                pathPattern(POST, KNOWLEDGE + "/search"), pathPattern(POST, KNOWLEDGE + "/rebuild"),
+                                pathPattern(GET, DOCUMENTS), pathPattern(POST, DOCUMENTS),
+                                pathPattern(DELETE, DOCUMENT), pathPattern(GET, DOCUMENT + "/chunks"),
+                                pathPattern(POST, DOCUMENT + "/retry"),
                                 pathPattern(POST, "/api/admin/providers/{id}/test"),
                                 pathPattern(POST, "/api/admin/mcp-servers/{id}/sync"),
                                 pathPattern(PUT, "/api/admin/agents/{id}/mcp-bindings"),

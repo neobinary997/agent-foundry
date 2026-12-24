@@ -21,6 +21,11 @@ flowchart LR
     Session --> Runtime[Agent 执行器]
     Runtime --> Gateway[模型网关]
     Runtime --> MCP[远程 MCP]
+    Admin --> Knowledge[知识库]
+    Runtime --> Knowledge
+    Knowledge --> Gateway
+    Knowledge --> DB
+    Knowledge --> Files[原件目录]
     IM --> DB
     Session --> DB
     Runtime --> DB
@@ -29,10 +34,7 @@ flowchart LR
 - **身份与归属**　[登录会话](decisions/0001-login-session.md)管理控制台身份，退出不会删除业务对话。[Playground 数据按用户隔离](business-rules.md#playground-归属)，飞书回调独立于控制台登录。
 - **配置生效**　排队中的任务执行前会重新读取配置。切换渠道连接要等配置事务提交，避免使用已回滚的凭据。
 - **消息与执行**　[渠道适配器](../src/main/java/com/agentfoundry/channel/ChannelAdapter.java)负责协议和送达。飞书与 Playground 共用[会话调度与执行器](design/agent-runtime.md)，执行器决定下一步动作，网关只处理[模型协议](design/model-gateway.md)。
-
-### 规划中的知识库
-
-[知识库与 RAG 一期设计](design/knowledge-base.md)在现有进程内增加 `knowledge` 模块。管理端负责手动上传和测试，执行器在首次推理前调用检索。知识库通过[来源接口](design/knowledge-base.md#文档来源与原件存储)获取标准化文档，通过网关调用向量模型，通过 `VectorStore` 访问 pgvector。上传原件由 `FileStorage` 保存在本地磁盘。
+- **[知识库](design/knowledge-base.md)**　管理端负责手动上传和测试，执行器在首次推理前调用检索。知识库通过[来源接口](design/knowledge-base.md#文档来源与原件存储)获取标准化文档，通过网关调用向量模型，通过 `VectorStore` 访问 pgvector。上传原件由 `FileStorage` 保存在本地磁盘。
 
 ## 后续规划
 

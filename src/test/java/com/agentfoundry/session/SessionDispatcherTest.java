@@ -211,6 +211,8 @@ class SessionDispatcherTest {
 
         assertThat(second.sessionId()).isNotEqualTo(first.sessionId());
         assertThat(back.sessionId()).isEqualTo(first.sessionId());
+        assertThat(contexts.getFirst().rawQuestion()).isEqualTo("查询");
+        assertThat(contexts.getFirst().currentUserPrompt()).isEqualTo("[甲]: 查询");
         assertThat(contexts.get(1).historyMessages()).isEmpty();
         assertThat(contexts.get(2).historyMessages()).extracting(LlmMessage::content)
                 .containsExactly("[甲]: 查询", null, "仅 A 可见");

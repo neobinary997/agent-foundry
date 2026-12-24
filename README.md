@@ -7,13 +7,14 @@
 ## 当前状态
 
 - 在控制台配置 OpenAI 兼容或 Anthropic 模型，为 Agent 绑定远程 MCP 服务并限制可用工具。
+- 在[知识库](docs/design/knowledge-base.md)上传 TXT、Markdown、PDF 或 DOCX，测试召回并绑定 Agent。在运行记录中查看本轮参考资料来源。
 - 在 Playground 调试多轮对话、查看工具调用并请求停止生成。运行记录可按 Agent、来源、渠道和状态筛选。
 - 管理员使用个人账号登录，Playground 对话及运行记录按用户隔离。超级管理员可管理账号和查询登录日志。
 - 接入飞书私聊和群聊 @ 消息，通过流式卡片回复，在收件箱处理积压并核对送达结果。换绑后的上下文隔离见[飞书历史会话规则](docs/business-rules.md#飞书换绑后的历史会话)。
 
 ## 快速启动
 
-使用 Docker Compose v2.20.2+ 和 GHCR 镜像，可选择自带 PostgreSQL 17（含 pgvector）或外接 PostgreSQL 17。支持 Linux AMD64 和 ARM64。
+使用 Docker Compose v2.20.2+ 和 GHCR 镜像，可选择自带 PostgreSQL 17（含 pgvector）或[外接 PostgreSQL 17](docs/deployment.md#选择数据库)（必须启用 pgvector）。升级前同步备份[原件与数据库](docs/deployment.md#知识库原件与备份)。支持 Linux AMD64 和 ARM64。
 
 1. [获取部署文件](docs/deployment.md#获取部署文件)，按[数据库模式](docs/deployment.md#选择数据库)填写配置。
 2. 核对[启动前检查](docs/deployment.md#启动前检查)和迁移授权，再按[Compose 启动步骤](docs/deployment.md#启动与升级)启动。

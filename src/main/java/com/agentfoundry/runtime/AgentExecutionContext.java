@@ -18,6 +18,7 @@ public record AgentExecutionContext(
         LlmProviderEntity provider,
         List<LlmMessage> historyMessages,
         String currentUserPrompt,
+        String rawQuestion,
         ToolRegistry toolRegistry,
         LocalDateTime startedAt
 ) {

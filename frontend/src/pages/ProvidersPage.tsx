@@ -12,7 +12,7 @@ import { Select } from '../components/saas-ui/select'
 import { FieldGroup, FormDialog, SwitchField } from '../components/saas-ui/form-dialog'
 import { ListFilter } from '../components/saas-ui/list-controls'
 import { useListResult } from '../hooks/use-collection'
-import { deleteModel, listModels, toggleModelEnabled, type ModelView } from '../api/models'
+import { deleteModel, listModels, modelTypes, toggleModelEnabled, type ModelView } from '../api/models'
 import { groupProviderModels } from '../utils/provider-models'
 import { ModelDialog, useModelEditor } from './ModelDialog'
 import './provider-models.css'
@@ -98,8 +98,8 @@ async function loadCatalog(signal: AbortSignal) {
 type Group = ReturnType<typeof groupProviderModels>[number]
 
 export function ProvidersPage() {
-  const query = useListQuery('protocol', 'providerId', 'modelEnabled')
-  const { protocol, providerId, modelEnabled } = query.filters
+  const query = useListQuery('protocol', 'providerId', 'modelEnabled', 'modelType')
+  const { protocol, providerId, modelEnabled, modelType } = query.filters
   const { data: catalog, ...result } = useListResult(loadCatalog)
   const providers = catalog?.providers ?? []
   const rows = groupProviderModels(providers, catalog?.models ?? [], query.filters)
@@ -111,7 +111,7 @@ export function ProvidersPage() {
   const modelActions = useRowActions<ModelView>({
     noun: '模型', name: (item) => item.displayName, data, edit: modelEditor.edit,
     toggle: toggleModelEnabled, remove: deleteModel, setNotice: modelEditor.setNotice,
-    deleteHint: '此操作不可恢复。若模型已被 Agent 引用，请先解除绑定。',
+    deleteHint: '此操作不可恢复。若模型已被 Agent 或知识库引用，请先解除绑定。',
   })
   const setNotice = useCallback((text: string) => {
     modelEditor.setNotice('')
@@ -169,6 +169,8 @@ export function ProvidersPage() {
             onSelect={(value) => query.setFilter('providerId', value)} />
           <ListFilter label='协议' value={protocol} options={protocols}
             onSelect={(value) => query.setFilter('protocol', value)} />
+          <ListFilter label='模型类型' value={modelType} options={modelTypes}
+            onSelect={(value) => query.setFilter('modelType', value)} />
           <ListFilter label='模型状态' value={modelEnabled}
             options={[{ value: 'true', label: '模型已启用' }, { value: 'false', label: '模型已停用' }]}
             onSelect={(value) => query.setFilter('modelEnabled', value)} />
@@ -192,13 +194,18 @@ export function ProvidersPage() {
                   </div>
                 </div>
                 <div className='af-model-limits'>
-                  <span>上下文 {model.contextWindow.toLocaleString()}</span>
-                  <span>最大输出 {model.maxOutputTokens?.toLocaleString() ?? '默认'}</span>
+                  {model.modelType === 'EMBEDDING' ? <>
+                    <span>向量维度 {model.embeddingDimension}</span>
+                    <span>最大输入 {model.maxInputTokens?.toLocaleString()}</span>
+                  </> : <>
+                    <span>上下文 {model.contextWindow.toLocaleString()}</span>
+                    <span>最大输出 {model.maxOutputTokens?.toLocaleString() ?? '默认'}</span>
+                  </>}
                 </div>
                 <div className='af-capabilities'>
                   {model.supportTools && <Badge variant='secondary' className='af-badge'>工具调用</Badge>}
                   {model.supportReasoning && <Badge variant='secondary' className='af-badge'>推理</Badge>}
-                  {!model.supportTools && !model.supportReasoning && <span className='af-muted'>纯对话</span>}
+                  <span className='af-muted'>{model.modelType === 'EMBEDDING' ? '向量化' : '对话'}</span>
                 </div>
                 <EnabledBadge enabled={model.enabled} />
                 {modelActions.renderActions(model)}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
-type FilterKey = 'modelEnabled' | 'protocol' | 'providerId' | 'transportType' | 'enabled' | 'role'
+type FilterKey = 'modelType' | 'modelEnabled' | 'protocol' | 'providerId' | 'transportType' | 'enabled' | 'role'
 
 export const PAGE_SIZES = [10, 20, 50, 100]
 
@@ -12,6 +12,7 @@ export function useListQuery(...extra: Exclude<FilterKey, 'enabled'>[]) {
   const [composing, setComposing] = useState(false)
   const enabled = params.get('enabled') ?? ''
   const modelEnabled = params.get('modelEnabled') ?? ''
+  const modelType = params.get('modelType') ?? ''
   const protocol = params.get('protocol') ?? ''
   const providerId = params.get('providerId') ?? ''
   const transportType = params.get('transportType') ?? ''
@@ -21,6 +22,7 @@ export function useListQuery(...extra: Exclude<FilterKey, 'enabled'>[]) {
     role: extra.includes('role') && (role === 'ADMIN' || role === 'SUPER_ADMIN') ? role : '',
     enabled: ['true', 'false'].includes(enabled) ? enabled : '',
     modelEnabled: extra.includes('modelEnabled') && ['true', 'false'].includes(modelEnabled) ? modelEnabled : '',
+    modelType: extra.includes('modelType') && ['CHAT', 'EMBEDDING'].includes(modelType) ? modelType : '',
     protocol: extra.includes('protocol') && ['OPENAI', 'ANTHROPIC'].includes(protocol) ? protocol : '',
     providerId: extra.includes('providerId') && /^[1-9]\d*$/.test(providerId)
       && Number.isSafeInteger(Number(providerId)) ? providerId : '',
@@ -57,7 +59,7 @@ export function useListQuery(...extra: Exclude<FilterKey, 'enabled'>[]) {
     setFilter: (key: FilterKey, value: string) => apply({ [key]: value, keyword: search.trim() }),
     clear: () => {
       setSearch('')
-      apply({ keyword: '', enabled: '', modelEnabled: '', providerId: '', protocol: '', transportType: '', role: '' })
+      apply({ keyword: '', enabled: '', modelEnabled: '', modelType: '', providerId: '', protocol: '', transportType: '', role: '' })
     },
     page: Number.isSafeInteger(page) && page > 0 ? page : 1,
     pageSize: PAGE_SIZES.includes(size) ? size : 20,

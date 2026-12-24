@@ -11,6 +11,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Toggle } from '@/components/ui/toggle'
 import { Hint } from '@/components/saas-ui/hint'
 import { Identity, ManagementList } from '../components/management-list'
+import { KnowledgeOptions, retrievalDefaults, type KnowledgeDraft } from '../components/knowledge-options'
 import { Select } from '../components/saas-ui/select'
 import { FieldGroup, FormDialog, SwitchField } from '../components/saas-ui/form-dialog'
 import { useCollection } from '../hooks/use-collection'
@@ -28,7 +29,7 @@ import {
   type AgentView,
 } from '../api/agents'
 
-type AgentDraft = {
+type AgentDraft = KnowledgeDraft & {
   name: string
   description: string
   runtimeType: string
@@ -59,6 +60,9 @@ function createEmptyDraft(defaultModelId: string): AgentDraft {
     historyWindowSize: '20',
     enabled: true,
     mcpBindings: [],
+    knowledgeBaseIds: [],
+    ...retrievalDefaults,
+    knowledgeMaxChars: '6000',
   }
 }
 
@@ -76,6 +80,10 @@ function toDraft(item: AgentView): AgentDraft {
     toolResultMaxChars: String(item.toolResultMaxChars),
     historyWindowSize: String(item.historyWindowSize),
     enabled: item.enabled,
+    knowledgeBaseIds: item.knowledgeBaseIds,
+    knowledgeTopK: String(item.knowledgeTopK),
+    knowledgeMinScore: String(item.knowledgeMinScore),
+    knowledgeMaxChars: String(item.knowledgeMaxChars),
     mcpBindings: (item.mcpBindings ?? []).map((b) => ({
       mcpServerId: b.mcpServerId,
       allowedTools: b.allowedTools,
@@ -83,7 +91,7 @@ function toDraft(item: AgentView): AgentDraft {
   }
 }
 
-const loadModels = (signal: AbortSignal) => listModels({}, signal)
+const loadModels = (signal: AbortSignal) => listModels({ modelType: 'CHAT' }, signal)
 const loadMcpServers = (signal: AbortSignal) => listMcpServers({}, signal)
 
 export function AgentsPage() {
@@ -131,8 +139,8 @@ export function AgentsPage() {
       return
     }
     const modelId = Number(draft.modelId)
-    if (!Number.isInteger(modelId) || modelId <= 0) {
-      editor.setError('NATIVE 模式必须绑定一个具体模型')
+    if (!Number.isInteger(modelId) || modelId <= 0 || boundModel?.modelType !== 'CHAT') {
+      editor.setError('请选择一个对话模型')
       return
     }
     if (!draft.systemPrompt.trim()) {
@@ -178,6 +186,7 @@ export function AgentsPage() {
       return
     }
 
+    const knowledge = draft.knowledgeBaseIds.length ? draft : editing ? toDraft(editing) : createEmptyDraft('')
     const payload = {
       name: draft.name.trim(),
       description: draft.description.trim() || null,
@@ -192,6 +201,10 @@ export function AgentsPage() {
       historyWindowSize,
       enabled: draft.enabled,
       mcpBindings: draft.mcpBindings,
+      knowledgeBaseIds: draft.knowledgeBaseIds,
+      knowledgeTopK: Number(knowledge.knowledgeTopK),
+      knowledgeMinScore: Number(knowledge.knowledgeMinScore),
+      knowledgeMaxChars: Number(knowledge.knowledgeMaxChars),
     }
     void editor.save(
       () => editing ? updateAgent(editing.id, payload) : createAgent(payload),
@@ -209,7 +222,7 @@ export function AgentsPage() {
       query={query}
       searchLabel='搜索 Agent 名称、描述或模型'
       prerequisite={!models.loading && !models.error && !preferred ? <span>请先<Link className='af-link-btn' to='/providers'>配置可用模型</Link>。</span> : undefined}
-      emptyHint='创建不同职责的 Agent，绑定模型与 MCP 工具，并设置系统提示词与安全运行护栏。'
+      emptyHint='创建 Agent，绑定对话模型、知识库和 MCP 工具，并设置系统提示词与运行限制。'
       create={() => editor.create(createEmptyDraft(preferred ? String(preferred.id) : ''))}
       edit={editor.edit}
       toggle={toggleAgentEnabled}
@@ -227,7 +240,8 @@ export function AgentsPage() {
         </Button>
       )}
       columns={[
-        { id: 'name', label: 'Agent 名称', mobile: 'title', cell: (item) => <Identity name={item.name} detail={item.description} /> },
+        { id: 'name', label: 'Agent 名称', mobile: 'title', cell: (item) => <Identity name={item.name} detail={item.description}
+          note={item.knowledgeBaseIds.length ? item.knowledgeBaseIds.length + ' 个知识库' : null} /> },
         {
           id: 'model',
           label: '绑定模型',
@@ -249,7 +263,7 @@ export function AgentsPage() {
           cell: (item) => {
             const bindings = item.mcpBindings ?? []
             if (bindings.length === 0) {
-              return <span className='af-muted'>纯对话</span>
+              return <span className='af-muted'>未绑定</span>
             }
             return (
               <div className='af-capabilities'>
@@ -310,7 +324,7 @@ export function AgentsPage() {
 
       <FieldGroup title='模型与提示词'>
         <Label>
-          <span>绑定模型 * {boundModel && <small className='af-mono'>{boundModel.modelCode}</small>}</span>
+          <span>对话模型 * {boundModel && <small className='af-mono'>{boundModel.modelCode}</small>}</span>
           <Select required value={draft.modelId} placeholder='请选择模型'
             onValueChange={(modelId) => setDraft({ ...draft, modelId })}
             options={models.rows.map((m) => ({
@@ -336,9 +350,12 @@ export function AgentsPage() {
         </Label>
       </FieldGroup>
 
+      {editor.dialog.open && <KnowledgeOptions agentId={editing?.id} draft={draft}
+        update={(changes) => setDraft({ ...draft, ...changes })} />}
+
       <FieldGroup
         title='绑定 MCP 工具'
-        summary={draft.mcpBindings.length === 0 ? '未绑定（纯对话）' : `已选 ${draft.mcpBindings.length} 个 MCP 服务`}
+        summary={draft.mcpBindings.length === 0 ? '未绑定' : `已选 ${draft.mcpBindings.length} 个 MCP 服务`}
       >
         {mcpServers.rows.length === 0 ? (
           <div className='af-muted'>

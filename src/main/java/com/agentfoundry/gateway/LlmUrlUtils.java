@@ -6,14 +6,21 @@ public final class LlmUrlUtils {
     }
 
     public static String buildOpenAiChatUrl(String baseUrl) {
+        return openAiUrl(baseUrl, "/chat/completions");
+    }
+
+    public static String buildOpenAiEmbeddingsUrl(String baseUrl) {
+        return openAiUrl(baseUrl, "/embeddings");
+    }
+
+    private static String openAiUrl(String baseUrl, String endpoint) {
         String normalized = stripTrailingSlashes(baseUrl);
-        if (normalized.endsWith("/chat/completions")) {
-            return normalized;
+        for (String suffix : new String[]{"/chat/completions", "/embeddings"}) {
+            if (normalized.endsWith(suffix)) {
+                return normalized.substring(0, normalized.length() - suffix.length()) + endpoint;
+            }
         }
-        if (normalized.endsWith("/v1")) {
-            return normalized + "/chat/completions";
-        }
-        return normalized + "/v1/chat/completions";
+        return normalized + (normalized.endsWith("/v1") ? "" : "/v1") + endpoint;
     }
 
     public static String buildAnthropicMessagesUrl(String baseUrl) {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 type Loader<T> = (signal: AbortSignal) => Promise<T>
 
@@ -12,6 +12,7 @@ type Result<T> = {
 // The loader identity represents the applied filters. Only same-query refreshes retain rows.
 export function useListResult<T>(load: Loader<T>) {
   const [revision, setRevision] = useState(0)
+  const reload = useCallback(() => setRevision((value) => value + 1), [])
   const [result, setResult] = useState<Result<T>>()
   useEffect(() => {
     const controller = new AbortController()
@@ -39,7 +40,7 @@ export function useListResult<T>(load: Loader<T>) {
     data: current?.rows,
     loading,
     error: loading ? undefined : current?.error,
-    reload: () => setRevision((value) => value + 1),
+    reload,
   }
 }
 

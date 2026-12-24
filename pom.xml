@@ -68,6 +68,12 @@
             <scope>runtime</scope>
         </dependency>
 
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>3.0.8</version>
+        </dependency>
+
         <!-- Self-hosted lightweight HTTP / SSE client for Model Gateway -->
         <dependency>
             <groupId>com.squareup.okhttp3</groupId>

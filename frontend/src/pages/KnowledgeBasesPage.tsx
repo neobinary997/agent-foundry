@@ -1,0 +1,164 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router'
+import { ArrowLeft, RefreshCw } from 'lucide-react'
+import { Alert } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { EnabledBadge, Identity, ManagementList } from '../components/management-list'
+import { ConfirmDialog } from '../components/saas-ui/confirm-dialog'
+import { SectionPage } from '../components/saas-ui/section-page'
+import { useCollection, useListResult } from '../hooks/use-collection'
+import { useListQuery } from '../hooks/use-list-query'
+import {
+  deleteKnowledgeBase, getKnowledgeBase, listDocuments, listKnowledgeBases,
+  rebuildKnowledgeBase, setKnowledgeEnabled, type KnowledgeBase,
+} from '../api/knowledge'
+import { KnowledgeBaseDialog, useBaseEditor } from './KnowledgeBaseDialog'
+import { KnowledgeDocuments } from './KnowledgeDocuments'
+import { KnowledgeSearch } from './KnowledgeSearch'
+
+export function KnowledgeBasesPage() {
+  const [params] = useSearchParams()
+  const id = Number(params.get('id'))
+  return Number.isSafeInteger(id) && id > 0
+    ? <KnowledgeDetail key={id} id={id} tab={params.get('tab')} />
+    : <KnowledgeList />
+}
+
+function RebuildStatus({ base }: { base: KnowledgeBase }) {
+  const failed = base.status === 'FAILED'
+  if (!failed && !base.pendingModelId) return null
+  return <Badge variant='secondary' className={'af-badge ' + (failed ? 'af-badge-danger' : 'af-badge-warning')}>
+    {failed ? '重建失败' : '重建中'}
+  </Badge>
+}
+
+function KnowledgeList() {
+  const navigate = useNavigate()
+  const query = useListQuery()
+  const { keyword, enabled } = query.filters
+  const data = useCollection(useCallback((signal) => listKnowledgeBases(signal, keyword, enabled), [keyword, enabled]))
+  const editor = useBaseEditor(data.reload)
+
+  return <>
+    <ManagementList title='知识库' noun='知识库' name={(base) => base.name} data={data} query={query}
+      searchLabel='搜索知识库名称' emptyHint='新建知识库并上传文档，测试检索效果后绑定到 Agent。'
+      create={() => editor.create()} edit={editor.edit} toggle={setKnowledgeEnabled} remove={deleteKnowledgeBase}
+      deleteHint='请先解除所有 Agent 绑定。删除将清除文档原件、分片和向量，此操作不可恢复。'
+      extraAction={(base) => <Button type='button' variant='link' className='af-link-btn'
+        onClick={() => navigate('?id=' + base.id)}>打开</Button>}
+      notice={editor.notice} setNotice={editor.setNotice}
+      columns={[
+        { id: 'name', label: '名称', mobile: 'title', cell: (base) => <Identity name={base.name} detail={base.description} /> },
+        { id: 'model', label: '向量模型', width: '21%', cell: (base) => <div className='af-truncate'>{base.embeddingModelName}</div> },
+        { id: 'docs', label: '文档', width: '17%', cell: (base) => <div className='flex flex-wrap items-center gap-2'>
+          {base.documentCount} 份 <RebuildStatus base={base} />
+        </div> },
+        { id: 'agents', label: 'Agent', width: '10%', cell: (base) => base.agentNames.length },
+      ]} />
+    {editor.dialog.open && <KnowledgeBaseDialog editor={editor} />}
+  </>
+}
+
+const tabs = [
+  { key: 'documents', name: '文档管理' },
+  { key: 'search', name: '检索测试' },
+  { key: 'settings', name: '知识库设置' },
+]
+
+function KnowledgeDetail({ id, tab }: { id: number; tab: string | null }) {
+  const active = tabs.find((item) => item.key === tab) ?? tabs[0]
+  const showDocuments = active.key === 'documents'
+  const { data, error, loading, reload } = useListResult(useCallback(async (signal: AbortSignal) => {
+    const [base, docs] = await Promise.all([getKnowledgeBase(id, signal), showDocuments ? listDocuments(id, signal) : []])
+    return { base, docs }
+  }, [id, showDocuments]))
+  const base = data?.base
+  const busy = !!base?.pendingModelId || base?.status === 'PROCESSING'
+    || data?.docs.some((doc) => doc.status === 'PENDING' || doc.status === 'PROCESSING')
+
+  useEffect(() => {
+    if (!busy || loading || error) return
+    const timer = window.setInterval(() => { if (!document.hidden) reload() }, 3000)
+    return () => window.clearInterval(timer)
+  }, [busy, loading, error, reload])
+
+  return <SectionPage title={base?.name ?? '知识库'}
+    breadcrumb={<Link className='af-link-btn inline-flex items-center gap-1' to='/knowledge-bases'>
+      <ArrowLeft size={14} />返回知识库
+    </Link>}
+    status={base && <><EnabledBadge enabled={base.enabled} /><RebuildStatus base={base} /></>}
+    actions={<Button type='button' variant='outline' disabled={loading} onClick={reload}>
+      <RefreshCw size={14} />刷新
+    </Button>}>
+    <div className='grid gap-4 pb-6'>
+      <nav aria-label='知识库详情' className='flex gap-5 border-b text-sm'>
+        {tabs.map((item) => <Link key={item.key} to={'?id=' + id + '&tab=' + item.key}
+          aria-current={item === active ? 'page' : undefined}
+          className='border-b-2 border-transparent py-2 text-muted-foreground hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:text-foreground aria-[current=page]:font-medium'>
+          {item.name}
+        </Link>)}
+      </nav>
+      {error && <Alert variant='destructive'>{error}</Alert>}
+      {loading && !data && <span role='status' className='af-muted'>正在加载…</span>}
+      {base?.lastError && <Alert variant='destructive'>{base.lastError}</Alert>}
+      {base?.pendingModelId && <Alert>正在重建索引。新索引就绪前仍使用现有版本。</Alert>}
+      {data && (showDocuments
+        ? <KnowledgeDocuments base={data.base} docs={data.docs} reload={reload} />
+        : active.key === 'search'
+          ? <KnowledgeSearch base={data.base} />
+          : <KnowledgeSettings base={data.base} reload={reload} />)}
+    </div>
+  </SectionPage>
+}
+
+function KnowledgeSettings({ base, reload }: { base: KnowledgeBase; reload: () => void }) {
+  const editor = useBaseEditor(reload)
+  const [confirm, setConfirm] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  async function rebuild() {
+    setSaving(true)
+    setError('')
+    editor.setNotice('')
+    try {
+      await rebuildKnowledgeBase(base.id)
+      editor.setNotice('已提交整库重建')
+      reload()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '提交重建失败')
+    } finally {
+      setSaving(false)
+      setConfirm(false)
+    }
+  }
+
+  return <Card className='max-w-3xl px-4'>
+    <div className='flex flex-wrap items-center justify-between gap-2'>
+      <strong>基本信息与索引</strong>
+      <Button type='button' variant='outline' disabled={!!base.pendingModelId}
+        onClick={() => { setError(''); editor.edit(base) }}>编辑设置</Button>
+    </div>
+    <dl className='grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 [&>dt]:text-muted-foreground'>
+      <dt>描述</dt><dd>{base.description || '暂无描述'}</dd>
+      <dt>向量模型</dt><dd>{base.embeddingModelName ?? '#' + base.embeddingModelId}</dd>
+      <dt>文档来源</dt><dd>手动上传 · 本地磁盘</dd>
+      <dt>文档数量</dt><dd>{base.documentCount}</dd>
+      <dt>分片策略</dt><dd>每片 {base.chunkSize} 字符，相邻重叠 {base.chunkOverlap} 字符</dd>
+      <dt>绑定 Agent</dt><dd>{base.agentNames.join('、') || '未绑定'}</dd>
+    </dl>
+    <div className='flex flex-wrap items-center justify-between gap-3 border-t pt-4'>
+      <span className='af-muted'>从保存的原件重新生成分片和向量。</span>
+      <Button type='button' variant='outline' onClick={() => setConfirm(true)}
+        disabled={!base.documentCount || base.status === 'PROCESSING' || !!base.pendingModelId || saving}>重建索引</Button>
+    </div>
+    {error && <Alert variant='destructive'>{error}</Alert>}
+    {editor.notice && <span role='status'>{editor.notice}</span>}
+    <ConfirmDialog open={confirm} title='重建全部文档索引？'
+      description={`将使用当前向量模型重新处理 ${base.documentCount} 份文档，可能产生模型费用。成功后切换新索引。`}
+      confirmLabel='开始重建' danger={false} busy={saving} onConfirm={() => void rebuild()} onCancel={() => setConfirm(false)} />
+    {editor.dialog.open && <KnowledgeBaseDialog editor={editor} />}
+  </Card>
+}

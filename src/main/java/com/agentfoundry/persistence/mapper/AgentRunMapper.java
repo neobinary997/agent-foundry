@@ -37,6 +37,10 @@ public interface AgentRunMapper {
             @Param("startedAt") LocalDateTime startedAt
     );
 
+    int updateKnowledge(@Param("id") long id, @Param("json") String json);
+
+    String findKnowledge(@Param("id") long id);
+
     int updateFinished(
             @Param("id") Long id,
             @Param("status") String status,

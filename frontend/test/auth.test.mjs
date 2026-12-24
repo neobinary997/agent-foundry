@@ -7,6 +7,7 @@ after(() => server.close())
 const client = await server.ssrLoadModule('/src/api/client.ts')
 const auth = await server.ssrLoadModule('/src/api/auth.ts')
 const store = await server.ssrLoadModule('/src/utils/auth.ts')
+const knowledge = await server.ssrLoadModule('/src/api/knowledge.ts')
 const user = { id: 1, username: 'admin', displayName: '管理员', role: 'ADMIN', mustChangePassword: false }
 const ok = (data) => Response.json({ code: 'OK', message: 'success', data })
 const fail = (status, code) => Response.json({ code, message: code, data: null }, { status })
@@ -32,10 +33,57 @@ async function withFetch(handler, run) {
 test('return paths are limited to known internal pages', () => {
   assert.equal(store.safeReturnPath('/playground?agentId=2#reply'), '/playground?agentId=2#reply')
   assert.equal(store.safeReturnPath('/users'), '/users')
+  assert.equal(store.safeReturnPath('/knowledge-bases?id=8&tab=search'), '/knowledge-bases?id=8&tab=search')
   assert.equal(store.safeReturnPath('/login-logs?page=2'), '/login-logs?page=2')
   for (const path of ['//evil.example', '/\\evil.example', 'https://evil.example', '/login', '/unknown', null]) {
     assert.equal(store.safeReturnPath(path), '/providers')
   }
+})
+
+test('手动上传原件复用身份核验与 CSRF，保留文件名和原始内容，由浏览器添加 multipart 边界', async () => {
+  const file = new File(['# 使用说明'], '说明.md', { type: 'text/markdown' })
+  await withFetch((path) => {
+    if (path === '/api/auth/csrf') return token('upload')
+    if (path === '/api/auth/me') return ok(user)
+    return ok({ id: 2, status: 'PENDING' })
+  }, async (calls) => {
+    await assert.rejects(knowledge.uploadDocument(7, file), { code: 'SESSION_CHANGED' })
+    assert.equal(calls.length, 0)
+    store.setCurrentUser(user)
+    const { status } = await knowledge.uploadDocument(7, file)
+    assert.equal(status, 'PENDING')
+    const { path, options } = calls.at(-1)
+    assert.equal(path, '/api/admin/knowledge-bases/7/documents')
+    assert.equal(options.method, 'POST')
+    assert.equal(options.headers['Content-Type'], undefined)
+    assert.equal(options.headers['X-CSRF-TOKEN'], 'upload')
+    assert.ok(options.body instanceof FormData)
+    assert.equal(options.body.get('file').name, '说明.md')
+    assert.equal(await options.body.get('file').text(), '# 使用说明')
+  })
+})
+
+test('检索测试只发送指定知识库的问题和参数，分页预览按知识库与文档限定', async () => {
+  await withFetch((path) => {
+    if (path === '/api/auth/csrf') return token('search')
+    if (path === '/api/auth/me') return ok(user)
+    return ok({ hits: [], durationMs: 5 })
+  }, async (calls) => {
+    store.setCurrentUser(user)
+    const filters = { query: '使用说明', topK: 3, minScore: 0 }
+    const { signal } = new AbortController()
+    const result = await knowledge.searchKnowledge(12, filters, signal)
+    assert.deepEqual(result.hits, [])
+    const { path, options } = calls.at(-1)
+    assert.equal(path, '/api/admin/knowledge-bases/12/search')
+    assert.equal(options.method, 'POST')
+    assert.equal(options.headers['Content-Type'], 'application/json')
+    assert.equal(options.headers['X-CSRF-TOKEN'], 'search')
+    assert.equal(options.signal, signal)
+    assert.deepEqual(JSON.parse(options.body), filters)
+    await knowledge.listChunks(12, 2, 3, signal)
+    assert.equal(calls.at(-1).path, '/api/admin/knowledge-bases/12/documents/2/chunks?page=3&pageSize=10')
+  })
 })
 
 test('login, writes and logout rotate CSRF tokens and restore identity', async () => {

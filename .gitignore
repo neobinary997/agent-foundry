@@ -12,6 +12,7 @@
 
 # Backend build outputs
 /target/
+/data/uploads/
 /.mvn/
 *.log
 

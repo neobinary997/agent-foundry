@@ -97,6 +97,7 @@ public class LoginSessions {
         if (!"GET".equals(request.getMethod())) return true;
         String path = request.getRequestURI().substring(request.getContextPath().length());
         return !path.startsWith("/api/auth/") && !path.equals("/api/health/ready")
+                && !path.matches("/api/admin/knowledge-bases/[0-9]+(/documents)?")
                 && !path.equals("/api/admin/channels") && !path.matches("/api/admin/channels/[0-9]+/inbox");
     }
 

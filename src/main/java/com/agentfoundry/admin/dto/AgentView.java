@@ -28,6 +28,10 @@ public record AgentView(
         int historyWindowSize,
         boolean enabled,
         List<AgentMcpBindingView> mcpBindings,
+        List<Long> knowledgeBaseIds,
+        int knowledgeTopK,
+        double knowledgeMinScore,
+        int knowledgeMaxChars,
         LocalDateTime createdAt,
         LocalDateTime updatedAt
 ) {
@@ -61,6 +65,10 @@ public record AgentView(
                 entity.getHistoryWindowSize() != null ? entity.getHistoryWindowSize() : 20,
                 Boolean.TRUE.equals(entity.getEnabled()),
                 mcpBindings == null ? List.of() : List.copyOf(mcpBindings),
+                List.of(entity.getKnowledgeBaseIds()),
+                entity.getKnowledgeTopK(),
+                entity.getKnowledgeMinScore(),
+                entity.getKnowledgeMaxChars(),
                 entity.getCreatedAt(),
                 entity.getUpdatedAt()
         );

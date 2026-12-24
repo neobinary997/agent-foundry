@@ -2,6 +2,10 @@
 
 新增协议时实现 [LlmClient](../../src/main/java/com/agentfoundry/gateway/LlmClient.java)，统一输出流式增量和最终结果。复用[共享客户端](../../src/main/java/com/agentfoundry/config/OkHttpConfig.java)，避免为每次请求创建连接池。
 
+## 向量模型
+
+[EmbeddingClient](../../src/main/java/com/agentfoundry/gateway/EmbeddingClient.java) 独立处理非流式向量协议，按输入索引还原批量响应，支持取消。模型配置、凭据解析和维度核对由 [EmbeddingService](../../src/main/java/com/agentfoundry/knowledge/EmbeddingService.java) 负责。向量维度用于校验模型原生输出，不要求兼容端点支持自定义降维。使用规则见[知识库模型管理](knowledge-base.md#模型管理)。
+
 ## 协议兼容边界
 
 | 客户端 | 改动时要保持的行为 |

@@ -196,8 +196,8 @@ public class SessionDispatcher {
         }
         AgentRuntimeType runtimeType = AgentRuntimeType.fromCode(agent.getRuntimeType());
         LlmModelEntity model = agent.getModelId() != null ? modelMapper.findById(agent.getModelId()) : null;
-        if (runtimeType == AgentRuntimeType.NATIVE && (model == null || !Boolean.TRUE.equals(model.getEnabled()))) {
-            return failConfigError(runId, "Agent 绑定的模型不存在或已禁用", startedAt, listener);
+        if (runtimeType == AgentRuntimeType.NATIVE && !availableChatModel(model)) {
+            return failConfigError(runId, "Agent 须绑定已启用的对话模型", startedAt, listener);
         }
         LlmProviderEntity provider = model != null ? providerMapper.findById(model.getProviderId()) : null;
         if (runtimeType == AgentRuntimeType.NATIVE && (provider == null || !Boolean.TRUE.equals(provider.getEnabled()))) {
@@ -242,6 +242,7 @@ public class SessionDispatcher {
                 provider,
                 history,
                 currentPrompt,
+                inbound.content().trim(),
                 toolRegistry,
                 startedAt
         );
@@ -282,6 +283,10 @@ public class SessionDispatcher {
         return new AgentRunResult(runId, AgentRunStatus.FAILED, "", 0, 0, 0, 0, message, 0L);
     }
 
+    private static boolean availableChatModel(LlmModelEntity model) {
+        return model != null && "CHAT".equals(model.getModelType()) && Boolean.TRUE.equals(model.getEnabled());
+    }
+
     private AgentEntity validateAgentReady(long agentId) {
         AgentEntity agent = agentMapper.findById(agentId);
         if (agent == null) {
@@ -296,8 +301,8 @@ public class SessionDispatcher {
                 throw new BizException(ErrorCode.CONFIGURATION_ERROR, "Agent 未绑定模型，请先配置模型");
             }
             LlmModelEntity model = modelMapper.findById(agent.getModelId());
-            if (model == null || !Boolean.TRUE.equals(model.getEnabled())) {
-                throw new BizException(ErrorCode.CONFIGURATION_ERROR, "Agent 绑定的模型不存在或已禁用");
+            if (!availableChatModel(model)) {
+                throw new BizException(ErrorCode.CONFIGURATION_ERROR, "Agent 须绑定已启用的对话模型");
             }
             LlmProviderEntity provider = providerMapper.findById(model.getProviderId());
             if (provider == null || !Boolean.TRUE.equals(provider.getEnabled())) {

@@ -8,6 +8,8 @@
         <id property="id" column="id"/>
         <result property="providerId" column="provider_id"/>
         <result property="modelCode" column="model_code"/>
+        <result property="modelType" column="model_type"/>
+        <result property="embeddingDimension" column="embedding_dimension"/>
         <result property="displayName" column="display_name"/>
         <result property="contextWindow" column="context_window"/>
         <result property="maxOutputTokens" column="max_output_tokens"/>
@@ -25,6 +27,8 @@
         m.id,
         m.provider_id,
         m.model_code,
+        m.model_type,
+        m.embedding_dimension,
         m.display_name,
         m.context_window,
         m.max_output_tokens,
@@ -57,6 +61,9 @@
             <if test="enabled != null">
                 AND m.enabled = #{enabled}
             </if>
+            <if test="modelType != null">
+                AND m.model_type = #{modelType}
+            </if>
         </where>
         ORDER BY m.id DESC
     </select>
@@ -67,6 +74,14 @@
         FROM llm_model m
         LEFT JOIN llm_provider p ON p.id = m.provider_id
         WHERE m.id = #{id}
+    </select>
+
+    <select id="findByIdForUpdate" resultMap="LlmModelResultMap">
+        SELECT <include refid="SelectColumns"/>
+        FROM llm_model m
+        LEFT JOIN llm_provider p ON p.id = m.provider_id
+        WHERE m.id = #{id}
+        FOR UPDATE OF m
     </select>
 
     <select id="findByProviderAndCode" resultMap="LlmModelResultMap">
@@ -84,11 +99,24 @@
         WHERE provider_id = #{providerId}
     </select>
 
+    <select id="countKnowledgeReferences" resultType="long">
+        SELECT COUNT(*) FROM knowledge_base
+        WHERE embedding_model_id = #{id} OR pending_model_id = #{id}
+    </select>
+
+    <select id="lockEmbeddingIdsByProvider" resultType="long">
+        SELECT id FROM llm_model
+        WHERE provider_id = #{providerId} AND model_type = 'EMBEDDING'
+        ORDER BY id FOR UPDATE
+    </select>
+
     <insert id="insert" parameterType="com.agentfoundry.persistence.entity.LlmModelEntity"
             useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO llm_model (
             provider_id,
             model_code,
+            model_type,
+            embedding_dimension,
             display_name,
             context_window,
             max_output_tokens,
@@ -98,6 +126,8 @@
         ) VALUES (
             #{providerId},
             #{modelCode},
+            #{modelType},
+            #{embeddingDimension},
             #{displayName},
             #{contextWindow},
             #{maxOutputTokens},
@@ -112,6 +142,8 @@
         SET
             provider_id = #{providerId},
             model_code = #{modelCode},
+            model_type = #{modelType},
+            embedding_dimension = #{embeddingDimension},
             display_name = #{displayName},
             context_window = #{contextWindow},
             max_output_tokens = #{maxOutputTokens},

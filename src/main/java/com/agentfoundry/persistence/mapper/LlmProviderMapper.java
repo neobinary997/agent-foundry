@@ -15,6 +15,8 @@ public interface LlmProviderMapper {
 
     LlmProviderEntity findById(@Param("id") Long id);
 
+    LlmProviderEntity findByIdForUpdate(@Param("id") Long id);
+
     LlmProviderEntity findByName(@Param("name") String name);
 
     int insert(LlmProviderEntity entity);

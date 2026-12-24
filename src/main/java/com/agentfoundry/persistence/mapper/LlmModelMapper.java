@@ -10,10 +10,13 @@ public interface LlmModelMapper {
     List<LlmModelEntity> findAll(
             @Param("providerId") Long providerId,
             @Param("keyword") String keyword,
-            @Param("enabled") Boolean enabled
+            @Param("enabled") Boolean enabled,
+            @Param("modelType") String modelType
     );
 
     LlmModelEntity findById(@Param("id") Long id);
+
+    LlmModelEntity findByIdForUpdate(@Param("id") Long id);
 
     LlmModelEntity findByProviderAndCode(
             @Param("providerId") Long providerId,
@@ -21,6 +24,10 @@ public interface LlmModelMapper {
     );
 
     long countByProviderId(@Param("providerId") Long providerId);
+
+    long countKnowledgeReferences(@Param("id") Long id);
+
+    List<Long> lockEmbeddingIdsByProvider(@Param("providerId") Long providerId);
 
     int insert(LlmModelEntity entity);
 

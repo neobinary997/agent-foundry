@@ -47,8 +47,11 @@ services:
       AUTH_MAX_LIFETIME: ${AUTH_MAX_LIFETIME:-24h}
       SERVER_SERVLET_SESSION_COOKIE_SECURE: ${SERVER_SERVLET_SESSION_COOKIE_SECURE:-false}
       SPRING_FLYWAY_ENABLED: ${MIGRATE:-false}
+    volumes:
+      - uploads:/app/data/uploads
     ports:
       - "127.0.0.1:8080:8080"
 
 volumes:
   postgres-data:
+  uploads:

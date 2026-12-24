@@ -1,10 +1,10 @@
 # 知识库与 RAG 一期设计
 
-一期由管理员手动上传文档、验证召回效果，再把知识库绑定给 Agent。Playground 和飞书共用同一套自动检索流程。本文描述计划中的行为，开发进度见[当前迭代](../iterations/current.md)。
+一期由管理员手动上传文档、验证召回效果，再把知识库绑定给 Agent。Playground 和飞书共用同一套自动检索流程。首次使用前按[部署说明](../deployment.md#选择数据库)检查 pgvector 和原件目录。
 
 ## 模块与接口
 
-沿用[单实例架构](../architecture.md#模块边界)。新增与 `runtime`、`gateway` 同级的 `knowledge` 模块。管理接口放在 `admin`，实体和 Mapper 沿用 `persistence`。渠道和 Playground 仍只通过会话层投递消息。
+沿用[单实例架构](../architecture.md#模块边界)。[`knowledge`](../../src/main/java/com/agentfoundry/knowledge/) 与 `runtime`、`gateway` 同级。管理接口放在 `admin`，实体和 Mapper 沿用 `persistence`。渠道和 Playground 仍只通过会话层投递消息。
 
 | 入口 | 职责 | 一期实现 |
 | --- | --- | --- |
@@ -22,7 +22,7 @@
 
 **统一输入。** `DocumentSource` 交给切分器的 `Document` 包含标题、正文（纯文本或 Markdown）、来源类型与稳定标识、内容版本、更新时间，以及可选的原始链接、位置标记和扩展元数据。切分、向量化和索引构建只消费标准化内容，保留引用所需的来源和位置。下游无需访问文件路径、上传请求或第三方 SDK。
 
-**手动上传。** 一期仅实现上传来源。原件写入可配置的本地持久目录，Docker 部署挂载持久卷。目录与公开静态资源隔离。存储键由服务端生成，原始文件名仅用于展示，同名上传互不覆盖。数据库保存来源信息、文件元数据和存储键。备份与恢复时保持数据库和原件目录的版本一致。
+**手动上传。** 一期仅实现上传来源。原件写入[本地持久目录](../deployment.md#知识库原件与备份)。存储键由服务端生成，原始文件名仅用于展示，同名上传互不覆盖。数据库保存来源信息、文件元数据和存储键。
 
 **后续连接器。** 未来由独立的连接器模块负责第三方授权、读取和增量同步。以飞书知识库为例，来源适配器可直接把在线正文转换为 `Document`，无需生成本地文件。现有飞书消息渠道只负责对话接入和送达。一期不开发连接器或同步任务。
 
@@ -41,7 +41,7 @@
 
 ## 数据与索引
 
-沿用[数据约定](../database-schema.md)与[PostgreSQL 选型](../decisions/0002-postgresql.md)，只追加 Flyway 迁移。以下为拟新增的六张表，具体字段和索引以实施时的迁移为准。
+沿用[数据约定](../database-schema.md)与[PostgreSQL 选型](../decisions/0002-postgresql.md)，只追加 Flyway 迁移。具体字段和索引见[知识库迁移](../../src/main/resources/db/postgresql/V3__knowledge.sql)。
 
 | 表 | 数据归属与约束 |
 | --- | --- |
@@ -52,13 +52,15 @@
 | `knowledge_index_job` | 处理范围、目标版本、模型与切分配置快照、进度、重试次数和脱敏错误 |
 | `agent_knowledge_binding` | Agent 与知识库的多对多关联，绑定对唯一，支持反查引用 |
 
+**切分限制。** [切分器](../../src/main/java/com/agentfoundry/knowledge/document/DocumentChunker.java) 按 Unicode 码点计算分片与重叠长度。单条输入上限用于约束分片长度，实际 Token 数仍由厂商确定。遇到模型输入超限时调小分片及重叠长度后重建。
+
 **入库与重建。** 上传时校验格式和大小，保存原件，再在同一数据库事务中登记文档和待处理任务。原件写入失败时不创建任务，登记失败时清理已写入的原件。后台通过 `DocumentSource` 获取 `Document`，切分并分批向量化，校验返回条数、顺序和维度后写入。外部调用不占用长事务。处理失败可重试，重启后中断任务可识别和恢复。重新处理上传文档时复用已保存的原件。
 
 单文档重处理完成后切换该文档版本。整库重建期间保留旧模型与旧索引，全部成功后一起切换，再清理旧数据。发布前核对任务版本和文档是否仍存在，禁止过期任务恢复已删除内容。删除文档时先停止召回，再清理原件、分片和向量。删除知识库前须解除 Agent 绑定。
 
 **向量检索。** 一期采用 pgvector 的变维度 `vector` 列和精确余弦检索。先限定同库、同模型、同维度和生效版本，再计算相似度（1 减余弦距离）。先为过滤条件建立普通索引，按真实数据量和耗时评估是否分维度引入 HNSW。参见 [pgvector 索引说明](https://github.com/pgvector/pgvector#indexing)。
 
-**数据库升级。** 从知识库一期版本起，pgvector 是必备依赖。[自带库](../deployment.md#选择数据库)已启用扩展，外接库由数据库管理员在部署或升级前安装并启用。迁移前用应用账号检查向量类型和距离运算是否可用，关闭迁移时也要在启动时检查。检查失败则停止并提示管理员如何处理，应用不自行提权安装扩展。
+**验证入口。** [集成测试](../../src/test/java/com/agentfoundry/knowledge/indexing/KnowledgePostgresTest.java) 使用可丢弃的本机 pgvector 专用库，按测试约定设置 `TEST_PGVECTOR_URL`、`TEST_PGVECTOR_USER` 和 `TEST_PGVECTOR_PASSWORD` 后运行 `mvn -Dtest=KnowledgePostgresTest test`。未指定专用库时跳过。
 
 ## 管理端
 
@@ -77,9 +79,9 @@ Agent 编辑页参考 MCP 绑定交互，多选知识库。每个 Agent 统一�
 ## 运行时检索
 
 1. [会话调度](../../src/main/java/com/agentfoundry/session/SessionDispatcher.java)在出队时读取最新配置，分别传递原始问题和带发言人信息的对话文本。检索使用原始问题，范围由服务端依据 Agent 绑定确定。
-2. [原生执行器](../../src/main/java/com/agentfoundry/runtime/NativeAgentExecutor.java)启动总超时计时后，在首次模型推理前检索一次。相同向量模型配置复用一次问题向量。各库分别过滤和排序，不同模型的结果按库内名次交替选取，去重并限制最终条数和长度。
+2. [原生执行器](../../src/main/java/com/agentfoundry/runtime/NativeAgentExecutor.java)启动总超时计时后，在首次模型推理前检索一次。相同向量模型配置复用一次问题向量。各库分别过滤和排序，相同模型的结果按得分排序，不同模型的结果按各组名次交替选取，去重并限制最终条数和长度。
 3. 将带来源标识的片段作为本轮参考资料，与指令隔开。文档内容不能扩大工具权限。模型重试和工具循环复用本轮资料，原始片段不另写入聊天历史。实际回答仍按现有规则保存。
-4. 无绑定时沿用原流程。无命中时明确缺少知识依据。建议检索故障时提示知识库不可用，避免将故障当作无命中。检索受[总超时与取消](agent-runtime.md#重试与取消)约束，取消后不得继续发起对话请求。
+4. 无绑定时沿用原流程。无命中时明确缺少知识依据。检索故障时本轮失败并提示知识库不可用，不再调用对话模型。检索受[总超时与取消](agent-runtime.md#重试与取消)约束，取消后不得继续发起对话请求。
 5. Run 详情展示实际送入模型的来源标识、相似度、耗时与失败状态，沿用[运行记录可见范围](../business-rules.md#playground-归属)。诊断信息不保存原始向量、整段资料或凭据。
 
 混合检索、重排、OCR、独立向量数据库和模型自主检索留待后续评估。

@@ -65,6 +65,13 @@
         WHERE p.id = #{id}
     </select>
 
+    <select id="findByIdForUpdate" resultMap="LlmProviderResultMap">
+        SELECT <include refid="SelectColumns"/>
+        FROM llm_provider p
+        WHERE p.id = #{id}
+        FOR UPDATE OF p
+    </select>
+
     <select id="findByName" resultMap="LlmProviderResultMap">
         SELECT
             <include refid="SelectColumns"/>

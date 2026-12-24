@@ -163,6 +163,14 @@
         )
     </insert>
 
+    <update id="updateKnowledge">
+        UPDATE agent_run SET knowledge_json = #{json} WHERE id = #{id}
+    </update>
+
+    <select id="findKnowledge" resultType="string">
+        SELECT knowledge_json FROM agent_run WHERE id = #{id}
+    </select>
+
     <update id="updateRunning">
         UPDATE agent_run
         SET

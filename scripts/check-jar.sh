@@ -12,7 +12,8 @@ if grep -Eq '(^|/)(application-local\.[^/]+|\.env(\.[^/]+)?)$' <<< "$entries"; t
   echo 'JAR 含本地配置，停止打包。' >&2
   exit 1
 fi
-for item in application.yml db/postgresql/V1__init.sql \
+for item in application.yml db/check-vector.sql db/postgresql/V1__init.sql db/postgresql/V2__model_types.sql \
+    db/postgresql/V3__knowledge.sql db/postgresql/V4__agent_knowledge.sql \
     mapper/ChannelMapper.xml com/agentfoundry/Application.class; do
   grep -Fxq "BOOT-INF/classes/$item" <<< "$entries" || { echo "JAR 缺少 $item" >&2; exit 1; }
 done

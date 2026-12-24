@@ -5,6 +5,8 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
@@ -52,6 +54,11 @@ public record SaveAgentRequest(
 
         Boolean enabled,
 
-        List<AgentMcpBindingItem> mcpBindings
+        List<AgentMcpBindingItem> mcpBindings,
+
+        List<@NotNull @Positive Long> knowledgeBaseIds,
+        @Min(1) @Max(20) Integer knowledgeTopK,
+        @DecimalMin("-1") @DecimalMax("1") Double knowledgeMinScore,
+        @Min(100) @Max(50000) Integer knowledgeMaxChars
 ) {
 }
