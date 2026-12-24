@@ -12,33 +12,28 @@
 
 ## 模块边界
 
+飞书和 Playground 共用一套对话流程。实线表示对话主流程，虚线表示按需检索知识库或调用远程工具。
+
 ```mermaid
 flowchart LR
-    Auth[控制台登录] --> DB
-    Auth --> Admin
-    Auth --> Web
-    Admin[管理 API] --> DB[(PostgreSQL)]
-    IM[飞书渠道] --> Session[会话调度]
-    Web[Playground] --> Session
-    Session --> Runtime[Agent 执行器]
-    Runtime --> Gateway[模型网关]
-    Session -->|注册可用工具| MCP[MCP 客户端与工具路由]
-    Runtime -->|调用工具| MCP
-    Admin -->|测试模型| Gateway
-    Admin -->|同步工具| MCP
-    Admin --> Knowledge[知识库]
-    Runtime --> Knowledge
-    Knowledge --> Gateway
-    Knowledge --> DB
-    Knowledge --> Files[原件目录]
-    IM --> DB
-    Session --> DB
-    Runtime --> DB
-    MCP --> DB
+    Feishu([飞书渠道]) --> Session[会话调度]
+    Web([Playground]) --> Session
+    Session --> Agent[Agent 执行器]
+    Agent -.-> Knowledge[知识库检索]
+    Agent --> Gateway[模型网关]
+    Agent -.-> MCP[远程 MCP 工具]
+    style Agent stroke-width:3px
 ```
 
-- **消息与执行**　[渠道适配器](../src/main/java/com/agentfoundry/channel/ChannelAdapter.java)负责协议和送达。飞书与 Playground 共用[会话调度与执行器](design/agent-runtime.md)，执行器决定下一步动作，[网关](design/agent-runtime.md#模型网关)只处理模型协议。
-- **配置生效**　[会话调度器](../src/main/java/com/agentfoundry/session/SessionDispatcher.java)在消息出队时读取 Agent、模型和厂商配置，按[工具权限](design/mcp-integration.md#工具权限)建立本轮注册表。知识库索引任务使用[入队时的配置快照](design/knowledge-base.md#配置与重建)。切换渠道连接要等配置事务提交，避免使用已回滚的凭据。
+| 模块 | 职责与边界 |
+| --- | --- |
+| [飞书渠道](design/channel-feishu.md#连接与入站) | 投递前将消息写入收件箱并去重，根据执行事件更新飞书卡片。 |
+| [Playground](business-rules.md#playground-归属) | 按登录用户校验会话归属，通过 SSE 向浏览器推送执行事件。 |
+| [会话调度](design/agent-runtime.md#会话与上下文) | 同一会话串行执行。消息出队时读取最新配置、加载历史，按[工具权限](design/mcp-integration.md#工具权限)确定本轮可用的 MCP 工具。 |
+| [Agent 执行器](design/agent-runtime.md#步数与超时) | 控制推理、检索和工具调用。[知识库检索](design/knowledge-base.md#agent-检索模式)独立于 MCP，自动检索和工具检索都由执行器调度。 |
+| [模型网关](design/agent-runtime.md#模型网关) | 负责对话和向量模型的协议转换，不访问数据库，也不决定下一步动作。 |
+
+**控制台管理**　管理员登录后可测试模型、同步 MCP 工具和管理知识库。飞书接收消息不依赖控制台登录。渠道配置提交后才切换连接，知识库索引任务使用[入队时的配置快照](design/knowledge-base.md#配置与重建)。
 
 ## 存储约定
 
