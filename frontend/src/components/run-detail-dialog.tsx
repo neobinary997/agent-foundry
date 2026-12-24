@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { DrawerFrame, FieldGroup } from './saas-ui/form-drawer'
+import { DialogFrame, FieldGroup } from './saas-ui/form-dialog'
 import { getRunDetail, type AgentRunDetailView } from '../api/runs'
 
 function runStatusMeta(status: string) {
@@ -18,7 +18,7 @@ function runStatusMeta(status: string) {
   }
 }
 
-export function RunDetailDrawer({
+export function RunDetailDialog({
   runId,
   onClose,
 }: {
@@ -55,7 +55,7 @@ export function RunDetailDrawer({
   const status = current ? runStatusMeta(current.status) : null
 
   return (
-    <DrawerFrame
+    <DialogFrame size='large'
       open
       title={`运行详情 · #${runId}`}
       description={
@@ -65,7 +65,7 @@ export function RunDetailDrawer({
       }
       saving={false}
       saveDisabled
-      labels={{ cancel: '关闭', save: '只读', saving: '' }}
+      labels={{ cancel: '关闭', save: '', saving: '' }}
       error={error}
       onClose={onClose}
       onSave={onClose}
@@ -140,6 +140,6 @@ export function RunDetailDrawer({
           </div>
         )}
       </FieldGroup>
-    </DrawerFrame>
+    </DialogFrame>
   )
 }

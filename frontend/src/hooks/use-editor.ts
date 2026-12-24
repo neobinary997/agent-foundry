@@ -43,7 +43,7 @@ export function useEditor<T, D>(empty: D, toDraft: (item: T) => D, reload: () =>
     draft, setDraft, editing, save, setError, notice, setNotice,
     create: (value: D = empty) => show(null, value),
     edit: (item: T) => show(item, toDraft(item)),
-    drawer: {
+    dialog: {
       open: initial !== null,
       saving,
       dirty: initial !== null && JSON.stringify(draft) !== JSON.stringify(initial),

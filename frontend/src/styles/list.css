@@ -116,7 +116,7 @@
 .su-cards dd { margin: 0; font-size: 0.8125rem; }
 .su-cards .af-row-actions { justify-self: end; }
 .su-pagination { gap: 0.25rem; color: var(--muted-foreground); font-size: 0.8125rem; }
-.su-pagination select { border-color: var(--border); border-radius: 0.625rem; margin-inline: 0.5rem; }
+.su-pagination .su-select { border-color: var(--border); border-radius: 0.625rem; margin-inline: 0.5rem; }
 .su-page-index { text-align: center; background: var(--muted); color: var(--foreground); padding: 0.25rem 0.5rem; border-radius: 0.5rem; }
 @container (width < 40rem) {
   .su-toolbar { gap: 0.4rem; }
@@ -124,7 +124,7 @@
   .su-search input { font-size: 1rem; }
   .su-filter { max-width: 31%; padding-inline: 0.5rem; }
   .su-clear { width: var(--su-control); }
-  .su-clear span, .su-pagination select, .su-pagination .su-end-page { display: none; }
+  .su-clear span, .su-pagination .su-select, .su-pagination .su-end-page { display: none; }
   .su-pagination { width: 100%; }
   .su-pagination > span:first-child { margin-right: auto; }
 }

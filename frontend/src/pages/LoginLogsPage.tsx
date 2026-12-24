@@ -2,6 +2,7 @@ import { useCallback, useState, type FormEvent } from 'react'
 import { ChevronLeft, ChevronRight, Inbox, RefreshCw } from 'lucide-react'
 import { listLoginLogs, parseLoginLogFilters, type LoginLogFilter, type LoginLogFilterDraft, type LoginLogResult } from '../api/login-logs'
 import { useListResult } from '../hooks/use-collection'
+import { DateTimePicker } from '../components/saas-ui/date-time-picker'
 import { ListFilter } from '../components/saas-ui/list-controls'
 import { SectionPage } from '../components/saas-ui/section-page'
 import './login-logs.css'
@@ -80,14 +81,8 @@ export function LoginLogsPage() {
           <ListFilter label='结果' value={draft.result} options={RESULTS}
             onSelect={(value) => setDraft({ ...draft, result: value as Draft['result'] })} />
         </div>
-        <label>开始时间（含）
-          <input type='datetime-local' step='1' value={draft.from}
-            onChange={(event) => setDraft({ ...draft, from: event.target.value })} />
-        </label>
-        <label>结束时间（不含）
-          <input type='datetime-local' step='1' value={draft.to}
-            onChange={(event) => setDraft({ ...draft, to: event.target.value })} />
-        </label>
+        <DateTimePicker label='开始时间（含）' value={draft.from} onChange={(from) => setDraft({ ...draft, from })} />
+        <DateTimePicker label='结束时间（不含）' value={draft.to} onChange={(to) => setDraft({ ...draft, to })} />
         <button type='submit' className='su-primary'>筛选</button>
         <button type='button' className='af-link-btn' onClick={clear}>清除筛选</button>
         <button type='button' className='su-icon-button' aria-label='刷新' disabled={loading}

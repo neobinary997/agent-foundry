@@ -18,9 +18,7 @@
   font-size: 0.8125rem;
 }
 
-.login-log-filters input[type='datetime-local'] {
-  width: 13rem;
-}
+.login-log-filters .su-date-time { width: 13rem; }
 
 .login-log-result {
   display: flex;
@@ -41,8 +39,7 @@
   .login-log-filters { gap: 0.5rem; }
   .login-log-filters label { flex: 1 1 45%; min-width: 0; }
   .login-log-filters input { width: 100%; }
-  .login-log-filters label:has(input[type='datetime-local']) { flex-basis: 100%; }
-  .login-log-filters input[type='datetime-local'] { width: 100%; }
+  .login-log-filters .su-date-time { width: 100%; }
   .login-log-result { order: 1; }
   .login-log-result .su-filter { max-width: none; }
   .login-log-filters > button { order: 2; }

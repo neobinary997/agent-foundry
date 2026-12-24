@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { ChevronLeft, ChevronRight, Inbox, RefreshCw } from 'lucide-react'
 import { SectionPage } from '../components/saas-ui/section-page'
 import { ListFilter } from '../components/saas-ui/list-controls'
-import { RunDetailDrawer } from '../components/run-detail-drawer'
+import { RunDetailDialog } from '../components/run-detail-dialog'
 import { useCollection } from '../hooks/use-collection'
 import { listChannels } from '../api/channels'
 import { listAgents } from '../api/agents'
@@ -276,7 +276,7 @@ export function RunsPage() {
       </SectionPage>
 
       {runId !== null && (
-        <RunDetailDrawer key={runId} runId={runId} onClose={() => {
+        <RunDetailDialog key={runId} runId={runId} onClose={() => {
           if (/^[1-9]\d*$/.test(fromInbox)) {
             navigate(returnTo, { replace: true })
             return

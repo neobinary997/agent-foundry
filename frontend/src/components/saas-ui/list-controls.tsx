@@ -4,6 +4,8 @@ import {
   Ellipsis, RefreshCw, Search, SlidersHorizontal, Trash2, X,
 } from 'lucide-react'
 import { PAGE_SIZES, type ListQuery } from '../../hooks/use-list-query'
+import { Checkbox } from './checkbox'
+import { Select } from './select'
 
 type PopupProps = {
   label: string
@@ -60,7 +62,7 @@ function Popup({ label, trigger, className, disabled, children }: PopupProps) {
         }}
         onToggle={(event) => {
           if (event.newState === 'open') {
-            panel.current?.querySelector<HTMLElement>('input,button:enabled')?.focus({ preventScroll: true })
+            panel.current?.querySelector<HTMLElement>('input:not([type=hidden]),button:enabled')?.focus({ preventScroll: true })
           }
         }}>
         {open && children(close)}
@@ -151,7 +153,7 @@ export function ListToolbar({ query, searchLabel, filters, refresh, busy, column
             <strong>显示列</strong>
             {columns.map((col) => (
               <label key={col.id}>
-                <input type='checkbox' checked={!hidden.includes(col.id)} onChange={() => toggle(col.id)} />
+                <Checkbox checked={!hidden.includes(col.id)} onChange={() => toggle(col.id)} />
                 {col.label}
               </label>
             ))}
@@ -192,10 +194,9 @@ export function Pagination({ query, total, page, pages }: {
   return (
     <nav className='su-pagination' aria-label='分页'>
       <span>共 {total} 条</span>
-      <select aria-label='每页行数' value={query.pageSize}
-        onChange={(event) => query.setPageSize(Number(event.target.value))}>
-        {PAGE_SIZES.map((size) => <option key={size} value={size}>每页 {size} 条</option>)}
-      </select>
+      <Select aria-label='每页行数' value={String(query.pageSize)}
+        onValueChange={(value) => query.setPageSize(Number(value))}
+        options={PAGE_SIZES.map((size) => ({ value: String(size), label: '每页 ' + size + ' 条' }))} />
       <button type='button' className='su-icon-button su-end-page' aria-label='首页' disabled={page === 1}
         onClick={() => query.setPage(1)}><ChevronFirst size={16} /></button>
       <button type='button' className='su-icon-button' aria-label='上一页' disabled={page === 1}

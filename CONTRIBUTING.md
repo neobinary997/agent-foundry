@@ -12,6 +12,7 @@
 
 - 沿用 [React、TypeScript 和 Vite](frontend/package.json)，开启严格类型检查，避免使用 `any`。页面和 [API 请求](frontend/src/api/) 分离。
 - 修改页面前查阅同类页面、[控制台组件](frontend/src/components/saas-ui/)和[样式](frontend/src/styles/)。复用现有布局、列表和表单，保持 Tailwind CSS 4 与 shadcn/ui base-nova 的紧凑风格。
+- 新增、编辑和详情使用[居中弹窗](frontend/src/components/saas-ui/form-dialog.tsx)，长表单只滚动内容区。选择字段使用[统一下拉框](frontend/src/components/saas-ui/select.tsx)，区分空值选项与未选择状态。
 - Playground 流式状态、错误和 `AbortController` 集中在 [usePlaygroundStream](frontend/src/hooks/use-playground-stream.ts)。密钥输入框禁止回填明文，编辑时提示“留空则保持不变”。
 
 ## 提交与评审

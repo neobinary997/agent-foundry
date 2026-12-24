@@ -1,13 +1,14 @@
 import { useCallback, useState } from 'react'
 import { ChevronRight, Cpu, LockKeyhole, Plus } from 'lucide-react'
 import { EnabledBadge, Identity, ManagementList, useRowActions } from '../components/management-list'
-import { ProviderTestDrawer } from '../components/provider-test-drawer'
-import { FieldGroup, FormDrawer, SwitchField } from '../components/saas-ui/form-drawer'
+import { ProviderTestDialog } from '../components/provider-test-dialog'
+import { Select } from '../components/saas-ui/select'
+import { FieldGroup, FormDialog, SwitchField } from '../components/saas-ui/form-dialog'
 import { ListFilter } from '../components/saas-ui/list-controls'
 import { useListResult } from '../hooks/use-collection'
 import { deleteModel, listModels, toggleModelEnabled, type ModelView } from '../api/models'
 import { groupProviderModels } from '../utils/provider-models'
-import { ModelDrawer, useModelEditor } from './ModelDrawer'
+import { ModelDialog, useModelEditor } from './ModelDialog'
 import './provider-models.css'
 import { useEditor } from '../hooks/use-editor'
 import { useListQuery } from '../hooks/use-list-query'
@@ -242,8 +243,8 @@ export function ProvidersPage() {
       />
 
       {modelActions.confirmation}
-      {modelEditor.drawer.open && <ModelDrawer editor={modelEditor} providers={providers} />}
-      {editor.drawer.open && <FormDrawer {...editor.drawer} title={editing ? `编辑厂商 · ${editing.name}` : '新建厂商'}
+      {modelEditor.dialog.open && <ModelDialog editor={modelEditor} providers={providers} />}
+      {editor.dialog.open && <FormDialog {...editor.dialog} title={editing ? `编辑厂商 · ${editing.name}` : '新建厂商'}
         labels={{ cancel: '取消', save: editing ? '保存修改' : '创建厂商', saving: '保存中...' }} onSave={save}>
         <FieldGroup title='基本信息'>
           <div className='su-field-pair'>
@@ -254,10 +255,8 @@ export function ProvidersPage() {
             </label>
             <label>
               <span>接口协议 *</span>
-              <select value={draft.protocol}
-                onChange={(event) => setDraft({ ...draft, protocol: event.target.value as LlmProtocol })}>
-                {protocols.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-              </select>
+              <Select value={draft.protocol} options={protocols}
+                onValueChange={(protocol) => setDraft({ ...draft, protocol: protocol as LlmProtocol })} />
             </label>
           </div>
           <label>
@@ -301,8 +300,8 @@ export function ProvidersPage() {
           )}
         </FieldGroup>
         <SwitchField label='启用厂商' checked={draft.enabled} onChange={(enabled) => setDraft({ ...draft, enabled })} />
-      </FormDrawer>}
-      {testTarget && <ProviderTestDrawer key={testTarget.id} provider={testTarget} onClose={() => setTestTarget(null)} />}
+      </FormDialog>}
+      {testTarget && <ProviderTestDialog key={testTarget.id} provider={testTarget} onClose={() => setTestTarget(null)} />}
     </>
   )
 }

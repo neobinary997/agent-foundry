@@ -5,12 +5,18 @@ import { listAgents } from '../api/agents'
 import { deleteChannel, listChannels, restartChannel, saveChannel, setChannelEnabled, type ChannelView, type PendingAction } from '../api/channels'
 import { Identity } from '../components/management-list'
 import { ChannelInbox } from '../components/channel-inbox'
+import { Select } from '../components/saas-ui/select'
 import { ConfirmDialog } from '../components/saas-ui/confirm-dialog'
 import { DataListPage } from '../components/saas-ui/data-list-page'
-import { FieldGroup, FormDrawer, SwitchField } from '../components/saas-ui/form-drawer'
+import { FieldGroup, FormDialog, SwitchField } from '../components/saas-ui/form-dialog'
 import { useCollection } from '../hooks/use-collection'
 import { useEditor } from '../hooks/use-editor'
 import { useListQuery } from '../hooks/use-list-query'
+
+const pendingOptions = [
+  { value: 'REPLAY', label: '立即补处理' },
+  { value: 'IGNORE', label: '清空忽略' },
+]
 
 type Draft = { name: string; agentId: string; appId: string; appSecret: string; enabled: boolean; pendingAction: PendingAction }
 const empty: Draft = { name: '', agentId: '', appId: '', appSecret: '', enabled: false, pendingAction: 'REPLAY' }
@@ -48,7 +54,7 @@ export function ChannelsPage() {
   reloadRef.current = data.reload
   const hasEnabledChannels = data.rows.some((item) => item.enabled)
   useEffect(() => {
-    if (!hasEnabledChannels || data.loading || editor.drawer.open || target || inbox || busy) return
+    if (!hasEnabledChannels || data.loading || editor.dialog.open || target || inbox || busy) return
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') reloadRef.current()
     }, 15000)
@@ -60,7 +66,7 @@ export function ChannelsPage() {
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [hasEnabledChannels, data.loading, editor.drawer.open, target, inbox, busy])
+  }, [hasEnabledChannels, data.loading, editor.dialog.open, target, inbox, busy])
 
   async function perform() {
     if (!target || busy) return
@@ -118,29 +124,31 @@ export function ChannelsPage() {
         </div> },
       ]}
     />
-    <FormDrawer {...editor.drawer} title={editing ? '编辑渠道 · ' + editing.name : '新建渠道'}
+    <FormDialog {...editor.dialog} title={editing ? '编辑渠道 · ' + editing.name : '新建渠道'}
       labels={{ cancel: '取消', save: editing ? '保存修改' : '创建渠道', saving: '保存中...' }} onSave={save}>
       <FieldGroup title='基本信息'>
         <label><span>渠道名称 *</span><input required maxLength={64} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder='例如，研发支持飞书机器人' /></label>
-        <label><span>渠道类型</span><select value='FEISHU' onChange={() => {}}><option value='FEISHU'>飞书</option></select></label>
-        <label><span>绑定 Agent</span><select value={draft.agentId} onChange={(e) => setDraft({ ...draft, agentId: e.target.value })}>
-          <option value=''>暂不绑定</option>
-          {agents.rows.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}{!agent.enabled ? '（已停用）' : ''}</option>)}
-          {draft.agentId && !agents.rows.some((a) => String(a.id) === draft.agentId) && <option value={draft.agentId}>#{draft.agentId}</option>}
-        </select></label>
+        <label><span>渠道类型</span><Select value='FEISHU' options={[{ value: 'FEISHU', label: '飞书' }]} onValueChange={() => {}} /></label>
+        <label><span>绑定 Agent</span><Select value={draft.agentId} onValueChange={(agentId) => setDraft({ ...draft, agentId })}
+          options={[
+            { value: '', label: '暂不绑定' },
+            ...agents.rows.map((agent) => ({ value: String(agent.id), label: agent.name + (agent.enabled ? '' : '（已停用）') })),
+            ...(draft.agentId && !agents.rows.some((a) => String(a.id) === draft.agentId)
+              ? [{ value: draft.agentId, label: '#' + draft.agentId }] : []),
+          ]} /></label>
         {agents.error && <div role='alert'>{agents.error}<button type='button' onClick={agents.reload}>重试</button></div>}
       </FieldGroup>
-      <FieldGroup title='飞书凭据'>
+      <FieldGroup paired title='飞书凭据'>
         <label><span>App ID</span><input autoComplete='off' value={draft.appId} placeholder={editing ? '留空则保持不变' : '请输入 App ID'} onChange={(e) => setDraft({ ...draft, appId: e.target.value })} /></label>
         <label><span>App Secret</span><input type='password' autoComplete='new-password' value={draft.appSecret} placeholder={editing ? '留空则保持不变' : '请输入 App Secret'} onChange={(e) => setDraft({ ...draft, appSecret: e.target.value })} /></label>
       </FieldGroup>
       <FieldGroup title='运行设置'>
         <SwitchField label='启用渠道' checked={draft.enabled} onChange={(value) => setDraft({ ...draft, enabled: value })} />
-        <label><span>待处理消息</span><select value={draft.pendingAction} onChange={(e) => setDraft({ ...draft, pendingAction: e.target.value === 'IGNORE' ? 'IGNORE' : 'REPLAY' })}>
-          <option value='REPLAY'>立即补处理</option>{!!editing?.pendingCount && <option value='IGNORE'>清空忽略</option>}
-        </select><small>{draft.pendingAction === 'IGNORE' ? '保存后立即忽略积压消息，此操作不可撤销。' : '绑定可用 Agent 后，按所选方式处理积压消息。'}</small></label>
+        <label><span>待处理消息</span><Select value={draft.pendingAction}
+          options={editing?.pendingCount ? pendingOptions : pendingOptions.slice(0, 1)}
+          onValueChange={(value) => setDraft({ ...draft, pendingAction: value === 'IGNORE' ? 'IGNORE' : 'REPLAY' })} /><small>{draft.pendingAction === 'IGNORE' ? '保存后立即忽略积压消息，此操作不可撤销。' : '绑定可用 Agent 后，按所选方式处理积压消息。'}</small></label>
       </FieldGroup>
-    </FormDrawer>
+    </FormDialog>
     <ConfirmDialog open={!!target && !(target.action === 'toggle' && !target.item.enabled && target.item.pendingCount > 0)} title={target ? (target.action === 'delete' ? '删除' : target.action === 'restart' ? '重连' : target.item.enabled ? '停用' : '启用') + '渠道「' + target.item.name + '」？' : ''}
       description={target?.action === 'delete' ? '删除后无法恢复。' : target?.action === 'restart' ? '将断开并重新建立飞书连接。' : '确认变更渠道启用状态。'}
       confirmLabel='确认操作' busy={busy} onConfirm={() => void perform()} onCancel={() => setTarget(null)} />
@@ -161,7 +169,8 @@ function PendingChoice({ name, value, onChange, busy, onConfirm, onCancel }: {
   return <dialog ref={ref} className='af-confirm-dialog' aria-label='启用渠道' onCancel={(e) => { e.preventDefault(); if (!busy) onCancel() }}>
     <h2>启用渠道「{name}」？</h2>
     <p>请选择积压消息的处理方式。</p>
-    <label>积压消息处理方式 <select value={value} disabled={busy} onChange={(e) => onChange(e.target.value === 'IGNORE' ? 'IGNORE' : 'REPLAY')}><option value='REPLAY'>立即补处理</option><option value='IGNORE'>清空忽略</option></select></label>
+    <label>积压消息处理方式 <Select value={value} disabled={busy} options={pendingOptions}
+      onValueChange={(action) => onChange(action === 'IGNORE' ? 'IGNORE' : 'REPLAY')} /></label>
     <div className='af-confirm-actions'><button type='button' disabled={busy} onClick={onCancel}>取消</button><button type='button' className='su-primary' disabled={busy} onClick={onConfirm}>{busy ? '处理中...' : '确认启用'}</button></div>
   </dialog>
 }

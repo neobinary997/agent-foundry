@@ -3,7 +3,8 @@ import { X } from 'lucide-react'
 import { useBlocker } from 'react-router'
 import { ConfirmDialog } from './confirm-dialog'
 
-type DrawerProps = {
+type DialogProps = {
+  size?: 'small' | 'medium' | 'large'
   title: ReactNode
   description?: ReactNode
   open: boolean
@@ -16,9 +17,9 @@ type DrawerProps = {
   children: ReactNode
 }
 
-export function DrawerFrame({
-  open, title, description, saving, saveDisabled, labels, error, onClose, onSave, children,
-}: DrawerProps) {
+export function DialogFrame({
+  open, title, description, saving, saveDisabled, labels, error, onClose, onSave, children, size = 'medium',
+}: DialogProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const id = useId()
   useLayoutEffect(() => {
@@ -26,11 +27,11 @@ export function DrawerFrame({
     if (!node || !open) return
     const trigger = document.activeElement
     node.showModal()
-    node.querySelector<HTMLElement>('fieldset :is(input, select, textarea):enabled')
+    node.querySelector<HTMLElement>('fieldset :is(input:not([type=hidden], [aria-hidden]), .su-select, textarea):enabled')
       ?.focus({ preventScroll: true })
     return () => {
       node.close()
-      // The confirmation and the drawer can close in the same render.
+      // The confirmation and the dialog can close in the same render.
       queueMicrotask(() => {
         const focus = document.activeElement
         if (trigger instanceof HTMLElement && (focus === document.body || focus?.closest('dialog:not([open])'))) {
@@ -47,7 +48,9 @@ export function DrawerFrame({
   return (
     <dialog
       ref={dialog}
-      className='su-dialog su-drawer'
+      className='su-dialog su-modal'
+      data-size={size}
+      closedby={saving ? 'none' : 'any'}
       aria-labelledby={id}
       onCancel={(event) => {
         event.preventDefault()
@@ -56,7 +59,7 @@ export function DrawerFrame({
     >
       {open && (
         <form
-          className='su-drawer-form'
+          className='su-modal-form'
           aria-busy={saving}
           onSubmit={(event) => {
             event.preventDefault()
@@ -67,7 +70,7 @@ export function DrawerFrame({
             if (group) group.open = true
           }}
         >
-          <header className='su-drawer-header'>
+          <header className='su-modal-header'>
             <div>
               <h2 id={id}>{title}</h2>
               {description && <p>{description}</p>}
@@ -76,15 +79,15 @@ export function DrawerFrame({
               <X size={18} aria-hidden='true' />
             </button>
           </header>
-          <div className='su-scroll su-drawer-body'>
+          <div className='su-scroll su-modal-body'>
             {error && <div className='af-alert-box' role='alert' tabIndex={-1}>{error}</div>}
-            <fieldset disabled={saving} className='su-drawer-fields'>{children}</fieldset>
+            <fieldset disabled={saving} className='su-modal-fields'>{children}</fieldset>
           </div>
-          <footer className='su-footer su-drawer-footer'>
+          <footer className='su-footer su-modal-footer'>
             <button type='button' disabled={saving} onClick={onClose}>{labels.cancel}</button>
-            <button type='submit' className='su-primary' disabled={saving || saveDisabled}>
+            {labels.save && <button type='submit' className='su-primary' disabled={saving || saveDisabled}>
               {saving ? labels.saving : labels.save}
-            </button>
+            </button>}
           </footer>
         </form>
       )}
@@ -92,7 +95,7 @@ export function DrawerFrame({
   )
 }
 
-export function FormDrawer({ dirty = false, ...props }: DrawerProps & { dirty?: boolean }) {
+export function FormDialog({ dirty = false, ...props }: DialogProps & { dirty?: boolean }) {
   const { open, saving, onClose } = props
   const [confirmClose, setConfirmClose] = useState(false)
   const guarded = open && (saving || dirty)
@@ -131,7 +134,7 @@ export function FormDrawer({ dirty = false, ...props }: DrawerProps & { dirty?: 
 
   return (
     <>
-      <DrawerFrame {...props} onClose={requestClose} />
+      <DialogFrame {...props} onClose={requestClose} />
       <ConfirmDialog
         open={open && !saving && (confirmClose || blocker.state === 'blocked')}
         title='放弃修改？'
@@ -145,12 +148,13 @@ export function FormDrawer({ dirty = false, ...props }: DrawerProps & { dirty?: 
   )
 }
 
-export function FieldGroup({ title, summary, children }: {
+export function FieldGroup({ title, summary, children, paired }: {
+  paired?: boolean
   title: ReactNode
   summary?: ReactNode
   children: ReactNode
 }) {
-  const fields = <div className='su-group-fields'>{children}</div>
+  const fields = <div className={'su-group-fields' + (paired ? ' su-field-pair' : '')}>{children}</div>
   if (summary != null) {
     return (
       <details className='su-field-group su-field-details'>

@@ -3,8 +3,9 @@ import { LockKeyhole, Wrench } from 'lucide-react'
 import { Identity, ManagementList } from '../components/management-list'
 import { McpConfigEditor } from '../components/mcp-config-editor'
 import { McpHeaderFields } from '../components/mcp-header-fields'
-import { McpToolsDrawer } from '../components/mcp-tools-drawer'
-import { FieldGroup, FormDrawer, SwitchField } from '../components/saas-ui/form-drawer'
+import { McpToolsDialog } from '../components/mcp-tools-dialog'
+import { Select } from '../components/saas-ui/select'
+import { FieldGroup, FormDialog, SwitchField } from '../components/saas-ui/form-dialog'
 import { ListFilter } from '../components/saas-ui/list-controls'
 import { useCollection } from '../hooks/use-collection'
 import { useEditor } from '../hooks/use-editor'
@@ -183,8 +184,8 @@ export function McpServersPage() {
         setNotice={editor.setNotice}
       />
 
-      <FormDrawer
-        {...editor.drawer}
+      <FormDialog size='large'
+        {...editor.dialog}
         title={editing ? `编辑 MCP 服务 · ${editing.name}` : '新建 MCP 服务'}
         labels={{ cancel: '取消', save: editing ? '保存修改' : '创建服务', saving: '保存中...' }}
         onSave={save}
@@ -213,12 +214,8 @@ export function McpServersPage() {
             </label>
             <label>
               <span>传输模式 *</span>
-              <select
-                value={draft.transportType}
-                onChange={(event) => setDraft({ ...draft, transportType: event.target.value as McpTransportType })}
-              >
-                {transports.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-              </select>
+              <Select value={draft.transportType} options={transports}
+                onValueChange={(transportType) => setDraft({ ...draft, transportType: transportType as McpTransportType })} />
             </label>
           </div>
           <label>
@@ -285,10 +282,10 @@ export function McpServersPage() {
           checked={draft.enabled}
           onChange={(enabled) => setDraft({ ...draft, enabled })}
         />
-      </FormDrawer>
+      </FormDialog>
 
       {latestToolsTarget && (
-        <McpToolsDrawer
+        <McpToolsDialog
           key={latestToolsTarget.id}
           server={latestToolsTarget}
           onSynced={data.reload}

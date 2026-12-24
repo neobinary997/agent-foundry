@@ -33,7 +33,7 @@
   color: var(--muted-foreground);
 }
 
-.af-pg-sidebar-head select {
+.af-pg-sidebar-head .su-select {
   width: 100%;
   font-size: 0.8125rem;
 }

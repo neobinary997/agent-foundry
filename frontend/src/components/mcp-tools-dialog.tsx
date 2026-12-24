@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Wrench } from 'lucide-react'
-import { DrawerFrame, FieldGroup } from './saas-ui/form-drawer'
+import { DialogFrame, FieldGroup } from './saas-ui/form-dialog'
 import { syncMcpServerTools, type McpServerView, type McpSyncResult } from '../api/mcp'
 
-export function McpToolsDrawer({
+export function McpToolsDialog({
   server,
   onSynced,
   onClose,
@@ -50,7 +50,7 @@ export function McpToolsDrawer({
   }
 
   return (
-    <DrawerFrame
+    <DialogFrame size='large'
       open
       title={`工具列表与同步 · ${server.name}`}
       description={<span>{server.transportType} · <span className='af-mono'>{server.endpointUrl}</span></span>}
@@ -108,6 +108,6 @@ export function McpToolsDrawer({
           </div>
         )}
       </FieldGroup>
-    </DrawerFrame>
+    </DialogFrame>
   )
 }

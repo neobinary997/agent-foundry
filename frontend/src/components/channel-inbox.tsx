@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router'
 import { ChevronLeft, ChevronRight, CircleCheck, CircleMinus, CircleX, Clock3, Hourglass, Loader, RefreshCw, TimerOff, X } from 'lucide-react'
 import { listInbox, processInbox, type ChannelView, type InboxPage, type InboxStatus, type PendingAction } from '../api/channels'
+import { Select } from './saas-ui/select'
 import { ConfirmDialog } from './saas-ui/confirm-dialog'
 
 const statuses = {
@@ -126,18 +127,19 @@ export function ChannelInbox({ channel, onClose, onChanged }: { channel: Channel
   }
   const pages = Math.max(1, Math.ceil((result?.total ?? 0) / size))
   return <>
-    <dialog ref={dialog} className='su-dialog su-drawer channel-inbox' aria-label={'渠道收件箱 · ' + channel.name}
+    <dialog ref={dialog} className='su-dialog su-modal channel-inbox' data-size='large' closedby={busy ? 'none' : 'any'} aria-label={'渠道收件箱 · ' + channel.name}
       onCancel={(e) => { e.preventDefault(); if (!busy && !action) onClose() }}>
-      <div className='su-drawer-form'>
-        <header className='su-drawer-header'><div><h2>渠道收件箱 · {channel.name}</h2><p>查看入站消息及处理状态</p></div>
+      <div className='su-modal-form'>
+        <header className='su-modal-header'><div><h2>渠道收件箱 · {channel.name}</h2><p>查看入站消息及处理状态</p></div>
           <button type='button' className='su-icon-button' aria-label='关闭' disabled={busy} onClick={onClose}><X size={18} /></button>
         </header>
-        <div className='su-scroll su-drawer-body channel-inbox-body'>
+        <div className='su-scroll su-modal-body channel-inbox-body'>
           <div className='channel-inbox-toolbar'>
-            <label>状态 <select value={status} onChange={(e) => { setStatus(e.target.value); setResult(null) }}>
-              <option value=''>全部状态</option>
-              {Object.entries(statuses).map(([key, { label }]) => <option key={key} value={key}>{label}</option>)}
-            </select></label>
+            <label>状态 <Select value={status} onValueChange={(value) => { setStatus(value); setResult(null) }}
+              options={[
+                { value: '', label: '全部状态' },
+                ...Object.entries(statuses).map(([value, { label }]) => ({ value, label })),
+              ]} /></label>
             <button type='button' className='su-icon-button' aria-label='刷新收件箱' disabled={loading} onClick={() => setRevision((v) => v + 1)}><RefreshCw size={15} /></button>
           </div>
           {notice && <p role='status'>{notice}</p>}
@@ -168,15 +170,15 @@ export function ChannelInbox({ channel, onClose, onChanged }: { channel: Channel
           </div>
           <nav className='su-pagination' aria-label='收件箱分页'>
             <span>共 {result?.total ?? 0} 条</span>
-            <select aria-label='每页消息数' value={size} onChange={(e) => { setSize(Number(e.target.value)); setResult(null) }}>
-              {[10, 20, 50, 100].map((n) => <option key={n} value={n}>每页 {n} 条</option>)}
-            </select>
+            <Select aria-label='每页消息数' value={String(size)}
+              onValueChange={(value) => { setSize(Number(value)); setResult(null) }}
+              options={[10, 20, 50, 100].map((n) => ({ value: String(n), label: '每页 ' + n + ' 条' }))} />
             <button type='button' className='su-icon-button' aria-label='上一页' disabled={page <= 1 || loading} onClick={() => { setPage(page - 1); setResult(null) }}><ChevronLeft size={16} /></button>
             <span>{page} / {pages}</span>
             <button type='button' className='su-icon-button' aria-label='下一页' disabled={page >= pages || loading} onClick={() => { setPage(page + 1); setResult(null) }}><ChevronRight size={16} /></button>
           </nav>
         </div>
-        <footer className='su-footer su-drawer-footer'>
+        <footer className='su-footer su-modal-footer'>
           <button type='button' disabled={busy} onClick={() => setAction('REPLAY')}>补处理待办</button>
           <button type='button' disabled={busy} onClick={() => setAction('IGNORE')}>忽略待办</button>
           <button type='button' onClick={onClose} disabled={busy}>关闭</button>

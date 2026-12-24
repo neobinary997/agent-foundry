@@ -1,4 +1,5 @@
-import { FormDrawer, FieldGroup, SwitchField } from '../components/saas-ui/form-drawer'
+import { Select } from '../components/saas-ui/select'
+import { FormDialog, FieldGroup, SwitchField } from '../components/saas-ui/form-dialog'
 import { useEditor } from '../hooks/use-editor'
 import type { ProviderView } from '../api/providers'
 import { createModel, updateModel, type ModelView } from '../api/models'
@@ -45,7 +46,7 @@ export function useModelEditor(reload: () => void) {
   return { ...editor, createFor: (provider: ProviderView) => editor.create(createEmptyDraft(String(provider.id))) }
 }
 
-export function ModelDrawer({ editor, providers }: {
+export function ModelDialog({ editor, providers }: {
   editor: ReturnType<typeof useModelEditor>
   providers: ProviderView[]
 }) {
@@ -69,24 +70,27 @@ export function ModelDrawer({ editor, providers }: {
   }
 
   return (
-    <FormDrawer {...editor.drawer} title={editing ? '编辑模型 · ' + editing.displayName : '新增模型 · ' + provider?.name}
+    <FormDialog {...editor.dialog} title={editing ? '编辑模型 · ' + editing.displayName : '新增模型 · ' + provider?.name}
       labels={{ cancel: '取消', save: editing ? '保存修改' : '创建模型', saving: '保存中...' }} onSave={save}>
       <FieldGroup title='模型信息'>
         {editing && <label><span>所属厂商 *</span>
-          <select required value={draft.providerId} onChange={(event) => setDraft({ ...draft, providerId: event.target.value })}>
-            <option value=''>请选择厂商</option>
-            {providers.map((p) => <option key={p.id} value={String(p.id)}>{p.name} ({p.protocol}){p.enabled ? '' : ' [已停用]'}</option>)}
-          </select>
+          <Select required value={draft.providerId} placeholder='请选择厂商'
+            onValueChange={(providerId) => setDraft({ ...draft, providerId })}
+            options={providers.map((p) => ({
+              value: String(p.id), label: p.name + ' (' + p.protocol + ')' + (p.enabled ? '' : ' [已停用]'),
+            }))} />
         </label>}
-        <label><span>模型标识 *</span>
-          <input required maxLength={128} placeholder='例如 deepseek-chat' value={draft.modelCode}
-            onChange={(event) => setDraft({ ...draft, modelCode: event.target.value })} />
-          <small className='af-muted'>同一厂商下不可重复</small>
-        </label>
-        <label><span>展示名称 *</span>
-          <input required maxLength={128} placeholder='例如 DeepSeek-V3' value={draft.displayName}
-            onChange={(event) => setDraft({ ...draft, displayName: event.target.value })} />
-        </label>
+        <div className='su-field-pair'>
+          <label><span>模型标识 *</span>
+            <input required maxLength={128} placeholder='例如 deepseek-chat' value={draft.modelCode}
+              onChange={(event) => setDraft({ ...draft, modelCode: event.target.value })} />
+            <small className='af-muted'>同一厂商下不可重复</small>
+          </label>
+          <label><span>展示名称 *</span>
+            <input required maxLength={128} placeholder='例如 DeepSeek-V3' value={draft.displayName}
+              onChange={(event) => setDraft({ ...draft, displayName: event.target.value })} />
+          </label>
+        </div>
         <div className='su-field-pair'>
           <label><span>上下文窗口 (Tokens) *</span>
             <input required type='number' min={1024} step={1} value={draft.contextWindow}
@@ -105,6 +109,6 @@ export function ModelDrawer({ editor, providers }: {
           onChange={(value) => setDraft({ ...draft, supportReasoning: value })} />
         <SwitchField label='启用该模型' checked={draft.enabled} onChange={(value) => setDraft({ ...draft, enabled: value })} />
       </FieldGroup>
-    </FormDrawer>
+    </FormDialog>
   )
 }

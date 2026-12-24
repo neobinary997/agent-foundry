@@ -5,8 +5,9 @@ import {
   type UserRole, type UserView,
 } from '../api/users'
 import { Identity } from '../components/management-list'
+import { Select } from '../components/saas-ui/select'
 import { ConfirmDialog } from '../components/saas-ui/confirm-dialog'
-import { FieldGroup, FormDrawer } from '../components/saas-ui/form-drawer'
+import { FieldGroup, FormDialog } from '../components/saas-ui/form-dialog'
 import { ListFilter } from '../components/saas-ui/list-controls'
 import { DataListPage } from '../components/saas-ui/data-list-page'
 import { useListResult } from '../hooks/use-collection'
@@ -212,7 +213,7 @@ export function UsersPage() {
           </div> },
       ]}
     />
-    <FormDrawer open={!!editor} saving={busy} dirty={dirty} error={error || undefined}
+    <FormDialog size='small' open={!!editor} saving={busy} dirty={dirty} error={error || undefined}
       title={editor?.mode === 'create' ? '新建用户' : editor?.mode === 'reset' ? '重置密码' : '编辑用户'}
       description={editor?.user?.username}
       labels={{ cancel: '取消', save: editor?.mode === 'reset' ? '重置密码' : '保存', saving: '处理中…' }}
@@ -223,10 +224,8 @@ export function UsersPage() {
             autoComplete='off' onChange={(event) => updateDraft({ username: event.target.value })} /></label>
           <label><span>显示名 *</span><input required value={draft.displayName}
             onChange={(event) => updateDraft({ displayName: event.target.value })} /></label>
-          <label><span>角色 *</span><select value={draft.role}
-            onChange={(event) => updateDraft({ role: event.target.value as UserRole })}>
-            {roles.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-          </select></label>
+          <label><span>角色 *</span><Select value={draft.role} options={[...roles]}
+            onValueChange={(role) => updateDraft({ role: role as UserRole })} /></label>
           {editor?.mode === 'edit' && <small>角色变更后，该用户的所有旧登录将立即失效。</small>}
         </>}
         {editor?.mode !== 'edit' && <label><span>临时密码 *</span>
@@ -235,7 +234,7 @@ export function UsersPage() {
           <small>至少 {minimumPasswordLength} 个字符。用户下次登录须修改密码。</small>
         </label>}
       </FieldGroup>}
-    </FormDrawer>
+    </FormDialog>
     <ConfirmDialog open={confirmation !== null} busy={busy}
       title={confirmation === 'toggle' ? (target?.enabled ? '确认停用' : '确认启用') + '「' + target?.username + '」？'
         : confirmation === 'reset' ? '确认重置密码？' : '确认变更角色？'}

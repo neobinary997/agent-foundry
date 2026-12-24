@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { DrawerFrame, FieldGroup } from './saas-ui/form-drawer'
+import { Select } from './saas-ui/select'
+import { DialogFrame, FieldGroup } from './saas-ui/form-dialog'
 import { listModels } from '../api/models'
 import { useCollection } from '../hooks/use-collection'
 import { testProviderConnectivity, type ProviderTestResult, type ProviderView } from '../api/providers'
 
-export function ProviderTestDrawer({ provider, onClose }: { provider: ProviderView; onClose: () => void }) {
+export function ProviderTestDialog({ provider, onClose }: { provider: ProviderView; onClose: () => void }) {
   const { rows: models, loading, error: loadError, reload } = useCollection(useCallback(
     (signal: AbortSignal) => listModels({ providerId: String(provider.id) }, signal),
     [provider.id],
@@ -52,7 +53,7 @@ export function ProviderTestDrawer({ provider, onClose }: { provider: ProviderVi
   }
 
   return (
-    <DrawerFrame
+    <DialogFrame size='small'
       open
       title={`连通性测试 · ${provider.name}`}
       description={<span>{provider.protocol} · <span className='af-mono'>{provider.baseUrl}</span></span>}
@@ -66,16 +67,12 @@ export function ProviderTestDrawer({ provider, onClose }: { provider: ProviderVi
       <FieldGroup title='测试模型'>
         <label>
           <span>已配置模型</span>
-          <select disabled={loading || models.length === 0 || !!customCode.trim()} value={modelId} onChange={(event) => {
-            setSelection(event.target.value)
-            clearResult()
-          }}>
-            {loading ? <option value=''>正在加载模型...</option> : models.length === 0 ? (
-              <option value=''>暂无可选模型</option>
-            ) : models.map((model) => (
-              <option key={model.id} value={String(model.id)}>{model.displayName} ({model.modelCode})</option>
-            ))}
-          </select>
+          <Select disabled={loading || models.length === 0 || !!customCode.trim()} value={modelId}
+            placeholder={loading ? '正在加载模型...' : '暂无可选模型'}
+            onValueChange={(value) => { setSelection(value); clearResult() }}
+            options={models.map((model) => ({
+              value: String(model.id), label: model.displayName + ' (' + model.modelCode + ')',
+            }))} />
         </label>
         {loadError && (
           <div role='alert' className='af-alert-box'>
@@ -112,6 +109,6 @@ export function ProviderTestDrawer({ provider, onClose }: { provider: ProviderVi
           </div>
         </FieldGroup>
       )}
-    </DrawerFrame>
+    </DialogFrame>
   )
 }

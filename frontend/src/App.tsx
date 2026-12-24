@@ -15,7 +15,6 @@ import { PlaygroundPage } from './pages/PlaygroundPage'
 import { ChannelsPage } from './pages/ChannelsPage'
 import { RunsPage } from './pages/RunsPage'
 import { UsersPage } from './pages/UsersPage'
-import { LoginLogsPage } from './pages/LoginLogsPage'
 
 function LegacyModelsRoute() {
   return <Navigate replace to={legacyModelPath(useLocation().search)} />
@@ -55,6 +54,7 @@ const router = createBrowserRouter([
   { path: '/change-password', Component: PasswordRoute },
   {
     path: '/',
+    hydrateFallbackElement: <div className='af-login-page' role='status'>正在加载控制台…</div>,
     Component: ProtectedConsole,
     children: [
       { index: true, element: <Navigate to='/providers' replace /> },
@@ -69,7 +69,7 @@ const router = createBrowserRouter([
         Component: SuperAdminRoute,
         children: [
           { path: 'users', Component: UsersPage },
-          { path: 'login-logs', Component: LoginLogsPage },
+          { path: 'login-logs', lazy: async () => ({ Component: (await import('./pages/LoginLogsPage')).LoginLogsPage }) },
         ],
       },
       { path: '*', element: <Navigate to='/providers' replace /> },

@@ -2,7 +2,9 @@ import { useCallback } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Wrench } from 'lucide-react'
 import { Identity, ManagementList } from '../components/management-list'
-import { FieldGroup, FormDrawer, SwitchField } from '../components/saas-ui/form-drawer'
+import { Checkbox } from '../components/saas-ui/checkbox'
+import { Select } from '../components/saas-ui/select'
+import { FieldGroup, FormDialog, SwitchField } from '../components/saas-ui/form-dialog'
 import { useCollection } from '../hooks/use-collection'
 import { useListQuery } from '../hooks/use-list-query'
 import { useEditor } from '../hooks/use-editor'
@@ -265,13 +267,13 @@ export function AgentsPage() {
         },
       ]}
     />
-    <FormDrawer
-      {...editor.drawer}
+    <FormDialog size='large'
+      {...editor.dialog}
       title={editing ? `编辑 Agent · ${editing.name}` : '新建 Agent'}
       labels={{ cancel: '取消', save: editing ? '保存修改' : '创建 Agent', saving: '保存中...' }}
       onSave={handleSave}
     >
-      <FieldGroup title={<>基本信息<span className='af-badge'>{draft.runtimeType}</span></>}>
+      <FieldGroup paired title={<>基本信息<span className='af-badge'>{draft.runtimeType}</span></>}>
         <label>
           <span>Agent 名称 *</span>
           <input
@@ -299,20 +301,14 @@ export function AgentsPage() {
       <FieldGroup title='模型与提示词'>
         <label>
           <span>绑定模型 * {boundModel && <small className='af-mono'>{boundModel.modelCode}</small>}</span>
-          <select
-            required
-            value={draft.modelId}
-            onChange={(event) => setDraft({ ...draft, modelId: event.target.value })}
-          >
-            <option value=''>请选择模型</option>
-            {models.rows.map((m) => (
-              <option key={m.id} value={String(m.id)}>
-                {m.providerName ?? `#${m.providerId}`} / {m.displayName}
-                {m.id !== boundModel?.id ? ` (${m.modelCode})` : ''}
-                {!m.enabled || !m.providerEnabled ? ' [已停用]' : ''}
-              </option>
-            ))}
-          </select>
+          <Select required value={draft.modelId} placeholder='请选择模型'
+            onValueChange={(modelId) => setDraft({ ...draft, modelId })}
+            options={models.rows.map((m) => ({
+              value: String(m.id),
+              label: (m.providerName ?? '#' + m.providerId) + ' / ' + m.displayName
+                + (m.id !== boundModel?.id ? ' (' + m.modelCode + ')' : '')
+                + (!m.enabled || !m.providerEnabled ? ' [已停用]' : ''),
+            }))} />
           {boundModel && (!boundModel.enabled || !boundModel.providerEnabled) && (
             <small className='af-badge af-badge-warning'>所选模型或厂商已停用</small>
           )}
@@ -349,8 +345,7 @@ export function AgentsPage() {
                 <div key={server.id} className='af-binding-card'>
                   <div className='af-binding-head'>
                     <label>
-                      <input
-                        type='checkbox'
+                      <Checkbox
                         checked={selected}
                         onChange={() => toggleMcpServer(server.id)}
                       />
@@ -367,6 +362,7 @@ export function AgentsPage() {
                           <button
                             key={toolName}
                             type='button'
+                            aria-pressed={checked}
                             className={`af-tool-chip ${checked ? 'is-selected' : ''}`}
                             onClick={() => toggleAllowedTool(server.id, toolName, allToolNames)}
                           >
@@ -386,7 +382,7 @@ export function AgentsPage() {
         )}
       </FieldGroup>
 
-      <FieldGroup title='生成参数' summary={!draft.temperature && !draft.maxTokens ? '使用模型默认值' : `温度 ${draft.temperature || '模型默认'} · Token ${draft.maxTokens || '模型默认'}`}>
+      <FieldGroup paired title='生成参数' summary={!draft.temperature && !draft.maxTokens ? '使用模型默认值' : `温度 ${draft.temperature || '模型默认'} · Token ${draft.maxTokens || '模型默认'}`}>
         <label>
           <span>采样温度（0 ~ 2，可选）</span>
           <input
@@ -412,7 +408,7 @@ export function AgentsPage() {
         </label>
       </FieldGroup>
 
-      <FieldGroup title='运行限制' summary={`最多 ${draft.maxSteps} 步 · 超时 ${draft.runTimeoutSeconds} 秒`}>
+      <FieldGroup paired title='运行限制' summary={`最多 ${draft.maxSteps} 步 · 超时 ${draft.runTimeoutSeconds} 秒`}>
         <label>
           <span>最大循环步数 (1 ~ 30) *</span>
           <input
@@ -469,6 +465,6 @@ export function AgentsPage() {
         checked={draft.enabled}
         onChange={(enabled) => setDraft({ ...draft, enabled })}
       />
-    </FormDrawer>
+    </FormDialog>
   </>
 }

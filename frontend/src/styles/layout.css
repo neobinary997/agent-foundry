@@ -4,7 +4,7 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-:where(button, input:not([type='checkbox'], [type='radio']), select, textarea) {
+:where(button, input:not([type='checkbox'], [type='radio']), textarea) {
   min-width: 0;
   max-width: 100%;
   min-height: var(--su-control);
@@ -15,7 +15,7 @@
   color: inherit;
   font: inherit;
 }
-:where(input, textarea, select):user-invalid { border-color: var(--destructive); }
+:where(input, textarea):user-invalid { border-color: var(--destructive); }
 :where(input, textarea)::placeholder { color: var(--muted-foreground); }
 :where(button) {
   display: inline-flex;
@@ -31,8 +31,7 @@
   cursor: pointer;
 }
 :where(button:enabled:hover) { background: var(--muted); }
-:where(button, input, select, textarea):disabled { opacity: 0.55; cursor: default; }
-:where(input[type='checkbox']) { accent-color: var(--primary); }
+:where(button, input, textarea):disabled { opacity: 0.55; cursor: default; }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .su-primary { color: var(--primary-foreground); background: var(--primary); border-color: transparent; }
 .su-primary:focus-visible, .af-btn-danger-solid:focus-visible {
@@ -113,18 +112,18 @@
 }
 @media (width < 48rem) {
   .su-section { --gutter: 0.75rem; padding-top: 0.75rem; }
-  :where(input, select, textarea) { font-size: 1rem; }
+  :where(input, textarea) { font-size: 1rem; }
 }
 @container (width <= 40rem) {
   .su-heading h1 { font-size: 1rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
   button, .su-nav a { transition: background-color 150ms var(--su-ease); }
-  .su-drawer[open] { animation: su-enter 220ms var(--su-ease); }
+  :is(.su-dialog, .af-confirm-dialog)[open] { animation: su-enter 160ms var(--su-ease); }
   .su-spin { animation: su-spin 1s linear infinite; }
 }
 @keyframes su-enter {
-  from { opacity: 0; transform: translateX(1rem); }
+  from { opacity: 0; transform: scale(0.98); }
 }
 @keyframes su-spin {
   to { transform: rotate(360deg); }

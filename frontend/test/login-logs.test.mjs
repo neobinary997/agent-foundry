@@ -43,3 +43,16 @@ test('日志查询传递全部条件、分页和取消信号', async () => {
     globalThis.fetch = original
   }
 })
+
+test('日期选择器保留本地日期与秒，拒绝不完整或越界的时间', async () => {
+  const { localDateTime } = await server.ssrLoadModule('/src/components/saas-ui/date-time-picker.tsx')
+  const day = new Date(2028, 1, 29, 12)
+  const from = localDateTime(day, [0, 1, 2])
+  const to = localDateTime(day, [23, 59, 59])
+  assert.equal(from, '2028-02-29T00:01:02')
+  assert.equal(to, '2028-02-29T23:59:59')
+  assert.equal(parseLoginLogFilters({ ...empty, from, to }).from, new Date(2028, 1, 29, 0, 1, 2).toISOString())
+  for (const time of [[null, 5, 0], [24, 0, 0], [0, 60, 0], [0, 0, 60]]) {
+    assert.equal(localDateTime(day, time), '')
+  }
+})

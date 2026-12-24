@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { PlaygroundReply, UserMessage } from '../components/playground-reply'
 import { groupMessages } from '../utils/playground-messages'
+import { Select } from '../components/saas-ui/select'
 import { SectionPage } from '../components/saas-ui/section-page'
 import { useCollection } from '../hooks/use-collection'
 import { usePlaygroundStream } from '../hooks/use-playground-stream'
@@ -289,22 +290,21 @@ export function PlaygroundPage() {
             <div className='af-pg-sidebar-head'>
               <label>
                 <span>选择调试 Agent</span>
-                <select
-                  disabled={busy}
+                <Select
+                  disabled={busy || agents.rows.length === 0}
                   value={selectedAgentId != null ? String(selectedAgentId) : ''}
-                  onChange={(event) => {
+                  placeholder={agents.loading ? '正在加载 Agent...' : '请选择 Agent'}
+                  onValueChange={(agentId) => {
                     const next = new URLSearchParams(searchParams)
-                    if (event.target.value) next.set('agentId', event.target.value)
+                    if (agentId) next.set('agentId', agentId)
                     else next.delete('agentId')
                     setSearchParams(next, { replace: true })
                   }}
-                >
-                  {agents.rows.map((agent) => (
-                    <option key={agent.id} value={String(agent.id)}>
-                      {agent.name}{!agent.enabled ? ' [已停用]' : !agent.modelAvailable ? ' [模型不可用]' : ''}
-                    </option>
-                  ))}
-                </select>
+                  options={agents.rows.map((agent) => ({
+                    value: String(agent.id),
+                    label: agent.name + (!agent.enabled ? ' [已停用]' : !agent.modelAvailable ? ' [模型不可用]' : ''),
+                  }))}
+                />
               </label>
               {selectedAgent && (
                 <div className='af-muted af-pg-agent-info'>
