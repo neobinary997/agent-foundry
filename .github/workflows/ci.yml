@@ -40,18 +40,18 @@ jobs:
           make build
       - name: Verify Compose profiles and application image
         env:
-          DB_URL: jdbc:mysql://db.invalid:3306/agentfoundry
+          DB_URL: jdbc:postgresql://db.invalid:5432/agentfoundry
           DB_USERNAME: placeholder
           DB_PASSWORD: placeholder
           CRYPTO_KEY: placeholder
         run: |
           test "$(docker compose config --services)" = "backend"
-          test "$(COMPOSE_PROFILES=mysql MYSQL_ROOT_PASSWORD=placeholder docker compose config --services | sort | xargs)" = "backend mysql"
+          test "$(COMPOSE_PROFILES=postgres POSTGRES_PASSWORD=placeholder docker compose config --services | sort | xargs)" = "backend postgres"
           docker compose config --format json | jq -e '
             [.services[].ports[]? | [.host_ip, .published, .target]] == [["127.0.0.1","8080",8080]]'
           docker build -t agent-foundry:ci .
           test "$(docker image inspect agent-foundry:ci --format '{{json .Config.ExposedPorts}}')" = '{"8080/tcp":{}}'
-          docker pull mysql:8.4
+          docker pull pgvector/pgvector:pg17
           bash scripts/check-readiness.sh agent-foundry:ci
       - name: Set up Buildx
         if: github.event_name == 'push'

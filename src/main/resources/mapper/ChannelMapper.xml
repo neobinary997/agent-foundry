@@ -23,14 +23,14 @@
                a.name AS agent_name, a.enabled AS agent_enabled,
                (SELECT COUNT(*) FROM channel_inbound_message i
                 WHERE i.channel_id = c.id AND i.status = 'PENDING_AGENT'
-                  AND i.received_at &gt;= UTC_TIMESTAMP(3) - INTERVAL 24 HOUR) AS pending_count
+                  AND i.received_at &gt;= (statement_timestamp() AT TIME ZONE 'UTC') - INTERVAL '24 hours') AS pending_count
         FROM channel c LEFT JOIN agent a ON a.id = c.agent_id
     </sql>
     <select id="findAll" resultMap="ChannelResultMap">
         <include refid="SelectChannel"/>
         <where>
             <if test="keyword != null and keyword != ''">
-                AND c.name LIKE CONCAT('%', #{keyword}, '%')
+                AND c.name ILIKE CONCAT('%', #{keyword}, '%')
             </if>
             <if test="enabled != null">AND c.enabled = #{enabled}</if>
         </where>
@@ -40,14 +40,14 @@
         <include refid="SelectChannel"/> WHERE c.id = #{id}
     </select>
     <select id="findByName" resultMap="ChannelResultMap">
-        <include refid="SelectChannel"/> WHERE c.name = #{name}
+        <include refid="SelectChannel"/> WHERE LOWER(c.name) = LOWER(#{name})
     </select>
     <select id="findEnabled" resultMap="ChannelResultMap">
-        <include refid="SelectChannel"/> WHERE c.enabled = 1
+        <include refid="SelectChannel"/> WHERE c.enabled = TRUE
     </select>
     <update id="failInterruptedMessages">
         UPDATE channel_inbound_message SET status = 'FAILED', status_reason = '服务重启，处理已中断',
-            processed_at = UTC_TIMESTAMP(3) WHERE status IN ('QUEUED', 'PROCESSING')
+            processed_at = (statement_timestamp() AT TIME ZONE 'UTC') WHERE status IN ('QUEUED', 'PROCESSING')
     </update>
     <select id="findByAgentId" resultMap="ChannelResultMap">
         <include refid="SelectChannel"/> WHERE c.agent_id = #{agentId}
@@ -59,7 +59,7 @@
         SELECT COUNT(*) FROM channel_inbound_message
         WHERE channel_id = #{id} AND status IN ('PENDING_AGENT', 'QUEUED', 'PROCESSING')
     </select>
-    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO channel (name, type, agent_id, config_encrypted, config_summary, enabled, runtime_status)
         VALUES (#{name}, #{type}, #{agentId}, #{configEncrypted}, #{configSummary}, #{enabled}, #{runtimeStatus})
     </insert>

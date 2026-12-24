@@ -1,6 +1,6 @@
 # 数据关系与升级
 
-表、列、索引和默认值以 [Flyway 脚本](../src/main/resources/db/migration/)为准，查询和写入条件见 [Mapper XML](../src/main/resources/mapper/)。表间引用由应用维护，没有物理外键。排查时间范围时按 UTC 对齐。
+表、列、索引和默认值以 [PostgreSQL 迁移脚本](../src/main/resources/db/postgresql/)为准，查询和写入条件见 [Mapper XML](../src/main/resources/mapper/)。表间引用由应用维护，没有物理外键。无时区时间戳统一按 UTC 读写，排查时间范围时也按 UTC 对齐。
 
 ## 跨表约束
 
@@ -12,10 +12,10 @@
 | 删除对话后仍有运行记录 | Run 独立保存归属，原会话可能已不存在。列表、详情和取消操作按[归属规则](business-rules.md#playground-归属)校验 |
 | 恢复备份后无法解密 | 数据库中的厂商、MCP 和渠道凭据依赖[原主密钥](deployment.md#连接与密钥配置)，单独恢复数据库不足以恢复调用能力 |
 
-## V2 升级与归属
+## PostgreSQL 基线与兼容性
 
-空库从 [V1](../src/main/resources/db/migration/V1__init.sql) 开始，已有 V1 的库追加 [V2](../src/main/resources/db/migration/V2__auth_and_playground_ownership.sql)。V2 不创建账号，首次启动按[首位管理员初始化](deployment.md#首位管理员初始化)配置。
+[V1](../src/main/resources/db/postgresql/V1__init.sql) 在 PostgreSQL 空库中建立业务表、账号表和 Playground 归属字段。首次启动由应用[初始化首位管理员](deployment.md#首位管理员初始化)。飞书会话和运行记录的 `owner_user_id` 为空，Playground 按[登录用户隔离](business-rules.md#playground-归属)。
 
-`chat_session` 和 `agent_run` 的 `owner_user_id` 允许为空，以兼容飞书及旧版写入。迁移不回填旧 Playground 记录，不从发送人或会话键推算属主。
+厂商、Agent、MCP 服务和渠道名称以及同一厂商下的模型编码按小写值判重。外部消息 ID 与会话键按原值匹配，区分大小写。
 
-[回滚](deployment.md#回滚)时保留新增表、列和迁移历史。旧程序缺少归属校验，回退期间写入的 Playground 数据也会缺少属主，须关闭外部访问。
+旧 MySQL 脚本仅保留历史，Flyway 只加载 PostgreSQL 脚本。切换数据库需新建专用库，不能复用旧数据卷或迁移记录，也不会导入旧数据。[回滚](deployment.md#回滚)到 MySQL 版本时需恢复对应的应用、配置和旧库，切换后在 PostgreSQL 中产生的数据不会同步回旧库。

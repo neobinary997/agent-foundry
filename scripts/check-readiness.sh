@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set +x
 set -euo pipefail
+cd "$(dirname "$0")/.."
 
 image=${1:?用法：bash scripts/check-readiness.sh APP_IMAGE}
 [[ $# -eq 1 ]] || { echo '参数过多' >&2; exit 1; }
@@ -18,25 +19,33 @@ trap 'exit 1' INT TERM
 # 所有凭据仅用于本次隔离测试。
 export DB_USERNAME=smoketest
 DB_PASSWORD=$(openssl rand -hex 24)
-MYSQL_ROOT_PASSWORD=$(openssl rand -hex 24)
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
 CRYPTO_KEY=$(openssl rand -base64 32)
 INITIAL_ADMIN_PASSWORD=$(openssl rand -hex 24)
-export DB_PASSWORD MYSQL_ROOT_PASSWORD CRYPTO_KEY INITIAL_ADMIN_PASSWORD
-export MYSQL_DATABASE=smoketest MYSQL_USER=smoketest INITIAL_ADMIN_USERNAME=smoketest
-export MYSQL_PASSWORD="$DB_PASSWORD"
-export DB_URL='jdbc:mysql://database:3306/smoketest?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8'
+export DB_PASSWORD POSTGRES_PASSWORD CRYPTO_KEY INITIAL_ADMIN_PASSWORD
+export POSTGRES_DB=smoketest INITIAL_ADMIN_USERNAME=smoketest
+export DB_URL='jdbc:postgresql://database:5432/smoketest'
 export SPRING_FLYWAY_ENABLED=true
 suffix=$(openssl rand -hex 8)
 network=$(docker network create "readiness-$suffix")
 database=$(docker create --pull=never --network "$network" --network-alias database \
-  --env MYSQL_DATABASE --env MYSQL_USER --env MYSQL_PASSWORD --env MYSQL_ROOT_PASSWORD mysql:8.4)
+  --mount "type=bind,source=$PWD/postgres-init.sql,target=/docker-entrypoint-initdb.d/10-init.sql,readonly" \
+  --env POSTGRES_DB --env POSTGRES_PASSWORD --env DB_USERNAME --env DB_PASSWORD pgvector/pgvector:pg17)
 docker start "$database" >/dev/null
 for ((attempt=0; attempt<120; attempt++)); do
-  if docker exec "$database" mysqladmin ping -h 127.0.0.1 --silent >/dev/null 2>&1; then break; fi
+  if docker exec "$database" pg_isready -q -h 127.0.0.1 -U postgres -d "$POSTGRES_DB"; then break; fi
   sleep 1
 done
-docker exec "$database" mysqladmin ping -h 127.0.0.1 --silent >/dev/null 2>&1 || {
-  echo '临时数据库启动超时' >&2
+result=$(docker exec -i "$database" sh -ec '
+  export PGPASSWORD="$DB_PASSWORD"
+  exec psql -XAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DB_USERNAME" -d "$POSTGRES_DB"
+' <<'SQL'
+SELECT NOT rolsuper AND ('[1,2]'::vector <-> '[4,6]'::vector) = 5
+FROM pg_roles WHERE rolname = current_user;
+SQL
+)
+[[ $result == t ]] || {
+  echo '数据库应用角色或 pgvector 验证失败' >&2
   exit 1
 }
 
@@ -95,6 +104,8 @@ for path in /api/admin/providers /api/unknown; do
   api=$(request "$path")
   [[ ${api: -3} == 401 && $api == *UNAUTHENTICATED* ]] || { echo "匿名请求 $path 未返回认证错误" >&2; exit 1; }
 done
+
+node scripts/check-postgres.mjs "$base"
 
 docker stop "$database" >/dev/null
 expect_response "$(request /api/health/ready)" 503 NOT_READY

@@ -49,9 +49,9 @@
             </if>
             <if test="keyword != null and keyword != ''">
                 AND (
-                    m.model_code LIKE CONCAT('%', #{keyword}, '%')
-                    OR m.display_name LIKE CONCAT('%', #{keyword}, '%')
-                    OR p.name LIKE CONCAT('%', #{keyword}, '%')
+                    m.model_code ILIKE CONCAT('%', #{keyword}, '%')
+                    OR m.display_name ILIKE CONCAT('%', #{keyword}, '%')
+                    OR p.name ILIKE CONCAT('%', #{keyword}, '%')
                 )
             </if>
             <if test="enabled != null">
@@ -75,7 +75,7 @@
         FROM llm_model m
         LEFT JOIN llm_provider p ON p.id = m.provider_id
         WHERE m.provider_id = #{providerId}
-          AND m.model_code = #{modelCode}
+          AND LOWER(m.model_code) = LOWER(#{modelCode})
     </select>
 
     <select id="countByProviderId" resultType="long">
@@ -85,7 +85,7 @@
     </select>
 
     <insert id="insert" parameterType="com.agentfoundry.persistence.entity.LlmModelEntity"
-            useGeneratedKeys="true" keyProperty="id">
+            useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO llm_model (
             provider_id,
             model_code,

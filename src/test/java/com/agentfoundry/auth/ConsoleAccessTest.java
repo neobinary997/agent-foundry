@@ -75,7 +75,7 @@ class ConsoleAccessTest {
     static class Config {
         @Bean DataSource dataSource() {
             return new EmbeddedDatabaseBuilder().setType(EmbeddedDatabaseType.H2)
-                    .setName("consoleAccess;MODE=MySQL").addScript("console-fixture.sql").build();
+                    .setName("consoleAccess;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE").addScript("console-fixture.sql").build();
         }
         @Bean DataSourceTransactionManager transactions(DataSource db) { return new DataSourceTransactionManager(db); }
         @Bean SqlSessionFactory sqlSessionFactory(DataSource db) throws Exception {

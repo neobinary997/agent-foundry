@@ -1,6 +1,6 @@
 # AgentFoundry 架构与演进
 
-平台面向单家企业，控制台与 Agent 运行时共用一个 Java 进程和一个 MySQL 数据库。前端独立构建，发布时将静态文件放入工作目录的 `public/`，由 Spring Boot 在同一端口提供页面和 API。详见[静态页面与流式接口](deployment.md#托管静态页面与流式接口)。
+平台面向单家企业，控制台与 Agent 运行时共用一个 Java 进程和一个 [PostgreSQL 数据库](decisions/0002-postgresql.md)。前端独立构建，发布时将静态文件放入工作目录的 `public/`，由 Spring Boot 在同一端口提供页面和 API。详见[静态页面与流式接口](deployment.md#托管静态页面与流式接口)。
 
 ## 为什么只运行一个实例
 
@@ -15,7 +15,7 @@ flowchart LR
     Auth[控制台登录] --> DB
     Auth --> Admin
     Auth --> Web
-    Admin[管理 API] --> DB[(MySQL)]
+    Admin[管理 API] --> DB[(PostgreSQL)]
     IM[飞书渠道] --> Session[会话调度]
     Web[Playground] --> Session
     Session --> Runtime[Agent 执行器]

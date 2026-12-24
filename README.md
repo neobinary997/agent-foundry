@@ -13,7 +13,7 @@
 
 ## 快速启动
 
-使用 Docker Compose v2.20.2+ 和 GHCR 镜像，可选择自带 MySQL 8.4 或外接 MySQL 8.x。支持 Linux AMD64 和 ARM64。
+使用 Docker Compose v2.20.2+ 和 GHCR 镜像，可选择自带 PostgreSQL 17（含 pgvector）或外接 PostgreSQL 17。支持 Linux AMD64 和 ARM64。
 
 1. [获取部署文件](docs/deployment.md#获取部署文件)，按[数据库模式](docs/deployment.md#选择数据库)填写配置。
 2. 核对[启动前检查](docs/deployment.md#启动前检查)和迁移授权，再按[Compose 启动步骤](docs/deployment.md#启动与升级)启动。
@@ -21,18 +21,32 @@
 
 ### 从源码构建镜像
 
-按[本地运行](#本地运行)准备工具并执行 `make setup`，在仓库根目录运行 `make image`。生成的 `agent-foundry:local` 包含前端静态文件和后端 JAR，MySQL 独立运行。
+按[本地运行](#本地运行)准备工具并执行 `make setup`，在仓库根目录运行 `make image`。生成的 `agent-foundry:local` 包含前端静态文件和后端 JAR，PostgreSQL 独立运行。
 
 要使用本地镜像，在 [Compose 配置](docs/deployment.md#选择数据库)的 `.env` 中设置 `IMAGE_REPOSITORY=agent-foundry` 和 `VERSION=local`。按[启动步骤](docs/deployment.md#启动与升级)核对数据库和迁移，跳过拉取应用镜像。启动前先停止占用 8080 的开发服务，确保[只运行一个实例](docs/architecture.md#为什么只运行一个实例)。
 
 ## 本地运行
 
-需要 macOS 或 Linux、Bash、Make、JDK 25、Maven 3.9+、Node.js 24+、npm 和一个专用 MySQL 8.x 数据库。
+需要 macOS 或 Linux、Bash、Make、JDK 25、Maven 3.9+、Node.js 24+、npm。数据库可使用下面的 Docker 开发库，或按[外接数据库要求](docs/deployment.md#选择数据库)准备 PostgreSQL 17 专用库和普通应用账号。
 
 ```sh
 make doctor
 make setup
 ```
+
+### Docker 开发库
+
+首次创建时，在项目根目录准备权限为 `600` 的 `.run/postgres.env`，写入 `POSTGRES_DB=agentfoundry`、`DB_USERNAME=dev`，另用两个独立随机密码设置 `POSTGRES_PASSWORD` 和 `DB_PASSWORD`，每项一行。下面的命令只向本机开放端口，空卷启动时会[启用 pgvector 并创建应用账号](postgres-init.sql)。
+
+```sh
+docker run -d --name agent-foundry-dev-pg --env-file .run/postgres.env \
+  -p 127.0.0.1:5432:5432 -v agent-foundry-dev-pg-data:/var/lib/postgresql/data \
+  -v "$PWD/postgres-init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro" pgvector/pgvector:pg17
+```
+
+以后用 `docker start agent-foundry-dev-pg` 启动已有容器。应用使用开发库的 `DB_PASSWORD`，管理员密码仅供数据库管理使用。
+
+### 本地配置
 
 `make start` 加载 `src/main/resources/application-local.yml`，保留系统环境变量支持。`.env` 仅供 Docker Compose 使用。在仓库根目录复制[本地配置模板](src/main/resources/application-local.yml.example)，已有文件不会被覆盖。
 
@@ -41,15 +55,15 @@ cp -n src/main/resources/application-local.yml.example src/main/resources/applic
 chmod 600 src/main/resources/application-local.yml
 ```
 
-1. 在 `spring.datasource` 下填写开发库的 `url`、`username`、`password`，分别对应旧版 `.env` 中的 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD`。若某项由系统环境变量提供，删除本地 YAML 中的对应字段，让 [application.yml](src/main/resources/application.yml) 中的占位符生效。
+1. 在 `spring.datasource` 下填写开发库的 `url`、`username`、`password`，分别对应 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD`。若数据库在 Docker 中运行，使用映射到本机的端口。若某项由系统环境变量提供，删除本地 YAML 中的对应字段，让 [application.yml](src/main/resources/application.yml) 中的占位符生效。
 2. 在启动终端或 IDE 的运行环境中设置 [`CRYPTO_KEY`](docs/deployment.md#连接与密钥配置)，已有数据库必须沿用原密钥。仅当账号表为空时，取消模板末尾两项的注释并填写[首位管理员凭据](docs/deployment.md#首位管理员初始化)，或设置同名环境变量。
-3. 确认指向开发库且没有其他实例使用它。启动会连接机器人并处理积压。数据库初始化或升级须先获得授权并确认备份可恢复。
+3. 确认指向开发库且没有其他实例使用它。启动会连接机器人并处理积压。数据库初始化或升级须先获得授权，已有数据先确认备份可恢复。
 
 下面两种方式任选其一。后端默认使用 8080，前端使用 5173，Vite 将 `/api` 转发到后端。启动后打开[本地控制台](http://127.0.0.1:5173)。若刚初始化了首位管理员，移除初始化凭据并重启后端，首次登录后按提示改密并重新登录。
 
 ### 分别启动
 
-直接运行后端默认启用 Flyway。先在 IDEA 的运行配置中设置环境变量 `SPRING_FLYWAY_ENABLED=false` 和 `SERVER_ADDRESS=127.0.0.1`，再运行 [Application](src/main/java/com/agentfoundry/Application.java)。如需与脚本相同的本地密码长度规则，在程序实参中添加 `--auth.local-development=true`。
+直接运行后端默认启用 Flyway。在 IDEA 的运行配置中设置环境变量 `SERVER_ADDRESS=127.0.0.1`，除获准执行建表或升级的启动外，设置 `SPRING_FLYWAY_ENABLED=false`，再运行 [Application](src/main/java/com/agentfoundry/Application.java)。如需与脚本相同的本地密码长度规则，在程序实参中添加 `--auth.local-development=true`。
 
 在仓库根目录打开终端，启动前端。
 
@@ -62,7 +76,7 @@ npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 
 ### 使用脚本启动
 
-`make start` 默认关闭 Flyway。仅在初始化或升级已获授权且备份可恢复时，才用 `make start MIGRATE=true` 启用迁移。
+`make start` 默认关闭 Flyway。获准在空库建表或升级时，首次启动使用 `make start MIGRATE=true`。
 
 ```sh
 make start

@@ -55,7 +55,7 @@
         </dependency>
         <dependency>
             <groupId>org.flywaydb</groupId>
-            <artifactId>flyway-mysql</artifactId>
+            <artifactId>flyway-database-postgresql</artifactId>
         </dependency>
         <dependency>
             <groupId>org.mybatis.spring.boot</groupId>
@@ -63,8 +63,8 @@
             <version>${mybatis-spring-boot.version}</version>
         </dependency>
         <dependency>
-            <groupId>com.mysql</groupId>
-            <artifactId>mysql-connector-j</artifactId>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
             <scope>runtime</scope>
         </dependency>
 
@@ -125,6 +125,7 @@
                     <!-- Keep local overrides available to spring-boot:run only. -->
                     <forceCreation>true</forceCreation>
                     <excludes>
+                        <exclude>db/migration/**</exclude>
                         <exclude>**/application-local.*</exclude>
                         <exclude>**/.env</exclude>
                         <exclude>**/.env.*</exclude>

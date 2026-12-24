@@ -127,7 +127,7 @@
     </select>
 
     <insert id="insert" parameterType="com.agentfoundry.persistence.entity.AgentRunEntity"
-            useGeneratedKeys="true" keyProperty="id">
+            useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO agent_run (
             session_id,
             agent_id,

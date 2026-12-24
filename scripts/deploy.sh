@@ -15,7 +15,7 @@ case ${1:-} in
 esac
 
 docker compose config --quiet
-# 只更新应用镜像，保留已安装的 MySQL 版本和数据卷。
+# 只更新应用镜像，保留已安装的 PostgreSQL 版本和数据卷。
 docker compose pull backend
 docker compose up -d --no-build --pull missing --wait --wait-timeout 180
 echo '服务就绪 · http://127.0.0.1:8080'

@@ -43,9 +43,9 @@
         <where>
             <if test="keyword != null and keyword != ''">
                 AND (
-                    p.name LIKE CONCAT('%', #{keyword}, '%')
-                    OR p.base_url LIKE CONCAT('%', #{keyword}, '%')
-                    OR p.remark LIKE CONCAT('%', #{keyword}, '%')
+                    p.name ILIKE CONCAT('%', #{keyword}, '%')
+                    OR p.base_url ILIKE CONCAT('%', #{keyword}, '%')
+                    OR p.remark ILIKE CONCAT('%', #{keyword}, '%')
                 )
             </if>
             <if test="protocol != null and protocol != ''">
@@ -69,11 +69,11 @@
         SELECT
             <include refid="SelectColumns"/>
         FROM llm_provider p
-        WHERE p.name = #{name}
+        WHERE LOWER(p.name) = LOWER(#{name})
     </select>
 
     <insert id="insert" parameterType="com.agentfoundry.persistence.entity.LlmProviderEntity"
-            useGeneratedKeys="true" keyProperty="id">
+            useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO llm_provider (
             name,
             protocol,

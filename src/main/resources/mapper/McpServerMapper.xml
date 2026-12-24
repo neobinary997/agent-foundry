@@ -45,9 +45,9 @@
         <where>
             <if test="keyword != null and keyword != ''">
                 AND (
-                    name LIKE CONCAT('%', #{keyword}, '%')
-                    OR description LIKE CONCAT('%', #{keyword}, '%')
-                    OR endpoint_url LIKE CONCAT('%', #{keyword}, '%')
+                    name ILIKE CONCAT('%', #{keyword}, '%')
+                    OR description ILIKE CONCAT('%', #{keyword}, '%')
+                    OR endpoint_url ILIKE CONCAT('%', #{keyword}, '%')
                 )
             </if>
             <if test="transportType != null and transportType != ''">
@@ -71,7 +71,7 @@
         SELECT
             <include refid="BaseColumns"/>
         FROM mcp_server
-        WHERE name = #{name}
+        WHERE LOWER(name) = LOWER(#{name})
     </select>
 
     <select id="findByIds" resultMap="McpServerResultMap">
@@ -86,7 +86,7 @@
     </select>
 
     <insert id="insert" parameterType="com.agentfoundry.persistence.entity.McpServerEntity"
-            useGeneratedKeys="true" keyProperty="id">
+            useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO mcp_server (
             name,
             description,

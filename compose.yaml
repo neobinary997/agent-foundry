@@ -1,18 +1,28 @@
 name: agentfoundry
 services:
-  mysql:
-    image: mysql:8.4
-    profiles: [mysql]
+  postgres:
+    image: pgvector/pgvector:pg17
+    profiles: [postgres]
     restart: unless-stopped
     environment:
-      MYSQL_DATABASE: agentfoundry
-      MYSQL_USER: ${DB_USERNAME:?请设置数据库账号}
-      MYSQL_PASSWORD: ${DB_PASSWORD:?请设置数据库密码}
-      MYSQL_ROOT_PASSWORD: ${COMPOSE_PROFILES:+${MYSQL_ROOT_PASSWORD:?自带 MySQL 需要独立的 root 密码}}
+      POSTGRES_DB: agentfoundry
+      POSTGRES_PASSWORD: ${COMPOSE_PROFILES:+${POSTGRES_PASSWORD:?自带 PostgreSQL 需要独立的管理员密码}}
+      DB_USERNAME: ${DB_USERNAME:?请设置数据库账号}
+      DB_PASSWORD: ${DB_PASSWORD:?请设置数据库密码}
     volumes:
-      - mysql-data:/var/lib/mysql
+      - postgres-data:/var/lib/postgresql/data
+      - type: bind
+        source: ./postgres-init.sql
+        target: /docker-entrypoint-initdb.d/10-init.sql
+        read_only: true
+        bind:
+          create_host_path: false
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$$DB_PASSWORD" psql -X -h 127.0.0.1 -U "$$DB_USERNAME"
+          -d "$$POSTGRES_DB" -c 'SELECT NULL::vector' >/dev/null
       interval: 5s
       timeout: 3s
       retries: 20
@@ -21,7 +31,7 @@ services:
   backend:
     image: ${IMAGE_REPOSITORY:-ghcr.io/neobinary997/agent-foundry}:${VERSION:-latest}
     depends_on:
-      mysql:
+      postgres:
         condition: service_healthy
         required: false
     restart: unless-stopped
@@ -41,4 +51,4 @@ services:
       - "127.0.0.1:8080:8080"
 
 volumes:
-  mysql-data:
+  postgres-data:

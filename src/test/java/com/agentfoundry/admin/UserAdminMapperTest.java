@@ -24,11 +24,11 @@ class UserAdminMapperTest {
         var params = Map.of("keyword", "sample%", "role", "ADMIN", "enabled", true, "offset", 20L, "limit", 20);
         for (String id : new String[]{"countUsers", "listUsers"}) {
             var sql = configuration.getMappedStatement(namespace + id).getBoundSql(params).getSql();
-            assertThat(sql).contains("LOCATE(?, username)", "role = ?", "enabled = ?")
+            assertThat(sql).contains("POSITION(LOWER(?) IN LOWER(username))", "role = ?", "enabled = ?")
                     .doesNotContain("sample%", "ADMIN", "password_hash", "${");
         }
         assertThat(configuration.getMappedStatement(namespace + "lockEnabledSuperAdmins")
-                .getBoundSql(null).getSql()).contains("FOR UPDATE", "enabled = 1");
+                .getBoundSql(null).getSql()).contains("FOR UPDATE", "enabled = TRUE");
         for (String id : new String[]{"updateProfile", "updateEnabled"}) {
             assertThat(configuration.getMappedStatement(namespace + id).getBoundSql(new SysUserEntity()).getSql())
                     .contains("WHERE id = ?").doesNotContain("${");

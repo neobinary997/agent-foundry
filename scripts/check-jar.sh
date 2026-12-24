@@ -12,7 +12,7 @@ if grep -Eq '(^|/)(application-local\.[^/]+|\.env(\.[^/]+)?)$' <<< "$entries"; t
   echo 'JAR 含本地配置，停止打包。' >&2
   exit 1
 fi
-for item in application.yml db/migration/V1__init.sql db/migration/V2__auth_and_playground_ownership.sql \
+for item in application.yml db/postgresql/V1__init.sql \
     mapper/ChannelMapper.xml com/agentfoundry/Application.class; do
   grep -Fxq "BOOT-INF/classes/$item" <<< "$entries" || { echo "JAR 缺少 $item" >&2; exit 1; }
 done

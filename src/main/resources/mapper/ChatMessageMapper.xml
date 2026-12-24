@@ -84,7 +84,7 @@
     </select>
 
     <insert id="insert" parameterType="com.agentfoundry.persistence.entity.ChatMessageEntity"
-            useGeneratedKeys="true" keyProperty="id">
+            useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO chat_message (
             session_id,
             run_id,

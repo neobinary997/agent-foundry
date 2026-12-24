@@ -56,7 +56,7 @@
     </select>
 
     <insert id="insert" parameterType="com.agentfoundry.persistence.entity.AgentMcpBindingEntity"
-            useGeneratedKeys="true" keyProperty="id">
+            useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO agent_mcp_binding (
             agent_id,
             mcp_server_id,

@@ -5,21 +5,21 @@
 ## 启动前检查
 
 1. **升级先停旧实例。** 暂停新请求，等待在途任务结束，记录版本、渠道状态和未处理消息。保留旧配置、前后端产物和一致的数据库备份。同一数据库或机器人只允许[一个实例](architecture.md#为什么只运行一个实例)运行。
-2. **核对目标库。** 对照 `flyway_schema_history` 和[迁移脚本](../src/main/resources/db/migration/)。建表或升级前取得迁移授权并验证备份可恢复。校验失败时暂停，勿直接执行 `clean`、`repair` 或手改业务表。
+2. **核对目标库。** 新部署使用[独立的 PostgreSQL 空库](database-schema.md#postgresql-基线与兼容性)。升级已有 PostgreSQL 库时，对照 `flyway_schema_history` 和[迁移脚本](../src/main/resources/db/postgresql/)。建表或升级前取得迁移授权，已有数据先验证备份可恢复。校验失败时暂停，勿直接执行 `clean`、`repair` 或手改业务表。
 3. **核对外部连接。** 检查模型、MCP 和[飞书配置](design/channel-feishu.md#应用配置)。容器内的 `127.0.0.1` 指容器自身。即使关闭迁移，启动也会处理收件箱、连接已启用渠道并[补跑积压](business-rules.md#积压与补跑)。用副本演练前先隔离真实服务。
 
 ### 连接与密钥配置
 
-旧版升级时去掉环境变量开头的项目名和下划线，保留原值。同步更新 Compose 的 `.env`、服务管理器和启动参数。自定义 YAML 中将 `auth`、`crypto`、`http`、`channel` 移到顶层，例如 `crypto.master-key`。新版本只读取新键名。
+旧版升级时去掉环境变量开头的项目名和下划线，按目标库重新核对连接参数。同步更新 Compose 的 `.env`、服务管理器和启动参数。自定义 YAML 中将 `auth`、`crypto`、`http`、`channel` 移到顶层，例如 `crypto.master-key`。新版本只读取新键名。
 
 `.env` 仅供 Docker Compose 使用，按[模板](../.env.example)填写并将权限设为 `600`。手动部署时通过服务管理器注入环境变量。本地开发使用 `src/main/resources/application-local.yml` 和系统环境变量，详见[本地运行](../README.md#本地运行)。凭据不得出现在命令行、前端构建变量或发布记录里。
 
-- `DB_URL` 指向专用 MySQL 库。`DB_USERNAME`、`DB_PASSWORD` 使用专用账号和密码，核对业务读写权限和获批迁移所需权限。
+- `DB_URL` 指向已创建的 PostgreSQL 17 专用库。`DB_USERNAME`、`DB_PASSWORD` 使用[普通应用账号](#选择数据库)及独立密码。
 - `CRYPTO_KEY` 使用 32 字节随机密钥的 Base64 编码，独立备份并记录版本。**同一数据库必须沿用原密钥**，否则历史模型、MCP 和渠道凭据无法解密。
 
 ### 首位管理员初始化
 
-确认已执行或本次获准执行 [V2 迁移](database-schema.md#v2-升级与归属)。仅当 `sys_user` 为空时配置 `INITIAL_ADMIN_USERNAME` 和 `INITIAL_ADMIN_PASSWORD`。使用合规的[账号名](design/console-auth.md#用户管理与日志查询)和独立的[随机密码](business-rules.md#账号与登录失效)，缺失或无效会导致启动失败。
+确认已执行或本次获准执行 [PostgreSQL 基线迁移](database-schema.md#postgresql-基线与兼容性)。仅当 `sys_user` 为空时配置 `INITIAL_ADMIN_USERNAME` 和 `INITIAL_ADMIN_PASSWORD`。使用合规的[账号名](design/console-auth.md#用户管理与日志查询)和独立的[随机密码](business-rules.md#账号与登录失效)，缺失或无效会导致启动失败。
 
 首次启动成功后移除这两项并重启后端。使用首位超级管理员账号登录，按提示改密后重新登录。已有账号时更改初始化配置不能重置密码或恢复账号。
 
@@ -33,16 +33,17 @@
 
 ### 获取部署文件
 
-在空目录下载与镜像配套的 [compose.yaml](../compose.yaml) 和 [.env.example](../.env.example)。以下示例使用 GitHub CLI，固定版本时将 `ref` 换成对应 Git 标签或完整提交号。私有包需另行[登录 GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)，不要把令牌写进应用配置。
+在空目录下载与镜像配套的 [compose.yaml](../compose.yaml)、[postgres-init.sql](../postgres-init.sql) 和 [.env.example](../.env.example)。以下示例使用 GitHub CLI，固定版本时将 `ref` 换成对应 Git 标签或完整提交号。私有包需另行[登录 GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)，不要把令牌写进应用配置。
 
 ```sh
 set -eu
 umask 077
 ref=main
-for file in compose.yaml .env.example; do
+for file in compose.yaml postgres-init.sql .env.example; do
   gh api -H 'Accept: application/vnd.github.raw+json' \
     "repos/neobinary997/agent-foundry/contents/$file?ref=$ref" > "$file"
 done
+chmod 644 postgres-init.sql
 cp -n .env.example .env
 chmod 600 .env
 ```
@@ -51,14 +52,16 @@ chmod 600 .env
 
 在 `.env` 中填写[连接与密钥配置](#连接与密钥配置)，账号表为空时还需[初始化首位管理员](#首位管理员初始化)。不要分享 `docker compose config` 展开的配置，检查时用 `--quiet`。
 
-| 配置 | 自带 MySQL | 外接 MySQL |
+| 配置 | 自带 PostgreSQL | 外接 PostgreSQL |
 | --- | --- | --- |
-| `COMPOSE_PROFILES` | `mysql` | 留空 |
-| `MYSQL_ROOT_PASSWORD` | 独立强密码，仅传入 MySQL 容器 | 留空 |
-| `DB_URL` | 保留模板中的 `mysql:3306/agentfoundry` | 容器可访问的已有专用库 JDBC 地址 |
-| 数据库账号及密码 | 填写非 root 用户和独立密码，空卷首次启动时创建 | 填写已授权的数据库用户和密码 |
+| `COMPOSE_PROFILES` | `postgres` | 留空 |
+| `POSTGRES_PASSWORD` | 数据库管理员 `postgres` 的独立强密码，仅传入数据库容器 | 留空 |
+| `DB_URL` | 保留模板中的 `jdbc:postgresql://postgres:5432/agentfoundry` | 容器可访问的已有专用库 JDBC 地址 |
+| `DB_USERNAME`、`DB_PASSWORD` | 使用未占用的角色名和独立密码，空卷首次启动时创建 | 填写已授权的应用账号和密码 |
 
-自带 MySQL 不映射宿主机端口。修改环境变量不会重置已有卷的密码。**不要执行 `docker compose down -v`**，它会移除数据卷。切换模式前先停止旧实例、核对备份和密钥，切换配置不会复制数据。
+**自带库**使用 `pgvector/pgvector:pg17`，不映射宿主机端口。空卷首次启动时，[初始化脚本](../postgres-init.sql)启用 `vector` 扩展并配置普通应用角色。修改环境变量不会重置已有卷的密码。**不要执行 `docker compose down -v`**，它会移除数据卷。切换模式前先停止旧实例、核对备份和密钥，切换配置不会复制数据。
+
+**外接库**由数据库管理员创建专用库和普通登录角色。应用通过该角色在 `public` 中执行 Flyway 迁移和读写业务表，需授予该模式的 `USAGE`、`CREATE` 权限。要预备向量检索，由管理员安装 pgvector，参照[初始化脚本](../postgres-init.sql)在 `extensions` 中启用 `vector`，授予角色该模式的 `USAGE` 权限并设置 `search_path` 为 `public, extensions`。当前业务建表无需向量扩展。
 
 ### 启动与升级
 
@@ -81,7 +84,7 @@ docker compose ps
 
 ### 从双镜像版本升级
 
-入口由 8081 改为 8080，需同步调整反向代理和监控。先使用旧版 Compose 文件执行 `docker compose stop`，再用旧版文件执行 `docker compose rm -f frontend` 移除旧前端容器。不要使用 `-v`，保留数据库卷。随后换用新版配套文件，固定新版镜像标签，按上述步骤启动。旧版镜像包应保留供回滚使用。
+入口由 8081 改为 8080，需同步调整反向代理和监控。先使用旧版 Compose 文件执行 `docker compose stop`，再用旧版文件执行 `docker compose rm -f frontend` 移除旧前端容器。不要使用 `-v`，保留数据库卷。旧版使用 MySQL 时，先确认接受[空库启动](database-schema.md#postgresql-基线与兼容性)。随后换用新版配套文件，固定新版镜像标签，按上述步骤启动。旧版镜像包应保留供回滚使用。
 
 ## 手动部署
 
@@ -143,6 +146,6 @@ curl -fsS --max-time 10 -o /dev/null -w '%{http_code} %{content_type}\n' \
 ## 回滚
 
 1. 关闭入口并停止新进程。记录版本、时间、请求 ID、Run ID 和收件箱状态，排除凭据、消息正文和完整请求头。
-2. **切换应用不会回退数据库。** 核对[旧版兼容性](database-schema.md#v2-升级与归属)。旧版缺少认证时保持入口关闭。若不兼容，先评估新增数据和已发生的外部操作，经授权后按备份恢复方案处理，勿直接覆盖现库。
+2. **切换应用不会回退数据库。** 核对[旧版兼容性](database-schema.md#postgresql-基线与兼容性)。旧版缺少认证时保持入口关闭。若不兼容，先评估新增数据和已发生的外部操作，经授权后按备份恢复方案处理，勿直接覆盖现库。
 3. 恢复原密钥、配套配置并关闭迁移。Compose 跨版本回滚使用旧版配套文件和镜像标签，在 `.env` 固定旧版 `VERSION` 和 `MIGRATE=false`，按对应版本的启动步骤执行。源码目录也可用 `make rollback VERSION=v1.0.0`，命令行覆盖只对当次有效。手动部署切回同一版本的静态文件和 [JAR](#启动后端)。
 4. 确认仅旧实例运行，重复[入口检查](#开放入口前的检查)。核对中断任务的外部结果与积压处理情况，确认无重复操作后再开放入口。
