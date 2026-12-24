@@ -1,4 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Alert } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { Select } from './saas-ui/select'
 import { DialogFrame, FieldGroup } from './saas-ui/form-dialog'
 import { listModels } from '../api/models'
@@ -65,7 +71,7 @@ export function ProviderTestDialog({ provider, onClose }: { provider: ProviderVi
       onSave={() => void runTest()}
     >
       <FieldGroup title='测试模型'>
-        <label>
+        <Label>
           <span>已配置模型</span>
           <Select disabled={loading || models.length === 0 || !!customCode.trim()} value={modelId}
             placeholder={loading ? '正在加载模型...' : '暂无可选模型'}
@@ -73,40 +79,40 @@ export function ProviderTestDialog({ provider, onClose }: { provider: ProviderVi
             options={models.map((model) => ({
               value: String(model.id), label: model.displayName + ' (' + model.modelCode + ')',
             }))} />
-        </label>
+        </Label>
         {loadError && (
-          <div role='alert' className='af-alert-box'>
+          <Alert variant='destructive' className='af-alert-box'>
             <span>{loadError}</span>
-            <button type='button' onClick={reload}>重试</button>
-          </div>
+            <Button variant='outline' type='button' onClick={reload}>重试</Button>
+          </Alert>
         )}
-        <label>
+        <Label>
           <span>手动指定 modelCode（优先使用）</span>
-          <input type='text' value={customCode} placeholder='例如 gpt-4.1-mini' onChange={(event) => {
+          <Input type='text' value={customCode} placeholder='例如 gpt-4.1-mini' onChange={(event) => {
             setCustomCode(event.target.value)
             clearResult()
           }} />
           <small>发送极简流式请求（max_tokens=16），验证地址、密钥与首字延迟。</small>
-        </label>
+        </Label>
       </FieldGroup>
       {result && (
         <FieldGroup title='测试结果'>
-          <div className='af-test-result' role='status'>
+          <Card className='af-test-result' role='status'>
             <div>
-              <span className={`af-badge ${result.success ? 'af-badge-success' : 'af-badge-danger'}`}>
+              <Badge variant='secondary' className={`af-badge ${result.success ? 'af-badge-success' : 'af-badge-danger'}`}>
                 <span className='af-dot' aria-hidden='true' />{result.success ? '连通成功' : '连通失败'}
-              </span>{' '}
+              </Badge>{' '}
               <span className='af-mono'>{result.modelCode}</span>
             </div>
             <div className='af-test-metrics'>
-              <div className='af-test-metric'><span>首字延迟 (TTFT)</span><strong>{result.ttftMs != null ? `${result.ttftMs} ms` : '—'}</strong></div>
-              <div className='af-test-metric'><span>总耗时</span><strong>{result.latencyMs} ms</strong></div>
-              <div className='af-test-metric'><span>Token 用量</span><strong>{result.promptTokens != null ? `${result.promptTokens} / ${result.completionTokens ?? 0}` : '—'}</strong></div>
+              <Card className='af-test-metric'><span>首字延迟 (TTFT)</span><strong>{result.ttftMs != null ? `${result.ttftMs} ms` : '—'}</strong></Card>
+              <Card className='af-test-metric'><span>总耗时</span><strong>{result.latencyMs} ms</strong></Card>
+              <Card className='af-test-metric'><span>Token 用量</span><strong>{result.promptTokens != null ? `${result.promptTokens} / ${result.completionTokens ?? 0}` : '—'}</strong></Card>
             </div>
             {result.success ? (
               <div><div className='af-field-hint'>模型返回摘要</div><div className='af-mono'>{result.replyPreview}</div></div>
             ) : <div className='af-field-error'>错误信息：{result.errorMessage}</div>}
-          </div>
+          </Card>
         </FieldGroup>
       )}
     </DialogFrame>

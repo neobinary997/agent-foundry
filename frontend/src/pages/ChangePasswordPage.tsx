@@ -1,5 +1,10 @@
 import { useState, type FormEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router'
+import { Alert } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { changePassword, logout } from '../api/auth'
 import { useAuth } from '../hooks/use-auth'
 import { safeReturnPath } from '../utils/auth'
@@ -58,7 +63,7 @@ export function ChangePasswordPage() {
 
   return (
     <div className='af-login-page'>
-      <div className='af-login-card'>
+      <Card className='af-login-card'>
         <h1 style={{ fontSize: '1.125rem', fontWeight: 600 }}>{user?.mustChangePassword ? '请先修改密码' : '修改密码'}</h1>
         <p className='af-muted'>新密码至少 {minimumPasswordLength} 个字符。修改成功后需要重新登录。</p>
         <form onSubmit={submit} style={{ display: 'grid', gap: '0.875rem' }}>
@@ -67,19 +72,19 @@ export function ChangePasswordPage() {
             ['新密码', next, setNext, 'new-password'],
             ['确认新密码', confirm, setConfirm, 'new-password'],
           ] as const).map(([label, value, setter, autoComplete]) => (
-            <label key={label} style={{ display: 'grid', gap: '0.375rem' }}>
+            <Label key={label} style={{ display: 'grid', gap: '0.375rem' }}>
               <span>{label}</span>
-              <input type='password' value={value} onChange={(event) => setter(event.target.value)}
+              <Input type='password' value={value} onChange={(event) => setter(event.target.value)}
                 autoComplete={autoComplete} required />
-            </label>
+            </Label>
           ))}
-          {error && <p role='alert'>{error}</p>}
-          <button type='submit' className='su-primary' disabled={busy}>{busy ? '提交中…' : '修改密码并重新登录'}</button>
+          {error && <Alert variant='destructive'>{error}</Alert>}
+          <Button type='submit' disabled={busy}>{busy ? '提交中…' : '修改密码并重新登录'}</Button>
           {user?.mustChangePassword
-            ? <button type='button' disabled={busy} onClick={() => void handleLogout()}>退出登录</button>
-            : <button type='button' onClick={() => navigate(safeReturnPath(location.state?.returnTo), { replace: true })}>取消</button>}
+            ? <Button variant='outline' type='button' disabled={busy} onClick={() => void handleLogout()}>退出登录</Button>
+            : <Button variant='outline' type='button' onClick={() => navigate(safeReturnPath(location.state?.returnTo), { replace: true })}>取消</Button>}
         </form>
-      </div>
+      </Card>
     </div>
   )
 }

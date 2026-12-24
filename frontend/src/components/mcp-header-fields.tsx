@@ -1,5 +1,9 @@
 import { useRef } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
+import { Alert } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Hint } from '@/components/saas-ui/hint'
 import { isSavedHeader, type HeaderError, type HeaderRow } from '../utils/mcp-config'
 
 type Props = {
@@ -39,7 +43,7 @@ export function McpHeaderFields({ rows, error, disabled, onChange }: Props) {
         const label = `第 ${index + 1} 项请求头`
         return (
           <div className='mcp-header-row' key={row.id}>
-            <input
+            <Input
               aria-label={label + '名称'}
               aria-invalid={issue?.field === 'key'}
               aria-describedby={issue?.field === 'key' ? 'mcp-header-error' : undefined}
@@ -51,7 +55,7 @@ export function McpHeaderFields({ rows, error, disabled, onChange }: Props) {
               value={row.key}
               onChange={event => update({ ...row, key: event.target.value })}
             />
-            <input
+            <Input
               type='password'
               aria-label={label + '值'}
               aria-invalid={issue?.field === 'value'}
@@ -61,17 +65,18 @@ export function McpHeaderFields({ rows, error, disabled, onChange }: Props) {
               value={row.value}
               onChange={event => update({ ...row, value: event.target.value })}
             />
-            <button type='button' className='su-icon-button' aria-label={'删除' + label}
-              title='删除请求头' onClick={() => remove(row.id)}>
-              <Trash2 size={15} aria-hidden='true' />
-            </button>
-            {issue && <small id='mcp-header-error' role='alert'>{issue.message}</small>}
+            <Hint text='删除请求头'>
+              <Button variant='ghost' size='icon' type='button' aria-label={'删除' + label} onClick={() => remove(row.id)}>
+                <Trash2 size={15} aria-hidden='true' />
+              </Button>
+            </Hint>
+            {issue && <Alert id='mcp-header-error' className='col-span-full' variant='destructive'>{issue.message}</Alert>}
           </div>
         )
       })}
-      <button type='button' ref={addButton} className='af-link-btn' onClick={add}>
+      <Button variant='link' type='button' ref={addButton} className='af-link-btn' onClick={add}>
         <Plus size={15} aria-hidden='true' />添加请求头
-      </button>
+      </Button>
     </fieldset>
   )
 }

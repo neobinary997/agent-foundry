@@ -1,3 +1,5 @@
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { Select } from '../components/saas-ui/select'
 import { FormDialog, FieldGroup, SwitchField } from '../components/saas-ui/form-dialog'
 import { useEditor } from '../hooks/use-editor'
@@ -73,33 +75,33 @@ export function ModelDialog({ editor, providers }: {
     <FormDialog {...editor.dialog} title={editing ? '编辑模型 · ' + editing.displayName : '新增模型 · ' + provider?.name}
       labels={{ cancel: '取消', save: editing ? '保存修改' : '创建模型', saving: '保存中...' }} onSave={save}>
       <FieldGroup title='模型信息'>
-        {editing && <label><span>所属厂商 *</span>
+        {editing && <Label><span>所属厂商 *</span>
           <Select required value={draft.providerId} placeholder='请选择厂商'
             onValueChange={(providerId) => setDraft({ ...draft, providerId })}
             options={providers.map((p) => ({
               value: String(p.id), label: p.name + ' (' + p.protocol + ')' + (p.enabled ? '' : ' [已停用]'),
             }))} />
-        </label>}
+        </Label>}
         <div className='su-field-pair'>
-          <label><span>模型标识 *</span>
-            <input required maxLength={128} placeholder='例如 deepseek-chat' value={draft.modelCode}
+          <Label><span>模型标识 *</span>
+            <Input required maxLength={128} placeholder='例如 deepseek-chat' value={draft.modelCode}
               onChange={(event) => setDraft({ ...draft, modelCode: event.target.value })} />
             <small className='af-muted'>同一厂商下不可重复</small>
-          </label>
-          <label><span>展示名称 *</span>
-            <input required maxLength={128} placeholder='例如 DeepSeek-V3' value={draft.displayName}
+          </Label>
+          <Label><span>展示名称 *</span>
+            <Input required maxLength={128} placeholder='例如 DeepSeek-V3' value={draft.displayName}
               onChange={(event) => setDraft({ ...draft, displayName: event.target.value })} />
-          </label>
+          </Label>
         </div>
         <div className='su-field-pair'>
-          <label><span>上下文窗口 (Tokens) *</span>
-            <input required type='number' min={1024} step={1} value={draft.contextWindow}
+          <Label><span>上下文窗口 (Tokens) *</span>
+            <Input required type='number' min={1024} step={1} value={draft.contextWindow}
               onChange={(event) => setDraft({ ...draft, contextWindow: event.target.value })} />
-          </label>
-          <label><span>默认最大输出 Token（可选）</span>
-            <input type='number' min={1} step={1} placeholder='留空跟随厂商默认' value={draft.maxOutputTokens}
+          </Label>
+          <Label><span>默认最大输出 Token（可选）</span>
+            <Input type='number' min={1} step={1} placeholder='留空跟随厂商默认' value={draft.maxOutputTokens}
               onChange={(event) => setDraft({ ...draft, maxOutputTokens: event.target.value })} />
-          </label>
+          </Label>
         </div>
       </FieldGroup>
       <FieldGroup title='模型能力'>

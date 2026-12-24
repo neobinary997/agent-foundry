@@ -1,5 +1,9 @@
 import { useRef } from 'react'
 import { Braces, FileUp } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
 import type { HeaderError, McpDraft } from '../utils/mcp-config'
 
 const example = `{
@@ -42,17 +46,17 @@ export function McpConfigEditor({ draft, headerError, onChange, onFileError, onR
   return (
     <section className='su-field-group mcp-config'>
       <div className='mcp-config-heading'>
-        <h3><Braces size={16} aria-hidden='true' /><label htmlFor='mcp-config'>JSON 配置</label></h3>
+        <h3><Braces size={16} aria-hidden='true' /><Label htmlFor='mcp-config'>JSON 配置</Label></h3>
         {draft.configError && (
-          <button type='button' className='af-link-btn' onClick={onRestore}>用表单恢复</button>
+          <Button variant='link' type='button' className='af-link-btn' onClick={onRestore}>用表单恢复</Button>
         )}
-        <input hidden type='file' accept='.json,application/json' ref={fileInput}
+        <Input hidden type='file' accept='.json,application/json' ref={fileInput}
           onChange={(event) => void importFile(event.currentTarget)} />
-        <button type='button' className='af-link-btn' onClick={() => fileInput.current?.click()}>
+        <Button variant='link' type='button' className='af-link-btn' onClick={() => fileInput.current?.click()}>
           <FileUp size={14} aria-hidden='true' />导入文件
-        </button>
+        </Button>
       </div>
-      <textarea
+      <Textarea
         id='mcp-config'
         className='af-mono'
         rows={Math.max(5, draft.configJson.split('\n', 10).length)}

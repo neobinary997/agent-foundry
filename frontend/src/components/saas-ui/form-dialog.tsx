@@ -1,6 +1,14 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { useBlocker } from 'react-router'
+import { Alert } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import {
+  Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog'
+import { Switch } from '@/components/ui/switch'
 import { ConfirmDialog } from './confirm-dialog'
 
 type DialogProps = {
@@ -17,47 +25,39 @@ type DialogProps = {
   children: ReactNode
 }
 
-export function DialogFrame({
-  open, title, description, saving, saveDisabled, labels, error, onClose, onSave, children, size = 'medium',
-}: DialogProps) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  const id = useId()
-  useLayoutEffect(() => {
-    const node = dialog.current
-    if (!node || !open) return
-    const trigger = document.activeElement
-    node.showModal()
-    node.querySelector<HTMLElement>('fieldset :is(input:not([type=hidden], [aria-hidden]), .su-select, textarea):enabled')
-      ?.focus({ preventScroll: true })
-    return () => {
-      node.close()
-      // The confirmation and the dialog can close in the same render.
-      queueMicrotask(() => {
-        const focus = document.activeElement
-        if (trigger instanceof HTMLElement && (focus === document.body || focus?.closest('dialog:not([open])'))) {
-          trigger.focus({ preventScroll: true })
-        }
-      })
-    }
-  }, [open])
+export function ModalHeader({ title, description, busy, closeLabel = '关闭' }: {
+  title: ReactNode
+  description?: ReactNode
+  busy?: boolean
+  closeLabel?: string
+}) {
+  return (
+    <DialogHeader className='su-modal-header flex-row text-left'>
+      <div>
+        <DialogTitle>{title}</DialogTitle>
+        {description && <DialogDescription>{description}</DialogDescription>}
+      </div>
+      <DialogClose disabled={busy} render={<Button variant='ghost' size='icon' aria-label={closeLabel} />}>
+        <X aria-hidden='true' />
+      </DialogClose>
+    </DialogHeader>
+  )
+}
 
+export function DialogFrame({
+  open, title, description, saving, saveDisabled, labels, error, onClose, onSave, children, size = 'medium', confirmation,
+}: DialogProps & { confirmation?: ReactNode }) {
+  const dialog = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (error) dialog.current?.querySelector<HTMLElement>('[role=alert]')?.focus()
   }, [error])
 
   return (
-    <dialog
-      ref={dialog}
-      className='su-dialog su-modal'
-      data-size={size}
-      closedby={saving ? 'none' : 'any'}
-      aria-labelledby={id}
-      onCancel={(event) => {
-        event.preventDefault()
-        if (!saving) onClose()
-      }}
-    >
-      {open && (
+    <Dialog open={open} onOpenChange={(next) => { if (!next && !saving) onClose() }}>
+      <DialogContent ref={dialog} className='su-modal' data-size={size} showCloseButton={false}
+        initialFocus={() => dialog.current?.querySelector<HTMLElement>(
+          'fieldset :is(input:not([type=hidden], [aria-hidden]), [role=combobox], textarea):enabled'
+        ) ?? true}>
         <form
           className='su-modal-form'
           aria-busy={saving}
@@ -65,33 +65,22 @@ export function DialogFrame({
             event.preventDefault()
             if (!saving && !saveDisabled) onSave()
           }}
-          onInvalidCapture={(event) => {
-            const group = (event.target as HTMLElement).closest('details')
-            if (group) group.open = true
-          }}
         >
-          <header className='su-modal-header'>
-            <div>
-              <h2 id={id}>{title}</h2>
-              {description && <p>{description}</p>}
-            </div>
-            <button type='button' className='su-icon-button' aria-label='关闭' disabled={saving} onClick={onClose}>
-              <X size={18} aria-hidden='true' />
-            </button>
-          </header>
+          <ModalHeader title={title} description={description} busy={saving} />
           <div className='su-scroll su-modal-body'>
-            {error && <div className='af-alert-box' role='alert' tabIndex={-1}>{error}</div>}
-            <fieldset disabled={saving} className='su-modal-fields'>{children}</fieldset>
+            {error && <Alert variant='destructive' className='af-alert-box' tabIndex={-1}>{error}</Alert>}
+            <fieldset disabled={saving} inert={saving} className='su-modal-fields'>{children}</fieldset>
           </div>
-          <footer className='su-footer su-modal-footer'>
-            <button type='button' disabled={saving} onClick={onClose}>{labels.cancel}</button>
-            {labels.save && <button type='submit' className='su-primary' disabled={saving || saveDisabled}>
+          <DialogFooter className='su-footer su-modal-footer m-0 flex-row'>
+            <DialogClose disabled={saving} render={<Button type='button' variant='outline' />}>{labels.cancel}</DialogClose>
+            {labels.save && <Button type='submit' disabled={saving || saveDisabled}>
               {saving ? labels.saving : labels.save}
-            </button>}
-          </footer>
+            </Button>}
+          </DialogFooter>
         </form>
-      )}
-    </dialog>
+      </DialogContent>
+      {confirmation}
+    </Dialog>
   )
 }
 
@@ -133,8 +122,7 @@ export function FormDialog({ dirty = false, ...props }: DialogProps & { dirty?: 
   }
 
   return (
-    <>
-      <DialogFrame {...props} onClose={requestClose} />
+    <DialogFrame {...props} onClose={requestClose} confirmation={
       <ConfirmDialog
         open={open && !saving && (confirmClose || blocker.state === 'blocked')}
         title='放弃修改？'
@@ -144,7 +132,7 @@ export function FormDialog({ dirty = false, ...props }: DialogProps & { dirty?: 
         onConfirm={discard}
         onCancel={cancelConfirm}
       />
-    </>
+    } />
   )
 }
 
@@ -154,13 +142,19 @@ export function FieldGroup({ title, summary, children, paired }: {
   summary?: ReactNode
   children: ReactNode
 }) {
+  const [expanded, setExpanded] = useState(false)
   const fields = <div className={'su-group-fields' + (paired ? ' su-field-pair' : '')}>{children}</div>
   if (summary != null) {
     return (
-      <details className='su-field-group su-field-details'>
-        <summary><span>{title}<small>{summary}</small></span></summary>
-        {fields}
-      </details>
+      <Collapsible className='su-field-group su-field-details' open={expanded} onOpenChange={setExpanded}>
+        <CollapsibleTrigger><span>{title}<small>{summary}</small></span></CollapsibleTrigger>
+        {/* 保留折叠字段的原生校验，在浏览器定位无效字段前展开。 */}
+        <CollapsibleContent keepMounted onInvalidCapture={() => {
+          if (!expanded) flushSync(() => setExpanded(true))
+        }}>
+          {fields}
+        </CollapsibleContent>
+      </Collapsible>
     )
   }
   return (
@@ -184,10 +178,8 @@ export function SwitchField({ label, hint, checked, onChange }: {
         <span>{label}</span>
         {hint && <small id={hintId}>{hint}</small>}
       </div>
-      <button type='button' role='switch' aria-label={label} aria-describedby={hint ? hintId : undefined}
-        aria-checked={checked} onClick={() => onChange(!checked)}>
-        <span />
-      </button>
+      <Switch aria-label={label} aria-describedby={hint ? hintId : undefined}
+        checked={checked} onCheckedChange={onChange} />
     </div>
   )
 }

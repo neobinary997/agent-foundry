@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router'
-import { ChevronLeft, ChevronRight, CircleCheck, CircleMinus, CircleX, Clock3, Hourglass, Loader, RefreshCw, TimerOff, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, CircleCheck, CircleMinus, CircleX, Clock3, Hourglass, Loader, RefreshCw, TimerOff } from 'lucide-react'
+import { Alert } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
+import { Empty, EmptyDescription } from '@/components/ui/empty'
+import { Label } from '@/components/ui/label'
+import { Pagination } from '@/components/ui/pagination'
 import { listInbox, processInbox, type ChannelView, type InboxPage, type InboxStatus, type PendingAction } from '../api/channels'
+import { ModalHeader } from './saas-ui/form-dialog'
 import { Select } from './saas-ui/select'
 import { ConfirmDialog } from './saas-ui/confirm-dialog'
 
@@ -17,9 +26,9 @@ const statuses = {
 
 function InboxStatusBadge({ status }: { status: InboxStatus }) {
   const badge = statuses[status]
-  if (!badge) return <span className='af-badge'>{status}</span>
+  if (!badge) return <Badge variant='secondary' className='af-badge'>{status}</Badge>
   const Icon = badge.icon
-  return <span className={`af-badge ${badge.tone}`}><Icon size={13} aria-hidden='true' />{badge.label}</span>
+  return <Badge variant='secondary' className={`af-badge ${badge.tone}`}><Icon size={13} aria-hidden='true' />{badge.label}</Badge>
 }
 
 function senderLabel(name: string | null, id: string) {
@@ -36,7 +45,6 @@ function formatTime(value: string | null) {
 }
 
 export function ChannelInbox({ channel, onClose, onChanged }: { channel: ChannelView; onClose: () => void; onChanged: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null)
   const silentRefresh = useRef(false)
   const location = useLocation()
   const [params, setParams] = useSearchParams()
@@ -65,11 +73,6 @@ export function ChannelInbox({ channel, onClose, onChanged }: { channel: Channel
   const [action, setAction] = useState<PendingAction | null>(null)
   const [busy, setBusy] = useState(false)
 
-  useEffect(() => {
-    const node = dialog.current
-    node?.showModal()
-    return () => node?.close()
-  }, [])
   useEffect(() => {
     const controller = new AbortController()
     const silent = silentRefresh.current
@@ -126,68 +129,70 @@ export function ChannelInbox({ channel, onClose, onChanged }: { channel: Channel
     }
   }
   const pages = Math.max(1, Math.ceil((result?.total ?? 0) / size))
-  return <>
-    <dialog ref={dialog} className='su-dialog su-modal channel-inbox' data-size='large' closedby={busy ? 'none' : 'any'} aria-label={'渠道收件箱 · ' + channel.name}
-      onCancel={(e) => { e.preventDefault(); if (!busy && !action) onClose() }}>
-      <div className='su-modal-form'>
-        <header className='su-modal-header'><div><h2>渠道收件箱 · {channel.name}</h2><p>查看入站消息及处理状态</p></div>
-          <button type='button' className='su-icon-button' aria-label='关闭' disabled={busy} onClick={onClose}><X size={18} /></button>
-        </header>
-        <div className='su-scroll su-modal-body channel-inbox-body'>
-          <div className='channel-inbox-toolbar'>
-            <label>状态 <Select value={status} onValueChange={(value) => { setStatus(value); setResult(null) }}
-              options={[
-                { value: '', label: '全部状态' },
-                ...Object.entries(statuses).map(([value, { label }]) => ({ value, label })),
-              ]} /></label>
-            <button type='button' className='su-icon-button' aria-label='刷新收件箱' disabled={loading} onClick={() => setRevision((v) => v + 1)}><RefreshCw size={15} /></button>
+  return (
+    <Dialog open onOpenChange={(next) => { if (!next && !busy && !action) onClose() }}>
+      <DialogContent className='su-modal channel-inbox' data-size='large' showCloseButton={false}>
+        <div className='su-modal-form'>
+          <ModalHeader title={'渠道收件箱 · ' + channel.name} description='查看入站消息及处理状态' busy={busy} />
+          <div className='su-scroll su-modal-body channel-inbox-body'>
+            <div className='channel-inbox-toolbar'>
+              <Label>状态 <Select value={status} onValueChange={(value) => { setStatus(value); setResult(null) }}
+                options={[
+                  { value: '', label: '全部状态' },
+                  ...Object.entries(statuses).map(([value, { label }]) => ({ value, label })),
+                ]} /></Label>
+              <Button variant='ghost' size='icon' aria-label='刷新收件箱' disabled={loading} onClick={() => setRevision((v) => v + 1)}><RefreshCw size={15} /></Button>
+            </div>
+            {notice && <p role='status'>{notice}</p>}
+            {error && <Alert className='af-alert-box' variant='destructive'>{error}<Button variant='outline' onClick={() => setRevision((v) => v + 1)}>刷新</Button></Alert>}
+            <div aria-busy={loading}>
+              {loading && !result ? <p role='status'>正在加载收件箱…</p> : !result?.items.length ? <Empty><EmptyDescription>暂无匹配的消息</EmptyDescription></Empty> :
+                <ul className='channel-inbox-items'>{result.items.map((item) => <li key={item.id}>
+                  <div className='channel-inbox-heading'>
+                    <strong>{senderLabel(item.senderName, item.senderId)}</strong>
+                    <InboxStatusBadge status={item.status} />
+                  </div>
+                  <p className='channel-inbox-content'>{item.content}</p>
+                  <small className='af-muted'>{formatTime(item.receivedAt)} · {item.chatType === 'DM' ? '私聊' : item.chatType === 'GROUP' ? '群聊' : item.chatType}</small>
+                  {item.statusReason && <p className='channel-inbox-reason'><strong>处理说明</strong> {item.statusReason}</p>}
+                  {item.runId !== null && <div><Link className={buttonVariants({ variant: 'link', className: 'px-0' })} to={`/runs?runId=${item.runId}&channelId=${channel.id}&fromInbox=${channel.id}`} state={{ returnTo: location.pathname + location.search }}>查看运行 #{item.runId}</Link></div>}
+                  <Collapsible>
+                    <CollapsibleTrigger>消息详情</CollapsibleTrigger>
+                    <CollapsibleContent><dl>
+                      <div><dt>消息 ID</dt><dd>{item.externalMessageId}</dd></div>
+                      <div><dt>入站会话键</dt><dd>{item.sessionKey}</dd></div>
+                      <div><dt>执行会话键</dt><dd>{item.executionSessionKey ??
+                        (item.status === 'PENDING_AGENT' ? '待分派' : item.status === 'QUEUED' ? '等待执行' : '—')}</dd></div>
+                      <div><dt>会话 ID</dt><dd>{item.externalChatId}</dd></div>
+                      <div><dt>发送者 ID</dt><dd>{item.senderId}</dd></div>
+                      <div><dt>处理 Agent</dt><dd>{item.boundAgentId == null ? '—' : `Agent #${item.boundAgentId}`}</dd></div>
+                      <div><dt>运行 ID</dt><dd>{item.runId ?? '—'}</dd></div>
+                      <div><dt>处理时间</dt><dd>{formatTime(item.processedAt)}</dd></div>
+                    </dl></CollapsibleContent>
+                  </Collapsible>
+                </li>)}</ul>}
+            </div>
+            <Pagination className='su-pagination flex-wrap justify-start' aria-label='收件箱分页'>
+              <span>共 {result?.total ?? 0} 条</span>
+              <Select aria-label='每页消息数' value={String(size)}
+                onValueChange={(value) => { setSize(Number(value)); setResult(null) }}
+                options={[10, 20, 50, 100].map((n) => ({ value: String(n), label: '每页 ' + n + ' 条' }))} />
+              <Button variant='ghost' size='icon' aria-label='上一页' disabled={page <= 1 || loading} onClick={() => { setPage(page - 1); setResult(null) }}><ChevronLeft size={16} /></Button>
+              <span aria-live='polite' className='su-page-index'>{page} / {pages}</span>
+              <Button variant='ghost' size='icon' aria-label='下一页' disabled={page >= pages || loading} onClick={() => { setPage(page + 1); setResult(null) }}><ChevronRight size={16} /></Button>
+            </Pagination>
           </div>
-          {notice && <p role='status'>{notice}</p>}
-          {error && <div className='af-alert-box' role='alert'>{error}<button type='button' onClick={() => setRevision((v) => v + 1)}>刷新</button></div>}
-          <div aria-busy={loading}>
-            {loading && !result ? <p role='status'>正在加载收件箱…</p> : !result?.items.length ? <p className='af-muted'>暂无匹配的消息</p> :
-              <ul className='channel-inbox-items'>{result.items.map((item) => <li key={item.id}>
-                <div className='channel-inbox-heading'>
-                  <strong>{senderLabel(item.senderName, item.senderId)}</strong>
-                  <InboxStatusBadge status={item.status} />
-                </div>
-                <p className='channel-inbox-content'>{item.content}</p>
-                <small className='af-muted'>{formatTime(item.receivedAt)} · {item.chatType === 'DM' ? '私聊' : item.chatType === 'GROUP' ? '群聊' : item.chatType}</small>
-                {item.statusReason && <p className='channel-inbox-reason'><strong>处理说明</strong> {item.statusReason}</p>}
-                {item.runId !== null && <div><Link className='af-link-btn' to={`/runs?runId=${item.runId}&channelId=${channel.id}&fromInbox=${channel.id}`} state={{ returnTo: location.pathname + location.search }}>查看运行 #{item.runId}</Link></div>}
-                <details><summary>消息详情</summary><dl>
-                  <div><dt>消息 ID</dt><dd>{item.externalMessageId}</dd></div>
-                  <div><dt>入站会话键</dt><dd>{item.sessionKey}</dd></div>
-                  <div><dt>执行会话键</dt><dd>{item.executionSessionKey ??
-                    (item.status === 'PENDING_AGENT' ? '待分派' : item.status === 'QUEUED' ? '等待执行' : '—')}</dd></div>
-                  <div><dt>会话 ID</dt><dd>{item.externalChatId}</dd></div>
-                  <div><dt>发送者 ID</dt><dd>{item.senderId}</dd></div>
-                  <div><dt>处理 Agent</dt><dd>{item.boundAgentId == null ? '—' : `Agent #${item.boundAgentId}`}</dd></div>
-                  <div><dt>运行 ID</dt><dd>{item.runId ?? '—'}</dd></div>
-                  <div><dt>处理时间</dt><dd>{formatTime(item.processedAt)}</dd></div>
-                </dl></details>
-              </li>)}</ul>}
-          </div>
-          <nav className='su-pagination' aria-label='收件箱分页'>
-            <span>共 {result?.total ?? 0} 条</span>
-            <Select aria-label='每页消息数' value={String(size)}
-              onValueChange={(value) => { setSize(Number(value)); setResult(null) }}
-              options={[10, 20, 50, 100].map((n) => ({ value: String(n), label: '每页 ' + n + ' 条' }))} />
-            <button type='button' className='su-icon-button' aria-label='上一页' disabled={page <= 1 || loading} onClick={() => { setPage(page - 1); setResult(null) }}><ChevronLeft size={16} /></button>
-            <span>{page} / {pages}</span>
-            <button type='button' className='su-icon-button' aria-label='下一页' disabled={page >= pages || loading} onClick={() => { setPage(page + 1); setResult(null) }}><ChevronRight size={16} /></button>
-          </nav>
+          <DialogFooter className='su-footer su-modal-footer m-0 flex-row'>
+            <Button variant='outline' disabled={busy} onClick={() => setAction('REPLAY')}>补处理待办</Button>
+            <Button variant='outline' disabled={busy} onClick={() => setAction('IGNORE')}>忽略待办</Button>
+            <Button variant='outline' onClick={onClose} disabled={busy}>关闭</Button>
+          </DialogFooter>
         </div>
-        <footer className='su-footer su-modal-footer'>
-          <button type='button' disabled={busy} onClick={() => setAction('REPLAY')}>补处理待办</button>
-          <button type='button' disabled={busy} onClick={() => setAction('IGNORE')}>忽略待办</button>
-          <button type='button' onClick={onClose} disabled={busy}>关闭</button>
-        </footer>
-      </div>
-    </dialog>
-    <ConfirmDialog open={action !== null} title={action === 'REPLAY' ? '补处理待办消息？' : '忽略待办消息？'}
-      description={action === 'REPLAY' ? '将向当前渠道绑定的可用 Agent 投递待处理消息，超过 24 小时的消息将过期。' : '将忽略当前渠道的待处理消息，此操作无法恢复。'}
-      confirmLabel={action === 'REPLAY' ? '确认补处理' : '确认忽略'} danger={action === 'IGNORE'} busy={busy}
-      onConfirm={() => void perform()} onCancel={() => setAction(null)} />
-  </>
+      </DialogContent>
+      <ConfirmDialog open={action !== null} title={action === 'REPLAY' ? '补处理待办消息？' : '忽略待办消息？'}
+        description={action === 'REPLAY' ? '将向当前渠道绑定的可用 Agent 投递待处理消息，超过 24 小时的消息将过期。' : '将忽略当前渠道的待处理消息，此操作无法恢复。'}
+        confirmLabel={action === 'REPLAY' ? '确认补处理' : '确认忽略'} danger={action === 'IGNORE'} busy={busy}
+        onConfirm={() => void perform()} onCancel={() => setAction(null)} />
+    </Dialog>
+  )
 }

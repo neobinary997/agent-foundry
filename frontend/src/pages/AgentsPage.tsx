@@ -1,8 +1,16 @@
 import { useCallback } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Wrench } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+import { Toggle } from '@/components/ui/toggle'
+import { Hint } from '@/components/saas-ui/hint'
 import { Identity, ManagementList } from '../components/management-list'
-import { Checkbox } from '../components/saas-ui/checkbox'
 import { Select } from '../components/saas-ui/select'
 import { FieldGroup, FormDialog, SwitchField } from '../components/saas-ui/form-dialog'
 import { useCollection } from '../hooks/use-collection'
@@ -210,13 +218,13 @@ export function AgentsPage() {
       setNotice={editor.setNotice}
       deleteHint='此操作不可恢复，确认删除该 Agent 配置吗？'
       extraAction={(item) => (
-        <button
+        <Button variant='link'
           type='button'
           className='af-link-btn'
           onClick={() => navigate(`/playground?agentId=${item.id}`)}
         >
           调试
-        </button>
+        </Button>
       )}
       columns={[
         { id: 'name', label: 'Agent 名称', mobile: 'title', cell: (item) => <Identity name={item.name} detail={item.description} /> },
@@ -225,11 +233,13 @@ export function AgentsPage() {
           label: '绑定模型',
           width: '22%',
           cell: (item) => <div>
-            <div className='af-truncate' title={`${item.providerName ?? ''} / ${item.modelDisplayName ?? item.modelId ?? '-'}`}>
-              {item.providerName ? `${item.providerName} / ` : ''}{item.modelDisplayName ?? `#${item.modelId ?? '-'}`}
-            </div>
-            {item.modelCode && <div className='af-mono af-muted af-truncate' title={item.modelCode}>{item.modelCode}</div>}
-            {!item.modelAvailable && <span className='af-badge af-badge-warning'>模型或厂商已停用</span>}
+            <Hint text={`${item.providerName ?? ''} / ${item.modelDisplayName ?? item.modelId ?? '-'}`}>
+              <div className='af-truncate'>
+                {item.providerName ? `${item.providerName} / ` : ''}{item.modelDisplayName ?? `#${item.modelId ?? '-'}`}
+              </div>
+            </Hint>
+            {item.modelCode && <Hint text={item.modelCode}><div className='af-mono af-muted af-truncate'>{item.modelCode}</div></Hint>}
+            {!item.modelAvailable && <Badge variant='secondary' className='af-badge af-badge-warning'>模型或厂商已停用</Badge>}
           </div>,
         },
         {
@@ -244,14 +254,14 @@ export function AgentsPage() {
             return (
               <div className='af-capabilities'>
                 {bindings.map((b) => (
-                  <span
-                    key={b.mcpServerId}
-                    className={`af-badge ${b.mcpServerEnabled ? '' : 'af-badge-warning'}`}
-                    title={b.allowedTools ? `仅允许 ${b.allowedTools.length} 个工具` : '允许全部工具'}
-                  >
-                    <Wrench size={11} aria-hidden='true' />
-                    {b.mcpServerName ?? `#${b.mcpServerId}`}
-                  </span>
+                  <Hint key={b.mcpServerId} text={b.allowedTools ? `仅允许 ${b.allowedTools.length} 个工具` : '允许全部工具'}>
+                    <Badge variant='secondary'
+                      className={`af-badge ${b.mcpServerEnabled ? '' : 'af-badge-warning'}`}
+                    >
+                      <Wrench size={11} aria-hidden='true' />
+                      {b.mcpServerName ?? `#${b.mcpServerId}`}
+                    </Badge>
+                  </Hint>
                 ))}
               </div>
             )
@@ -273,10 +283,10 @@ export function AgentsPage() {
       labels={{ cancel: '取消', save: editing ? '保存修改' : '创建 Agent', saving: '保存中...' }}
       onSave={handleSave}
     >
-      <FieldGroup paired title={<>基本信息<span className='af-badge'>{draft.runtimeType}</span></>}>
-        <label>
+      <FieldGroup paired title={<>基本信息<Badge variant='secondary' className='af-badge'>{draft.runtimeType}</Badge></>}>
+        <Label>
           <span>Agent 名称 *</span>
-          <input
+          <Input
             type='text'
             required
             maxLength={64}
@@ -284,22 +294,22 @@ export function AgentsPage() {
             value={draft.name}
             onChange={(event) => setDraft({ ...draft, name: event.target.value })}
           />
-        </label>
+        </Label>
 
-        <label>
+        <Label>
           <span>职责说明 <small>选填</small></span>
-          <input
+          <Input
             type='text'
             maxLength={255}
             placeholder='谁会在什么场景下使用它'
             value={draft.description}
             onChange={(event) => setDraft({ ...draft, description: event.target.value })}
           />
-        </label>
+        </Label>
       </FieldGroup>
 
       <FieldGroup title='模型与提示词'>
-        <label>
+        <Label>
           <span>绑定模型 * {boundModel && <small className='af-mono'>{boundModel.modelCode}</small>}</span>
           <Select required value={draft.modelId} placeholder='请选择模型'
             onValueChange={(modelId) => setDraft({ ...draft, modelId })}
@@ -310,20 +320,20 @@ export function AgentsPage() {
                 + (!m.enabled || !m.providerEnabled ? ' [已停用]' : ''),
             }))} />
           {boundModel && (!boundModel.enabled || !boundModel.providerEnabled) && (
-            <small className='af-badge af-badge-warning'>所选模型或厂商已停用</small>
+            <Badge variant='secondary' className='af-badge af-badge-warning'>所选模型或厂商已停用</Badge>
           )}
-        </label>
+        </Label>
 
-        <label>
+        <Label>
           <span>系统提示词 *</span>
-          <textarea
+          <Textarea
             rows={4}
             required
             placeholder='定义 Agent 角色、回答风格与业务约束...'
             value={draft.systemPrompt}
             onChange={(event) => setDraft({ ...draft, systemPrompt: event.target.value })}
           />
-        </label>
+        </Label>
       </FieldGroup>
 
       <FieldGroup
@@ -342,16 +352,16 @@ export function AgentsPage() {
               const allToolNames = server.cachedTools.map((t) => t.name)
               const activeToolNames = binding?.allowedTools ?? allToolNames
               return (
-                <div key={server.id} className='af-binding-card'>
+                <Card key={server.id} className='af-binding-card'>
                   <div className='af-binding-head'>
-                    <label>
+                    <Label>
                       <Checkbox
                         checked={selected}
-                        onChange={() => toggleMcpServer(server.id)}
+                        onCheckedChange={() => toggleMcpServer(server.id)}
                       />
                       <span style={{ fontWeight: 500 }}>{server.name}</span>
-                      {!server.enabled && <span className='af-badge af-badge-warning'>已停用</span>}
-                    </label>
+                      {!server.enabled && <Badge variant='secondary' className='af-badge af-badge-warning'>已停用</Badge>}
+                    </Label>
                     <span className='af-muted'>{server.toolsCount} 个工具</span>
                   </div>
                   {selected && allToolNames.length > 0 && (
@@ -359,15 +369,15 @@ export function AgentsPage() {
                       {allToolNames.map((toolName) => {
                         const checked = activeToolNames.includes(toolName)
                         return (
-                          <button
+                          <Toggle
                             key={toolName}
                             type='button'
-                            aria-pressed={checked}
-                            className={`af-tool-chip ${checked ? 'is-selected' : ''}`}
-                            onClick={() => toggleAllowedTool(server.id, toolName, allToolNames)}
+                            pressed={checked}
+                            className='af-tool-chip'
+                            onPressedChange={() => toggleAllowedTool(server.id, toolName, allToolNames)}
                           >
                             {toolName}
-                          </button>
+                          </Toggle>
                         )
                       })}
                     </div>
@@ -375,7 +385,7 @@ export function AgentsPage() {
                   {selected && allToolNames.length === 0 && (
                     <small>该 MCP 尚未同步工具，请先在 MCP 工具服务页执行同步。</small>
                   )}
-                </div>
+                </Card>
               )
             })}
           </div>
@@ -383,9 +393,9 @@ export function AgentsPage() {
       </FieldGroup>
 
       <FieldGroup paired title='生成参数' summary={!draft.temperature && !draft.maxTokens ? '使用模型默认值' : `温度 ${draft.temperature || '模型默认'} · Token ${draft.maxTokens || '模型默认'}`}>
-        <label>
+        <Label>
           <span>采样温度（0 ~ 2，可选）</span>
-          <input
+          <Input
             type='number'
             min={0}
             max={2}
@@ -394,24 +404,24 @@ export function AgentsPage() {
             value={draft.temperature}
             onChange={(event) => setDraft({ ...draft, temperature: event.target.value })}
           />
-        </label>
+        </Label>
 
-        <label>
+        <Label>
           <span>最大输出 Token（可选）</span>
-          <input
+          <Input
             type='number'
             min={1}
             placeholder='留空跟随模型默认'
             value={draft.maxTokens}
             onChange={(event) => setDraft({ ...draft, maxTokens: event.target.value })}
           />
-        </label>
+        </Label>
       </FieldGroup>
 
       <FieldGroup paired title='运行限制' summary={`最多 ${draft.maxSteps} 步 · 超时 ${draft.runTimeoutSeconds} 秒`}>
-        <label>
+        <Label>
           <span>最大循环步数 (1 ~ 30) *</span>
-          <input
+          <Input
             type='number'
             min={1}
             max={30}
@@ -419,11 +429,11 @@ export function AgentsPage() {
             value={draft.maxSteps}
             onChange={(event) => setDraft({ ...draft, maxSteps: event.target.value })}
           />
-        </label>
+        </Label>
 
-        <label>
+        <Label>
           <span>单次任务总超时（秒） *</span>
-          <input
+          <Input
             type='number'
             min={10}
             max={3600}
@@ -431,11 +441,11 @@ export function AgentsPage() {
             value={draft.runTimeoutSeconds}
             onChange={(event) => setDraft({ ...draft, runTimeoutSeconds: event.target.value })}
           />
-        </label>
+        </Label>
 
-        <label>
+        <Label>
           <span>工具返回值截断字符数 *</span>
-          <input
+          <Input
             type='number'
             min={500}
             max={200000}
@@ -444,11 +454,11 @@ export function AgentsPage() {
             value={draft.toolResultMaxChars}
             onChange={(event) => setDraft({ ...draft, toolResultMaxChars: event.target.value })}
           />
-        </label>
+        </Label>
 
-        <label>
+        <Label>
           <span>历史消息窗口条数 *</span>
-          <input
+          <Input
             type='number'
             min={1}
             max={200}
@@ -456,7 +466,7 @@ export function AgentsPage() {
             value={draft.historyWindowSize}
             onChange={(event) => setDraft({ ...draft, historyWindowSize: event.target.value })}
           />
-        </label>
+        </Label>
       </FieldGroup>
 
       <SwitchField

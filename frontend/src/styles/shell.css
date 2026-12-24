@@ -42,11 +42,6 @@
   margin-inline-start: auto;
   min-width: 0;
 }
-.su-header-divider {
-  width: 1px;
-  height: 1.125rem;
-  background: var(--border);
-}
 .su-account-trigger {
   display: inline-flex;
   align-items: center;
@@ -73,21 +68,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.su-account-popover {
-  position: fixed;
-  inset: var(--su-header) 0 auto auto;
-  margin: 0 0.875rem 0 0;
-  padding: 0.25rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--popover);
-  color: var(--foreground);
-  box-shadow: 0 4px 16px #0002;
-}
-.su-account-popover button {
-  border: 0;
-  background: transparent;
 }
 .su-nav {
   min-height: 0;
@@ -135,32 +115,6 @@
 .su-shell[data-rail='true'] .su-nav-label {
   display: none;
 }
-.su-shell[data-rail='true'] .su-nav a[data-tooltip]:is(:hover, :focus-visible)::after,
-.su-nav-toggle[data-tooltip]:is(:hover, :focus-visible)::after,
-.su-header-tools [data-tooltip]:is(:hover, :focus-visible)::after {
-  content: attr(data-tooltip);
-  position: absolute;
-  z-index: 5;
-  top: 100%;
-  left: 0;
-  padding: 0.3rem 0.5rem;
-  border-radius: 0.375rem;
-  background: var(--foreground);
-  color: var(--background);
-  font-size: 0.75rem;
-  font-weight: 500;
-  white-space: nowrap;
-  pointer-events: none;
-}
-.su-shell[data-rail='true'] .su-nav a[data-tooltip]:is(:hover, :focus-visible)::after {
-  top: 50%;
-  left: 100%;
-  transform: translateY(-50%);
-}
-.su-nav-toggle,
-.su-header-tools .su-icon-button {
-  position: relative;
-}
 .su-main {
   min-width: 0;
   min-height: 0;
@@ -189,7 +143,6 @@
 }
 .su-dialog.su-mobile { width: 23rem; padding-bottom: 0.5rem; }
 .su-mobile .su-nav a { min-height: 2.75rem; }
-.su-account-popover button { border-radius: 0.5rem; }
 @media (width < 48rem) {
   .su-shell {
     grid-template-columns: minmax(0, 1fr);

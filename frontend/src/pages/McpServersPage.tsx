@@ -1,5 +1,9 @@
 import { useCallback, useState } from 'react'
 import { LockKeyhole, Wrench } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { Identity, ManagementList } from '../components/management-list'
 import { McpConfigEditor } from '../components/mcp-config-editor'
 import { McpHeaderFields } from '../components/mcp-header-fields'
@@ -134,9 +138,9 @@ export function McpServersPage() {
             label: '传输模式',
             width: '15%',
             cell: (item) => (
-              <span className='af-badge'>
+              <Badge variant='secondary' className='af-badge'>
                 {item.transportType === 'STREAMABLE_HTTP' ? 'Streamable HTTP' : 'HTTP + SSE'}
-              </span>
+              </Badge>
             ),
           },
           {
@@ -158,9 +162,9 @@ export function McpServersPage() {
               const badge = syncBadge(item.syncStatus)
               return (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', flexWrap: 'wrap' }}>
-                  <span className={badge.cls}>
+                  <Badge variant='secondary' className={badge.cls}>
                     <span className='af-dot' aria-hidden='true' />{badge.text}
-                  </span>
+                  </Badge>
                   <span className='af-muted' style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}>
                     <Wrench size={12} aria-hidden='true' />{item.toolsCount}
                   </span>
@@ -176,9 +180,9 @@ export function McpServersPage() {
         remove={deleteMcpServer}
         deleteHint='此操作不可恢复。若仍有 Agent 绑定该 MCP 服务，请先解除绑定。'
         extraAction={(item) => (
-          <button type='button' className='af-link-btn' onClick={() => setToolsTarget(item)}>
+          <Button variant='link' type='button' className='af-link-btn' onClick={() => setToolsTarget(item)}>
             工具
-          </button>
+          </Button>
         )}
         notice={editor.notice}
         setNotice={editor.setNotice}
@@ -202,37 +206,37 @@ export function McpServersPage() {
         )}
         <FieldGroup title='基本信息'>
           <div className='su-field-pair'>
-            <label>
+            <Label>
               <span>服务名称 *</span>
-              <input
+              <Input
                 required
                 maxLength={64}
                 placeholder='例如 crm-mcp'
                 value={draft.name}
                 onChange={(event) => setDraft({ ...draft, name: event.target.value })}
               />
-            </label>
-            <label>
+            </Label>
+            <Label>
               <span>传输模式 *</span>
               <Select value={draft.transportType} options={transports}
                 onValueChange={(transportType) => setDraft({ ...draft, transportType: transportType as McpTransportType })} />
-            </label>
+            </Label>
           </div>
-          <label>
+          <Label>
             <span>功能说明 <small>选填</small></span>
-            <input
+            <Input
               maxLength={255}
               placeholder='例如，内部工单与客户信息只读查询工具'
               value={draft.description}
               onChange={(event) => setDraft({ ...draft, description: event.target.value })}
             />
-          </label>
+          </Label>
         </FieldGroup>
 
         <FieldGroup title='远程连接配置'>
-          <label>
+          <Label>
             <span>Endpoint URL *</span>
-            <input
+            <Input
               type='url'
               required
               maxLength={512}
@@ -243,10 +247,10 @@ export function McpServersPage() {
             <small>{/[?&](key|token|api[_-]?key|access_token)=/i.test(draft.endpointUrl)
               ? '注意：URL 中的密钥会明文保存并显示在列表中。'
               : '支持包含路径前缀与查询参数的完整 http:// 或 https:// 端点地址。'}</small>
-          </label>
-          <label>
+          </Label>
+          <Label>
             <span>单次工具超时（秒） *</span>
-            <input
+            <Input
               type='number'
               required
               min={3}
@@ -254,7 +258,7 @@ export function McpServersPage() {
               value={draft.timeoutSeconds}
               onChange={(event) => setDraft({ ...draft, timeoutSeconds: event.target.value })}
             />
-          </label>
+          </Label>
         </FieldGroup>
 
         <FieldGroup title='请求头' summary={headerSummary}>

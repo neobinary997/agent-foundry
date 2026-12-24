@@ -1,6 +1,6 @@
-import { useCallback, useState } from 'react'
-import { Select as BaseSelect } from '@base-ui/react/select'
-import { Check, ChevronDown } from 'lucide-react'
+import {
+  Select as SelectRoot, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue,
+} from '@/components/ui/select'
 
 type SelectProps = {
   options: readonly { value: string; label: string; disabled?: boolean }[]
@@ -13,36 +13,29 @@ type SelectProps = {
 }
 
 export function Select({ options, value, onValueChange, placeholder, disabled, required, 'aria-label': label }: SelectProps) {
-  // A modal dialog makes portals under document.body inert. Keep the menu in its top layer.
-  const [container, setContainer] = useState<HTMLDialogElement>()
-  const attach = useCallback((node: HTMLButtonElement | null) => {
-    if (node) setContainer(node.closest('dialog') ?? undefined)
-  }, [])
+  // 空字符串也是有效选项（如“暂不绑定”），只有找不到对应选项才展示占位提示。
   const selected = options.find((item) => item.value === value)
-
   return (
-    <BaseSelect.Root<string> value={selected?.value ?? null} items={options}
+    <SelectRoot<string> value={selected?.value ?? null} items={options}
       disabled={disabled || !options.length} required={required} modal={false}
       onValueChange={(next) => { if (next !== null) onValueChange(next) }}>
-      <BaseSelect.Trigger ref={attach} className='su-select' data-empty={!selected} aria-label={label} title={selected?.label}>
-        <BaseSelect.Value>{selected?.label ?? placeholder ?? '请选择'}</BaseSelect.Value>
-        <BaseSelect.Icon><ChevronDown size={15} aria-hidden='true' /></BaseSelect.Icon>
-      </BaseSelect.Trigger>
-      <BaseSelect.Portal container={container}>
-        <BaseSelect.Positioner className='su-select-positioner' positionMethod='fixed'
-          align='start' sideOffset={5} collisionPadding={8} alignItemWithTrigger={false}>
-          <BaseSelect.Popup className='su-select-popup'>
-            <BaseSelect.List className='su-select-list'>
-              {options.map((item) => (
-                <BaseSelect.Item key={item.value} value={item.value} disabled={item.disabled} className='su-select-item'>
-                  <BaseSelect.ItemText>{item.label}</BaseSelect.ItemText>
-                  <BaseSelect.ItemIndicator><Check size={15} aria-hidden='true' /></BaseSelect.ItemIndicator>
-                </BaseSelect.Item>
-              ))}
-            </BaseSelect.List>
-          </BaseSelect.Popup>
-        </BaseSelect.Positioner>
-      </BaseSelect.Portal>
-    </BaseSelect.Root>
+      <SelectTrigger className='su-select min-w-0 max-w-full font-normal text-foreground'
+        aria-label={label}>
+        <SelectValue className={selected ? 'text-foreground' : undefined}>
+          {selected?.label ?? placeholder ?? '请选择'}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent align='start' alignItemWithTrigger={false}
+        className='w-max min-w-(--anchor-width) max-w-[min(var(--available-width),max(24rem,var(--anchor-width)))]'>
+        <SelectGroup>
+          {options.map((item) => (
+            <SelectItem key={item.value} value={item.value} disabled={item.disabled}
+              className='min-h-(--su-control) [&>span]:whitespace-normal [&>span]:wrap-anywhere'>
+              {item.label}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </SelectRoot>
   )
 }

@@ -1,4 +1,5 @@
 .af-provider-toggle {
+  height: auto; min-width: 0;
   justify-content: flex-start;
   gap: 0.5rem;
   width: 100%;

@@ -1,5 +1,8 @@
 import { Fragment, lazy, memo, Suspense, useDeferredValue } from 'react'
-import { Bot, ChevronRight, Loader2, Wrench } from 'lucide-react'
+import { Bot, ChevronRight, Wrench } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Spinner } from '@/components/ui/spinner'
 import type { AgentMcpBindingView } from '../api/agents'
 import { toolLabel, type ReplyStep, type ReplyTool } from '../utils/playground-messages'
 
@@ -21,25 +24,27 @@ function ToolCall({ tool, bindings, streaming }: {
   const [label, color] = toolStatuses[status]
   const result = tool.result ?? tool.preview
   return (
-    <details className='af-pg-call'>
-      <summary>
+    <Collapsible className='af-pg-call'>
+      <CollapsibleTrigger>
         {status === 'running'
-          ? <Loader2 size={14} className='su-spin' aria-hidden='true' />
+          ? <Spinner className='size-3.5' aria-hidden='true' />
           : <Wrench size={14} aria-hidden='true' />}
         <span className='af-pg-call-name'>{toolLabel(tool.displayName, bindings)}</span>
         {tool.durationMs != null && <span className='af-field-hint'>{tool.durationMs} ms</span>}
-        <span className={`af-badge af-badge-${color}`}>{label}</span>
+        <Badge variant='secondary' className={`af-badge af-badge-${color}`}>{label}</Badge>
         <ChevronRight className='af-pg-chevron' size={14} aria-hidden='true' />
-      </summary>
-      <div className='af-field-hint'>入参</div>
-      <pre className='af-pg-code'>{tool.argumentsJson}</pre>
-      {result != null && (
-        <>
-          <div className='af-field-hint'>{tool.result != null ? '返回结果' : '结果预览'}</div>
-          <pre className='af-pg-code'>{result}</pre>
-        </>
-      )}
-    </details>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className='af-field-hint'>入参</div>
+        <pre className='af-pg-code'>{tool.argumentsJson}</pre>
+        {result != null && (
+          <>
+            <div className='af-field-hint'>{tool.result != null ? '返回结果' : '结果预览'}</div>
+            <pre className='af-pg-code'>{result}</pre>
+          </>
+        )}
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
@@ -71,18 +76,20 @@ export const PlaygroundReply = memo(function PlaygroundReply({
         {runId != null && <span className='af-mono'>Run #{runId}</span>}
       </header>
       {thinking && (
-        <details className='af-pg-thought' open={showThinking}>
-          <summary>
+        <Collapsible className='af-pg-thought' key={String(showThinking)} defaultOpen={showThinking}>
+          <CollapsibleTrigger>
             <ChevronRight className='af-pg-chevron' size={14} aria-hidden='true' />
             {showThinking ? '思考中…' : '思考过程'}
-          </summary>
-          {rendered.map((step, index) => step.reasoning && (
-            <div key={index}>
-              {rendered.length > 1 && <strong>第 {index + 1} 步</strong>}
-              <div>{step.reasoning}</div>
-            </div>
-          ))}
-        </details>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            {rendered.map((step, index) => step.reasoning && (
+              <div key={index}>
+                {rendered.length > 1 && <strong>第 {index + 1} 步</strong>}
+                <div>{step.reasoning}</div>
+              </div>
+            ))}
+          </CollapsibleContent>
+        </Collapsible>
       )}
       {rendered.map((step, index) => (
         <Fragment key={index}>

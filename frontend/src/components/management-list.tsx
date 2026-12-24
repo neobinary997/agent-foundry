@@ -1,5 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { CircleCheck, Inbox, Plus, SearchX } from 'lucide-react'
+import { Alert } from '@/components/ui/alert'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Empty, EmptyTitle } from '@/components/ui/empty'
+import { Hint } from '@/components/saas-ui/hint'
 import { ConfirmDialog } from './saas-ui/confirm-dialog'
 import { DataListPage, type Column } from './saas-ui/data-list-page'
 import { MoreActions } from './saas-ui/list-controls'
@@ -10,10 +16,10 @@ export function Identity({ name, detail, note }: { name: string; detail?: string
   const initial = Array.from(name)[0]?.toUpperCase()
   return (
     <div className='af-identity'>
-      <span className='af-initial' aria-hidden='true'>{initial}</span>
+      <Avatar className='rounded-lg' aria-hidden='true'><AvatarFallback className='af-initial'>{initial}</AvatarFallback></Avatar>
       <div>
-        <div className='af-name' title={name}>{name}{note && <span className='af-note' title={note}>{note}</span>}</div>
-        {detail && <div className='af-detail' title={detail}>{detail}</div>}
+        <Hint text={note ? name + ' · ' + note : name}><div className='af-name'>{name}{note && <span className='af-note'>{note}</span>}</div></Hint>
+        {detail && <Hint text={detail}><div className='af-detail'>{detail}</div></Hint>}
       </div>
     </div>
   )
@@ -45,9 +51,9 @@ type ManagementProps<T> = {
 
 export function EnabledBadge({ enabled }: { enabled: boolean }) {
   return (
-    <span className={'af-badge' + (enabled ? ' af-badge-success' : '')}>
+    <Badge variant='secondary' className={'af-badge' + (enabled ? ' af-badge-success' : '')}>
       <span className='af-dot' aria-hidden='true' />{enabled ? '已启用' : '已停用'}
-    </span>
+    </Badge>
   )
 }
 
@@ -86,8 +92,8 @@ export function useRowActions<T extends { id: number; enabled: boolean }>({
     renderActions: (item: T) => (
       <div className='af-row-actions'>
         {extraAction?.(item)}
-        <button type='button' disabled={busyId === item.id || !!options?.error || !!options?.loading}
-          onClick={() => edit(item)}>编辑</button>
+        <Button variant='ghost' type='button' disabled={busyId === item.id || !!options?.error || !!options?.loading}
+          onClick={() => edit(item)}>编辑</Button>
         <MoreActions name={name(item)} enabled={item.enabled} busy={busyId === item.id} disabled={busyId !== null || data.loading}
           onToggle={() => void mutate(item)} onDelete={() => setTarget(item)} />
       </div>
@@ -146,28 +152,28 @@ export function ManagementList<T extends { id: number; enabled: boolean }>({
         searchLabel={searchLabel} filters={filters} onRefresh={refresh} refreshing={refreshing}
         status={notice && <span role='status'><CircleCheck size={15} />{notice}</span>}
         actions={
-          <button type='button' className='su-primary' disabled={!canCreate} onClick={() => create()}>
+          <Button type='button' disabled={!canCreate} onClick={() => create()}>
             <Plus size={16} />{'新建' + label}
-          </button>
+          </Button>
         }
         failure={loadError || actionError || detailError?.actionError ? (
-          <div className='af-alert-box' role='alert'>
+          <Alert variant='destructive' className='af-alert-box'>
             <span>{actionError || detailError?.actionError || loadError}</span>
             {loadError
-              ? <button type='button' disabled={refreshing} onClick={refresh}>重试</button>
-              : <button type='button' onClick={clearError}>关闭</button>}
-          </div>
+              ? <Button variant='outline' type='button' disabled={refreshing} onClick={refresh}>重试</Button>
+              : <Button variant='outline' type='button' onClick={clearError}>关闭</Button>}
+          </Alert>
         ) : prerequisite && data.rows.length > 0 && !options?.loading ? (
           <div role='status' className='af-muted'>{prerequisite}</div>
         ) : null}
         empty={
-          <div className='af-empty'>
+          <Empty className='af-empty'>
             {query.hasFilters ? <SearchX size={24} /> : <Inbox size={24} />}
-            <strong>{query.hasFilters ? '没有匹配的' + label : '暂未配置' + label}</strong>
+            <EmptyTitle>{query.hasFilters ? '没有匹配的' + label : '暂未配置' + label}</EmptyTitle>
             {query.hasFilters
-              ? <button type='button' className='af-link-btn' onClick={query.clear}>清除筛选条件</button>
+              ? <Button variant='link' type='button' className='af-link-btn' onClick={query.clear}>清除筛选条件</Button>
               : <span>{prerequisite || emptyHint}</span>}
-          </div>
+          </Empty>
         }
       />
       {confirmation}

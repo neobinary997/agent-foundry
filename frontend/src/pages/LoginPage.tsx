@@ -1,5 +1,11 @@
 import { useState, type FormEvent } from 'react'
 import { Bot, Eye, EyeOff, Moon, Sun } from 'lucide-react'
+import { Alert } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Hint } from '@/components/saas-ui/hint'
 import { login } from '../api/auth'
 import { ApiError } from '../api/client'
 import { getCurrentTheme, toggleTheme, type ThemeMode } from '../utils/theme'
@@ -11,6 +17,8 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [theme, setTheme] = useState<ThemeMode>(getCurrentTheme)
+
+  const themeLabel = theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -37,7 +45,7 @@ export function LoginPage() {
 
   return (
     <div className='af-login-page'>
-      <div className='af-login-card'>
+      <Card className='af-login-card'>
         <div
           style={{
             display: 'flex',
@@ -52,47 +60,47 @@ export function LoginPage() {
               AgentFoundry
             </strong>
           </div>
-          <button
-            type='button'
-            className='af-btn-sm'
-            aria-label={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}
-            title={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}
-            onClick={handleToggleTheme}
-          >
-            {theme === 'dark' ? (
-              <Sun size={15} aria-hidden='true' />
-            ) : (
-              <Moon size={15} aria-hidden='true' />
-            )}
-          </button>
+          <Hint text={themeLabel}>
+            <Button variant='ghost' size='icon'
+              type='button'
+              aria-label={themeLabel}
+              onClick={handleToggleTheme}
+            >
+              {theme === 'dark' ? (
+                <Sun size={15} aria-hidden='true' />
+              ) : (
+                <Moon size={15} aria-hidden='true' />
+              )}
+            </Button>
+          </Hint>
         </div>
 
         <h1 style={{ fontSize: '1.125rem', fontWeight: 600 }}>登录控制台</h1>
 
         <form onSubmit={handleSubmit} style={{ display: 'grid', gap: '0.875rem' }}>
-          <label style={{ display: 'grid', gap: '0.375rem' }}>
+          <Label style={{ display: 'grid', gap: '0.375rem' }}>
             <span>账号</span>
-            <input type='text' value={username} onChange={(event) => setUsername(event.target.value)}
+            <Input type='text' value={username} onChange={(event) => setUsername(event.target.value)}
               autoComplete='username' required autoFocus />
-          </label>
+          </Label>
           <div style={{ display: 'grid', gap: '0.375rem' }}>
-            <label htmlFor='login-password'>密码</label>
+            <Label htmlFor='login-password'>密码</Label>
             <span style={{ display: 'flex', gap: '0.375rem' }}>
-              <input id='login-password' type={visible ? 'text' : 'password'} value={password}
+              <Input id='login-password' type={visible ? 'text' : 'password'} value={password}
                 onChange={(event) => setPassword(event.target.value)} autoComplete='current-password' required
                 style={{ flex: 1, minWidth: 0 }} />
-              <button type='button' className='af-btn-sm' aria-label={visible ? '隐藏密码' : '显示密码'}
+              <Button variant='ghost' size='icon' type='button' aria-label={visible ? '隐藏密码' : '显示密码'}
                 onClick={() => setVisible(!visible)}>
                 {visible ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
+              </Button>
             </span>
           </div>
-          {error && <p role='alert'>{error}</p>}
-          <button type='submit' className='su-primary' disabled={busy} style={{ width: '100%' }}>
+          {error && <Alert variant='destructive'>{error}</Alert>}
+          <Button type='submit' disabled={busy} style={{ width: '100%' }}>
             {busy ? '登录中…' : '登录'}
-          </button>
+          </Button>
         </form>
-      </div>
+      </Card>
     </div>
   )
 }

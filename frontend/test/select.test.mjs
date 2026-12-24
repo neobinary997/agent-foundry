@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 
 const server = await createServer({
-  configFile: false, esbuild: { jsx: 'automatic' }, optimizeDeps: { noDiscovery: true, include: [] },
+  esbuild: { jsx: 'automatic' }, optimizeDeps: { noDiscovery: true, include: [] },
   server: { middlewareMode: true, ws: false }, appType: 'custom',
 })
 after(() => server.close())

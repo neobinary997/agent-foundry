@@ -1,5 +1,11 @@
 import { useCallback, useState } from 'react'
 import { ChevronRight, Cpu, LockKeyhole, Plus } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+import { Hint } from '@/components/saas-ui/hint'
 import { EnabledBadge, Identity, ManagementList, useRowActions } from '../components/management-list'
 import { ProviderTestDialog } from '../components/provider-test-dialog'
 import { Select } from '../components/saas-ui/select'
@@ -171,18 +177,18 @@ export function ProvidersPage() {
           <section className='af-models' id={'models-' + item.id} aria-label={item.name + '的模型'}>
             <div className='af-models-bar'>
               <strong>{item.children.length ? '已配置模型' : '暂未配置模型'}</strong>
-              {!item.enabled && <span className='af-badge af-badge-warning'>厂商已停用</span>}
-              <button type='button' onClick={() => modelEditor.createFor(item)}>
+              {!item.enabled && <Badge variant='secondary' className='af-badge af-badge-warning'>厂商已停用</Badge>}
+              <Button variant='outline' type='button' onClick={() => modelEditor.createFor(item)}>
                 <Plus size={15} aria-hidden='true' />新增模型
-              </button>
+              </Button>
             </div>
             {item.children.map((model) => (
               <div key={model.id} className='af-model-row' data-disabled={!model.enabled}>
                 <div className='af-model-title'>
                   <Cpu size={16} aria-hidden='true' />
                   <div>
-                    <div className='af-name' title={model.displayName}>{model.displayName}</div>
-                    <div className='af-detail af-mono' title={model.modelCode}>{model.modelCode}</div>
+                    <Hint text={model.displayName}><div className='af-name'>{model.displayName}</div></Hint>
+                    <Hint text={model.modelCode}><div className='af-detail af-mono'>{model.modelCode}</div></Hint>
                   </div>
                 </div>
                 <div className='af-model-limits'>
@@ -190,8 +196,8 @@ export function ProvidersPage() {
                   <span>最大输出 {model.maxOutputTokens?.toLocaleString() ?? '默认'}</span>
                 </div>
                 <div className='af-capabilities'>
-                  {model.supportTools && <span className='af-badge'>工具调用</span>}
-                  {model.supportReasoning && <span className='af-badge'>推理</span>}
+                  {model.supportTools && <Badge variant='secondary' className='af-badge'>工具调用</Badge>}
+                  {model.supportReasoning && <Badge variant='secondary' className='af-badge'>推理</Badge>}
                   {!model.supportTools && !model.supportReasoning && <span className='af-muted'>纯对话</span>}
                 </div>
                 <EnabledBadge enabled={model.enabled} />
@@ -204,12 +210,12 @@ export function ProvidersPage() {
           {
             id: 'name', label: '厂商名称', mobile: 'title',
             cell: (item) => (
-              <button type='button' className='af-provider-toggle' aria-expanded={isOpen(item)}
+              <Button variant='ghost' type='button' className='af-provider-toggle' aria-expanded={isOpen(item)}
                 aria-controls={isOpen(item) ? 'models-' + item.id : undefined}
                 aria-label={(isOpen(item) ? '收起' : '展开') + item.name + '的模型'} onClick={() => toggleGroup(item)}>
                 <ChevronRight size={16} aria-hidden='true' />
                 <Identity name={item.name} note={item.remark} detail={item.baseUrl} />
-              </button>
+              </Button>
             ),
           },
           {
@@ -228,9 +234,9 @@ export function ProvidersPage() {
           {
             id: 'models', label: '模型数量', width: '12%',
             cell: (item) => (
-              <button type='button' className='af-link-btn' aria-expanded={isOpen(item)} onClick={() => toggleGroup(item)}>
+              <Button variant='link' type='button' className='af-link-btn' aria-expanded={isOpen(item)} onClick={() => toggleGroup(item)}>
                 {item.children.length !== item.modelCount ? item.children.length + ' / ' : ''}{item.modelCount} 个模型
-              </button>
+              </Button>
             ),
           },
         ]}
@@ -238,7 +244,7 @@ export function ProvidersPage() {
         create={() => editor.create()} edit={editor.edit}
         toggle={toggleProviderEnabled} remove={deleteProvider}
         deleteHint='此操作不可恢复。请先删除厂商下的所有模型或将模型移至其他厂商。'
-        extraAction={(item) => <button type='button' className='af-link-btn' onClick={() => setTestTarget(item)}>测试</button>}
+        extraAction={(item) => <Button variant='link' type='button' className='af-link-btn' onClick={() => setTestTarget(item)}>测试</Button>}
         notice={modelEditor.notice || editor.notice} setNotice={setNotice}
       />
 
@@ -248,52 +254,52 @@ export function ProvidersPage() {
         labels={{ cancel: '取消', save: editing ? '保存修改' : '创建厂商', saving: '保存中...' }} onSave={save}>
         <FieldGroup title='基本信息'>
           <div className='su-field-pair'>
-            <label>
+            <Label>
               <span>厂商名称 *</span>
-              <input required maxLength={64} placeholder='例如 DeepSeek' value={draft.name}
+              <Input required maxLength={64} placeholder='例如 DeepSeek' value={draft.name}
                 onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
-            </label>
-            <label>
+            </Label>
+            <Label>
               <span>接口协议 *</span>
               <Select value={draft.protocol} options={protocols}
                 onValueChange={(protocol) => setDraft({ ...draft, protocol: protocol as LlmProtocol })} />
-            </label>
+            </Label>
           </div>
-          <label>
+          <Label>
             <span>备注 <small>选填</small></span>
-            <input maxLength={255} placeholder='例如，研发团队' value={draft.remark}
+            <Input maxLength={255} placeholder='例如，研发团队' value={draft.remark}
               onChange={(event) => setDraft({ ...draft, remark: event.target.value })} />
-          </label>
+          </Label>
         </FieldGroup>
 
         <FieldGroup title='连接配置'>
-          <label>
+          <Label>
             <span>Base URL *</span>
-            <input type='url' required maxLength={512} value={draft.baseUrl}
+            <Input type='url' required maxLength={512} value={draft.baseUrl}
               placeholder={draft.protocol === 'ANTHROPIC' ? 'https://api.anthropic.com' : 'https://api.deepseek.com'}
               onChange={(event) => setDraft({ ...draft, baseUrl: event.target.value })} />
             <small>可填写根域名或带 /v1 后缀的地址。</small>
-          </label>
-          <label>
+          </Label>
+          <Label>
             <span>API Key {editing ? '（留空则保持不变）' : '*'}</span>
-            <input type='password' autoComplete='new-password' required={!editing}
+            <Input type='password' autoComplete='new-password' required={!editing}
               placeholder={editing ? `已保存（${editing.apiKeyMasked}）` : '输入厂商 API Key'}
               value={draft.apiKey} onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })} />
-          </label>
+          </Label>
         </FieldGroup>
 
         <FieldGroup title='高级设置' summary={`超时 ${draft.timeoutSeconds || '—'} 秒${editing?.hasExtraHeaders ? ' · 已配置请求头' : ''}`}>
-          <label>
+          <Label>
             <span>请求超时（秒） *</span>
-            <input type='number' required min={5} max={600} value={draft.timeoutSeconds}
+            <Input type='number' required min={5} max={600} value={draft.timeoutSeconds}
               onChange={(event) => setDraft({ ...draft, timeoutSeconds: event.target.value })} />
-          </label>
-          <label>
+          </Label>
+          <Label>
             <span>额外请求头 JSON <small>选填，加密存储</small></span>
-            <textarea rows={3} disabled={draft.clearExtraHeaders} placeholder='{"X-Title": "AgentFoundry"}'
+            <Textarea rows={3} disabled={draft.clearExtraHeaders} placeholder='{"X-Title": "AgentFoundry"}'
               value={draft.extraHeadersJson} onChange={(event) => setDraft({ ...draft, extraHeadersJson: event.target.value })} />
             {editing?.hasExtraHeaders && <small>留空则保持不变，输入新 JSON 将覆盖已保存的请求头。</small>}
-          </label>
+          </Label>
           {editing?.hasExtraHeaders && (
             <SwitchField label='清空已保存的额外请求头' checked={draft.clearExtraHeaders}
               onChange={(clearExtraHeaders) => setDraft({ ...draft, clearExtraHeaders })} />

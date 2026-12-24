@@ -1,4 +1,8 @@
-import { useLayoutEffect, useId, useRef } from 'react'
+import { useRef, type ReactNode } from 'react'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 
 type ConfirmDialogProps = {
   open: boolean
@@ -10,6 +14,7 @@ type ConfirmDialogProps = {
   busy?: boolean
   onConfirm: () => void
   onCancel: () => void
+  children?: ReactNode
 }
 
 export function ConfirmDialog({
@@ -22,53 +27,26 @@ export function ConfirmDialog({
   busy = false,
   onConfirm,
   onCancel,
+  children,
 }: ConfirmDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null)
   const cancelBtnRef = useRef<HTMLButtonElement>(null)
-  const titleId = useId()
-  const descId = useId()
-
-  useLayoutEffect(() => {
-    const node = dialogRef.current
-    if (!node || !open) return
-    node.showModal()
-    if (danger) {
-      cancelBtnRef.current?.focus()
-    }
-    return () => node.close()
-  }, [open, danger])
 
   return (
-    <dialog
-      ref={dialogRef}
-      className='af-confirm-dialog'
-      aria-labelledby={titleId}
-      aria-describedby={descId}
-      onCancel={(event) => {
-        event.preventDefault()
-        if (!busy) onCancel()
-      }}
-    >
-      <h2 id={titleId}>{title}</h2>
-      <p id={descId}>{description}</p>
-      <div className='af-confirm-actions'>
-        <button
-          ref={cancelBtnRef}
-          type='button'
-          disabled={busy}
-          onClick={onCancel}
-        >
-          {cancelLabel}
-        </button>
-        <button
-          type='button'
-          disabled={busy}
-          className={danger ? 'af-btn-danger-solid' : 'su-primary'}
-          onClick={onConfirm}
-        >
-          {busy ? '处理中...' : confirmLabel}
-        </button>
-      </div>
-    </dialog>
+    <AlertDialog open={open} onOpenChange={(next) => { if (!next && !busy) onCancel() }}>
+      <AlertDialogContent initialFocus={danger ? cancelBtnRef : undefined}
+        className='max-h-[calc(100dvh-2rem)] overflow-y-auto wrap-anywhere data-[size=default]:max-w-[min(100%-2rem,26rem)] data-[size=default]:sm:max-w-[26rem]'>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        {children}
+        <AlertDialogFooter>
+          <AlertDialogCancel ref={cancelBtnRef} disabled={busy}>{cancelLabel}</AlertDialogCancel>
+          <AlertDialogAction disabled={busy} variant={danger ? 'destructive' : 'default'} onClick={onConfirm}>
+            {busy ? '处理中...' : confirmLabel}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }

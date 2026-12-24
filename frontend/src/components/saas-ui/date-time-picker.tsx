@@ -1,9 +1,12 @@
 import { useId, useState } from 'react'
-import { NumberField } from '@base-ui/react/number-field'
-import { Popover } from '@base-ui/react/popover'
 import { CalendarDays, Clock3 } from 'lucide-react'
-import { DayPicker } from 'react-day-picker'
 import { zhCN } from 'react-day-picker/locale'
+import { Alert } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Calendar } from '@/components/ui/calendar'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import './date-time-picker.css'
 
 type DateTimeProps = { label: string; value: string; onChange: (value: string) => void }
@@ -22,54 +25,59 @@ export function localDateTime(day: Date, time: (number | null)[]) {
   return parsed.getDate() === day.getDate() && timeOf(parsed).every((part, index) => part === time[index]) ? value : ''
 }
 
-function CalendarPanel({ label, value, onChange }: DateTimeProps) {
+function CalendarPanel({ value, onChange }: Omit<DateTimeProps, 'label'>) {
   const [day, setDay] = useState(() => value ? new Date(value) : new Date())
-  const [time, setTime] = useState<(number | null)[]>(() => value ? timeOf(day) : [0, 0, 0])
-  const next = localDateTime(day, time)
+  const [time, setTime] = useState(() => (value ? timeOf(day) : [0, 0, 0]).map(twoDigits))
+  const next = localDateTime(day, time.map((part) => /^\d{1,2}$/.test(part) ? Number(part) : null))
 
   return (
-    <Popover.Popup className='su-calendar' aria-label={label} initialFocus={false}>
-      <DayPicker mode='single' required locale={zhCN} navLayout='around' showOutsideDays fixedWeeks
+    <>
+      <Calendar mode='single' required locale={zhCN} fixedWeeks className='p-0'
         defaultMonth={day} selected={day} onSelect={setDay} autoFocus />
       <div className='su-calendar-time'>
         <Clock3 size={15} aria-hidden='true' />
         {units.map((unit, index) => (
-          <NumberField.Root key={unit} min={0} max={index === 0 ? 23 : 59} smallStep={1}
-            format={{ minimumIntegerDigits: 2, maximumFractionDigits: 0 }}
-            value={time[index]} onValueChange={(n) => setTime((parts) => parts.map((part, i) => i === index ? n : part))}>
-            <NumberField.Input inputMode='numeric' aria-label={unit} onFocus={(event) => event.target.select()} />
-          </NumberField.Root>
+          <div key={unit}>
+            <Input type='number' min={0} max={index === 0 ? 23 : 59} inputMode='numeric' aria-label={unit}
+              className='px-0 text-center text-foreground' value={time[index]}
+              onFocus={(event) => event.target.select()}
+              onChange={(event) => {
+                const part = event.target.value
+                setTime((parts) => parts.map((current, i) => i === index ? part : current))
+              }} />
+          </div>
         ))}
       </div>
-      {!next && <p role='alert'>请填写有效的本地时间</p>}
-      <div className='su-calendar-actions'>
-        <Popover.Close className='af-link-btn' onClick={() => onChange('')}>清空</Popover.Close>
-        <Popover.Close onClick={() => {
+      {!next && <Alert variant='destructive'>请填写有效的本地时间</Alert>}
+      <div className='flex items-center gap-2'>
+        <Button type='button' variant='link' className='mr-auto' onClick={() => onChange('')}>清空</Button>
+        <Button type='button' variant='outline' onClick={() => {
           const now = new Date()
           onChange(localDateTime(now, timeOf(now)))
-        }}>此刻</Popover.Close>
-        <Popover.Close className='su-primary' disabled={!next} onClick={() => onChange(next)}>确定</Popover.Close>
+        }}>此刻</Button>
+        <Button type='button' disabled={!next} onClick={() => onChange(next)}>确定</Button>
       </div>
-    </Popover.Popup>
+    </>
   )
 }
 
-export function DateTimePicker(props: DateTimeProps) {
+export function DateTimePicker({ label, value, onChange }: DateTimeProps) {
   const id = useId()
+  const [open, setOpen] = useState(false)
   return (
-    <div className='su-date-time'>
-      <label htmlFor={id}>{props.label}</label>
-      <Popover.Root>
-        <Popover.Trigger id={id} aria-describedby={id + '-value'} data-empty={!props.value}>
+    <div className='su-date-time grid min-w-0 gap-1'>
+      <Label htmlFor={id}>{label}</Label>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger id={id} aria-describedby={id + '-value'} data-empty={!value}
+          render={<Button type='button' variant='outline'
+            className='justify-start font-normal tabular-nums data-[empty=true]:text-muted-foreground' />}>
           <CalendarDays size={15} aria-hidden='true' />
-          <span id={id + '-value'}>{props.value ? props.value.replace('T', ' ') : '选择日期和时间'}</span>
-        </Popover.Trigger>
-        <Popover.Portal>
-          <Popover.Positioner className='su-calendar-positioner' align='start' sideOffset={6} collisionPadding={8}>
-            <CalendarPanel {...props} />
-          </Popover.Positioner>
-        </Popover.Portal>
-      </Popover.Root>
+          <span id={id + '-value'}>{value ? value.replace('T', ' ') : '选择日期和时间'}</span>
+        </PopoverTrigger>
+        <PopoverContent className='su-calendar' align='start' aria-label={label} initialFocus={false}>
+          <CalendarPanel value={value} onChange={(next) => { onChange(next); setOpen(false) }} />
+        </PopoverContent>
+      </Popover>
     </div>
   )
 }

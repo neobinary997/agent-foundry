@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Wrench } from 'lucide-react'
+import { Alert } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Card } from '@/components/ui/card'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { DialogFrame, FieldGroup } from './saas-ui/form-dialog'
 import { syncMcpServerTools, type McpServerView, type McpSyncResult } from '../api/mcp'
 
@@ -62,48 +66,50 @@ export function McpToolsDialog({
     >
       {result && (
         <FieldGroup title='本次同步结果'>
-          <div className='af-test-result' role='status'>
+          <Card className='af-test-result' role='status'>
             <div>
-              <span className={`af-badge ${result.success ? 'af-badge-success' : 'af-badge-danger'}`}>
+              <Badge variant='secondary' className={`af-badge ${result.success ? 'af-badge-success' : 'af-badge-danger'}`}>
                 <span className='af-dot' aria-hidden='true' />{result.success ? '同步成功' : '同步失败'}
-              </span>
+              </Badge>
             </div>
             <div className='af-test-metrics'>
-              <div className='af-test-metric'><span>发现工具数</span><strong>{result.toolsCount}</strong></div>
-              <div className='af-test-metric'><span>同步耗时</span><strong>{result.durationMs} ms</strong></div>
+              <Card className='af-test-metric'><span>发现工具数</span><strong>{result.toolsCount}</strong></Card>
+              <Card className='af-test-metric'><span>同步耗时</span><strong>{result.durationMs} ms</strong></Card>
             </div>
             {!result.success && result.errorMessage && (
               <div className='af-field-error'>错误信息：{result.errorMessage}</div>
             )}
-          </div>
+          </Card>
         </FieldGroup>
       )}
 
       {!result && server.lastError && server.syncStatus === 'FAILED' && (
-        <div className='af-alert-box' role='alert'>
+        <Alert variant='destructive' className='af-alert-box'>
           <span>最近一次同步失败：{server.lastError}</span>
-        </div>
+        </Alert>
       )}
 
-      <FieldGroup title={<>已缓存工具 <span className='af-badge'>{tools.length} 个</span></>}>
+      <FieldGroup title={<>已缓存工具 <Badge variant='secondary' className='af-badge'>{tools.length} 个</Badge></>}>
         {tools.length === 0 ? (
           <div className='af-muted'>暂未同步到任何工具，点击下方「测试连接并同步工具」拉取远程工具列表。</div>
         ) : (
           <div style={{ display: 'grid', gap: '0.625rem' }}>
             {tools.map((tool) => (
-              <details key={tool.name} className='af-pg-tool-card'>
-                <summary>
+              <Collapsible key={tool.name} className='af-pg-tool-card'>
+                <CollapsibleTrigger>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.375rem', color: 'var(--foreground)' }}>
                     <Wrench size={14} aria-hidden='true' />
                     <span className='af-mono'>{tool.name}</span>
                   </span>
                   <span className='af-muted'>Schema</span>
-                </summary>
-                {tool.description && (
-                  <div className='af-muted' style={{ marginTop: '0.375rem' }}>{tool.description}</div>
-                )}
-                <pre className='af-pg-code'>{JSON.stringify(tool.inputSchema ?? {}, null, 2)}</pre>
-              </details>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  {tool.description && (
+                    <div className='af-muted' style={{ marginTop: '0.375rem' }}>{tool.description}</div>
+                  )}
+                  <pre className='af-pg-code'>{JSON.stringify(tool.inputSchema ?? {}, null, 2)}</pre>
+                </CollapsibleContent>
+              </Collapsible>
             ))}
           </div>
         )}

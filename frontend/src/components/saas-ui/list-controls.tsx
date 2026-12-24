@@ -1,75 +1,18 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   Check, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, CirclePlus,
   Ellipsis, RefreshCw, Search, SlidersHorizontal, Trash2, X,
 } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Pagination as PaginationRoot } from '@/components/ui/pagination'
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
+import { Hint } from '@/components/saas-ui/hint'
 import { PAGE_SIZES, type ListQuery } from '../../hooks/use-list-query'
-import { Checkbox } from './checkbox'
 import { Select } from './select'
-
-type PopupProps = {
-  label: string
-  trigger: ReactNode
-  className?: string
-  disabled?: boolean
-  children: (close: () => void) => ReactNode
-}
-
-function Popup({ label, trigger, className, disabled, children }: PopupProps) {
-  const id = useId()
-  const button = useRef<HTMLButtonElement>(null)
-  const panel = useRef<HTMLDivElement>(null)
-  const [open, setOpen] = useState(false)
-  useEffect(() => {
-    if (!open) return
-    function dismiss(event: Event) {
-      if (event.target instanceof Node && panel.current?.contains(event.target)) return
-      panel.current?.hidePopover()
-    }
-    window.addEventListener('resize', dismiss)
-    window.addEventListener('scroll', dismiss, true)
-    return () => {
-      window.removeEventListener('resize', dismiss)
-      window.removeEventListener('scroll', dismiss, true)
-    }
-  }, [open])
-
-  function close() {
-    panel.current?.hidePopover()
-    button.current?.focus()
-  }
-  return (
-    <>
-      <button ref={button} type='button' className={className ?? 'su-icon-button'}
-        popoverTarget={id} aria-label={label} title={label} disabled={disabled}>
-        {trigger}
-      </button>
-      <div id={id} popover='auto' ref={panel} className='su-popup' role='group' aria-label={label}
-        onBeforeToggle={(event) => {
-          const anchor = button.current
-          const opening = event.newState === 'open'
-          setOpen(opening)
-          if (!opening || !anchor) return
-          const rect = anchor.getBoundingClientRect()
-          const style = event.currentTarget.style
-          const above = innerHeight - rect.bottom < 240 && rect.top > innerHeight - rect.bottom
-          style.top = above ? 'auto' : (rect.bottom + 5) + 'px'
-          style.bottom = above ? (innerHeight - rect.top + 5) + 'px' : 'auto'
-          style.maxHeight = Math.max(80, (above ? rect.top : innerHeight - rect.bottom) - 16) + 'px'
-          const right = rect.left + 256 > innerWidth
-          style.left = right ? 'auto' : Math.max(8, rect.left) + 'px'
-          style.right = right ? Math.max(8, Math.min(innerWidth - 256, innerWidth - rect.right)) + 'px' : 'auto'
-        }}
-        onToggle={(event) => {
-          if (event.newState === 'open') {
-            panel.current?.querySelector<HTMLElement>('input:not([type=hidden]),button:enabled')?.focus({ preventScroll: true })
-          }
-        }}>
-        {open && children(close)}
-      </div>
-    </>
-  )
-}
 
 type FilterOption = { value: string; label: string }
 
@@ -83,15 +26,20 @@ type FilterProps = {
 export function ListFilter({ label, value, options, onSelect }: FilterProps) {
   const selected = options.find((item) => item.value === value)
   const caption = selected?.label ?? (value ? '#' + value : label)
+  const [open, setOpen] = useState(false)
+  const name = '按' + label + '筛选' + (value ? '，' + caption : '')
   return (
-    <Popup label={'按' + label + '筛选' + (value ? '，' + caption : '')}
-      className={'su-filter' + (value ? ' is-active' : '')}
-      trigger={<><CirclePlus size={15} /><span>{caption}</span></>}>
-      {(close) => (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger render={<Button type='button' variant='outline' className={'su-filter' + (value ? ' is-active' : '')} />}
+        aria-label={name}>
+        <CirclePlus size={15} /><span>{caption}</span>
+      </PopoverTrigger>
+      <PopoverContent align='start' aria-label={name}
+        className='w-max min-w-36 max-w-60 max-h-(--available-height) gap-0 overflow-y-auto p-1'>
         <FilterChoices label={label} value={value} options={options}
-          onSelect={(choice) => { close(); onSelect(choice) }} />
-      )}
-    </Popup>
+          onSelect={(choice) => { setOpen(false); onSelect(choice) }} />
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -101,14 +49,15 @@ function FilterChoices({ label, value, options, onSelect }: FilterProps) {
   return (
     <>
       {options.length > 5 && (
-        <input type='search' aria-label={'搜索' + label} placeholder={'搜索' + label}
+        <Input type='search' aria-label={'搜索' + label} placeholder={'搜索' + label}
           value={search} onChange={(event) => setSearch(event.target.value)} />
       )}
       {[{ value: '', label: '全部' + label }, ...visible].map((item) => (
-        <button type='button' key={item.value} aria-pressed={item.value === value}
-          onClick={() => onSelect(item.value)}>
+        <Button type='button' variant='ghost' key={item.value}
+          className='h-auto min-h-(--su-control) justify-between text-left font-normal whitespace-normal wrap-anywhere aria-pressed:text-primary'
+          aria-pressed={item.value === value} onClick={() => onSelect(item.value)}>
           {item.label}{item.value === value && <Check size={15} />}
-        </button>
+        </Button>
       ))}
       {visible.length === 0 && <span className='af-muted'>没有匹配的{label}</span>}
     </>
@@ -127,38 +76,46 @@ export function ListToolbar({ query, searchLabel, filters, refresh, busy, column
 }) {
   return (
     <div className='su-toolbar'>
-      <label className='su-search'>
+      <Label className='su-search'>
         <Search size={15} aria-hidden='true' />
-        <input type='search' placeholder={searchLabel} aria-label={searchLabel} value={query.search}
+        <Input type='search' placeholder={searchLabel} aria-label={searchLabel} value={query.search}
           onChange={(event) => query.setSearch(event.target.value)}
           onCompositionStart={() => query.setComposing(true)}
           onCompositionEnd={() => query.setComposing(false)} />
-      </label>
+      </Label>
       {filters}
       <ListFilter label={query.enabledLabel} value={query.filters.enabled}
         options={[{ value: 'true', label: '已启用' }, { value: 'false', label: '已停用' }]}
         onSelect={(value) => query.setFilter('enabled', value)} />
       {query.hasFilters && (
-        <button className='su-clear' type='button' onClick={query.clear} aria-label='清除筛选条件' title='清除筛选条件'>
-          <X size={15} /><span>清除</span>
-        </button>
+        <Hint text='清除筛选条件'>
+          <Button variant='ghost' className='su-clear' type='button' onClick={query.clear} aria-label='清除筛选条件'>
+            <X size={15} /><span>清除</span>
+          </Button>
+        </Hint>
       )}
       <div className='su-view-options'>
-        <button type='button' aria-disabled={busy} className='su-icon-button' onClick={busy ? undefined : refresh}
-          title='刷新' aria-label={busy ? '刷新中' : '刷新'}>
-          <RefreshCw size={15} className={busy ? 'su-spin' : undefined} />
-        </button>
-        <Popup label='显示列' trigger={<SlidersHorizontal size={16} />}>
-          {() => <>
-            <strong>显示列</strong>
+        <Hint text='刷新'>
+          <Button type='button' variant='ghost' size='icon' disabled={busy} onClick={refresh} aria-label={busy ? '刷新中' : '刷新'}>
+            <RefreshCw size={15} className={busy ? 'su-spin' : undefined} />
+          </Button>
+        </Hint>
+        <Popover>
+          <Hint text='显示列'>
+            <PopoverTrigger render={<Button type='button' variant='ghost' size='icon' />} aria-label='显示列'>
+              <SlidersHorizontal size={16} />
+            </PopoverTrigger>
+          </Hint>
+          <PopoverContent align='end' className='w-max min-w-36 max-h-(--available-height) gap-0 overflow-y-auto p-1'>
+            <PopoverTitle className='px-2 py-1.5 text-xs text-muted-foreground'>显示列</PopoverTitle>
             {columns.map((col) => (
-              <label key={col.id}>
-                <Checkbox checked={!hidden.includes(col.id)} onChange={() => toggle(col.id)} />
+              <Label key={col.id} className='min-h-(--su-control) cursor-pointer rounded-md px-2 font-normal hover:bg-accent'>
+                <Checkbox checked={!hidden.includes(col.id)} onCheckedChange={() => toggle(col.id)} />
                 {col.label}
-              </label>
+              </Label>
             ))}
-          </>}
-        </Popup>
+          </PopoverContent>
+        </Popover>
       </div>
     </div>
   )
@@ -173,39 +130,52 @@ export function MoreActions({ name, enabled, busy, disabled, onToggle, onDelete 
   onDelete: () => void
 }) {
   return (
-    <Popup label={name + '的更多操作'} disabled={disabled}
-      trigger={busy ? <RefreshCw size={15} className='su-spin' /> : <Ellipsis size={18} />}>
-      {(close) => <>
-        <button type='button' onClick={() => { close(); onToggle() }}>{enabled ? '停用' : '启用'}</button>
-        <button type='button' className='af-field-error' onClick={() => { close(); onDelete() }}>
-          删除<Trash2 size={14} />
-        </button>
-      </>}
-    </Popup>
+    <DropdownMenu>
+      <Hint text={name + '的更多操作'}>
+        <DropdownMenuTrigger render={<Button type='button' variant='ghost' size='icon' />}
+          disabled={disabled} aria-label={name + '的更多操作'}>
+          {busy ? <RefreshCw size={15} className='su-spin' /> : <Ellipsis size={18} />}
+        </DropdownMenuTrigger>
+      </Hint>
+      <DropdownMenuContent align='end'>
+        <DropdownMenuItem onClick={onToggle}>{enabled ? '停用' : '启用'}</DropdownMenuItem>
+        <DropdownMenuItem variant='destructive' onClick={onDelete}>
+          删除<Trash2 className='ml-auto' />
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
-export function Pagination({ query, total, page, pages }: {
-  query: ListQuery
-  total: number
-  page: number
-  pages: number
-}) {
+type PaginationProps = { total: number; page: number; pages: number } & (
+  | { query: ListQuery }
+  | { onPageChange: (page: number) => void; disabled: boolean }
+)
+
+export function Pagination(props: PaginationProps) {
+  const { total, page, pages } = props
+  const query = 'query' in props ? props.query : null
+  const setPage = 'query' in props ? props.query.setPage : props.onPageChange
+  const disabled = 'disabled' in props && props.disabled
   return (
-    <nav className='su-pagination' aria-label='分页'>
+    <PaginationRoot className='su-pagination mx-0 w-auto justify-end' aria-label='分页'>
       <span>共 {total} 条</span>
-      <Select aria-label='每页行数' value={String(query.pageSize)}
-        onValueChange={(value) => query.setPageSize(Number(value))}
-        options={PAGE_SIZES.map((size) => ({ value: String(size), label: '每页 ' + size + ' 条' }))} />
-      <button type='button' className='su-icon-button su-end-page' aria-label='首页' disabled={page === 1}
-        onClick={() => query.setPage(1)}><ChevronFirst size={16} /></button>
-      <button type='button' className='su-icon-button' aria-label='上一页' disabled={page === 1}
-        onClick={() => query.setPage(page - 1)}><ChevronLeft size={16} /></button>
+      {query && <>
+        <Select aria-label='每页行数' value={String(query.pageSize)}
+          onValueChange={(value) => query.setPageSize(Number(value))}
+          options={PAGE_SIZES.map((size) => ({ value: String(size), label: '每页 ' + size + ' 条' }))} />
+        <Button type='button' variant='ghost' size='icon' className='su-end-page' aria-label='首页'
+          disabled={page <= 1} onClick={() => setPage(1)}><ChevronFirst size={16} /></Button>
+      </>}
+      <Button type='button' variant='ghost' size='icon' aria-label='上一页' disabled={disabled || page <= 1}
+        onClick={() => setPage(page - 1)}><ChevronLeft size={16} /></Button>
       <span aria-live='polite' className='su-page-index'>{page} / {pages}</span>
-      <button type='button' className='su-icon-button' aria-label='下一页' disabled={page === pages}
-        onClick={() => query.setPage(page + 1)}><ChevronRight size={16} /></button>
-      <button type='button' className='su-icon-button su-end-page' aria-label='末页' disabled={page === pages}
-        onClick={() => query.setPage(pages)}><ChevronLast size={16} /></button>
-    </nav>
+      <Button type='button' variant='ghost' size='icon' aria-label='下一页' disabled={disabled || page >= pages}
+        onClick={() => setPage(page + 1)}><ChevronRight size={16} /></Button>
+      {query && (
+        <Button type='button' variant='ghost' size='icon' className='su-end-page' aria-label='末页'
+          disabled={page >= pages} onClick={() => setPage(pages)}><ChevronLast size={16} /></Button>
+      )}
+    </PaginationRoot>
   )
 }

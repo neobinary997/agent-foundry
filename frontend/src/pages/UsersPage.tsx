@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { CircleCheck, Plus } from 'lucide-react'
+import { Alert } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Empty, EmptyTitle } from '@/components/ui/empty'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import {
   createUser, listUsers, resetUserPassword, setUserEnabled, updateUser,
   type UserRole, type UserView,
@@ -177,39 +183,39 @@ export function UsersPage() {
     <DataListPage<UserView>
       title='用户管理' query={query} searchLabel='搜索账号或显示名'
       status={notice && <span role='status'><CircleCheck size={15} />{notice}</span>}
-      actions={<button type='button' className='su-primary' onClick={() => show('create')}><Plus size={16} />新建用户</button>}
+      actions={<Button type='button' onClick={() => show('create')}><Plus size={16} />新建用户</Button>}
       data={{ rows: data?.items ?? [], loading, error: loadError }} serverTotal={data?.total ?? 0}
       onRefresh={refresh} refreshing={loading}
       filters={<ListFilter label='角色' value={role} options={[...roles]}
         onSelect={(value) => query.setFilter('role', value)} />}
-      failure={(loadError || (!editor && error)) && <div className='af-alert-box' role='alert'>
+      failure={(loadError || (!editor && error)) && <Alert variant='destructive' className='af-alert-box'>
         {loadError || error}
-        <button type='button' onClick={() => { setError(''); refresh() }}>刷新列表</button>
-      </div>}
-      empty={<div className='af-empty'>
-        <strong>{query.hasFilters ? '没有匹配的用户' : '暂无用户'}</strong>
-        {query.hasFilters && <button type='button' className='af-link-btn' onClick={query.clear}>清除筛选条件</button>}
-      </div>}
+        <Button variant='outline' type='button' onClick={() => { setError(''); refresh() }}>刷新列表</Button>
+      </Alert>}
+      empty={<Empty className='af-empty'>
+        <EmptyTitle>{query.hasFilters ? '没有匹配的用户' : '暂无用户'}</EmptyTitle>
+        {query.hasFilters && <Button variant='link' type='button' className='af-link-btn' onClick={query.clear}>清除筛选条件</Button>}
+      </Empty>}
       columns={[
         { id: 'user', label: '用户', mobile: 'title', cell: (user) =>
           <Identity name={user.displayName} detail={user.username} note={user.id === currentId ? '本人' : null} /> },
         { id: 'role', label: '角色', width: '15%', cell: (user) => roleLabel(user.role) },
         { id: 'status', label: '状态', mobile: 'badge', width: '16%', cell: (user) =>
           <div className='af-user-status'>
-            <span className={'af-badge' + (user.enabled ? ' af-badge-success' : '')}>
+            <Badge variant='secondary' className={'af-badge' + (user.enabled ? ' af-badge-success' : '')}>
               <span className='af-dot' aria-hidden='true' />{user.enabled ? '已启用' : '已停用'}
-            </span>
+            </Badge>
             {user.mustChangePassword && <small className='af-muted'>待改密</small>}
           </div> },
         { id: 'lastLogin', label: '最近登录', width: '21%', cell: (user) => formatLoginTime(user.lastLoginAt) },
         { id: 'actions', label: '操作', mobile: 'action', width: '11rem', cell: (user) =>
           <div className='af-row-actions'>
-            <button type='button' disabled={busy} onClick={() => show('edit', user)}>编辑</button>
-            <button type='button' disabled={busy} onClick={() => show('reset', user)}>重置密码</button>
-            <button type='button' disabled={busy || user.id === currentId}
+            <Button variant='ghost' type='button' disabled={busy} onClick={() => show('edit', user)}>编辑</Button>
+            <Button variant='ghost' type='button' disabled={busy} onClick={() => show('reset', user)}>重置密码</Button>
+            <Button variant='ghost' type='button' disabled={busy || user.id === currentId}
               onClick={() => { setError(''); setTarget(user); setConfirmation('toggle') }}>
               {user.enabled ? '停用' : '启用'}
-            </button>
+            </Button>
           </div> },
       ]}
     />
@@ -220,31 +226,29 @@ export function UsersPage() {
       onClose={close} onSave={() => void save()}>
       {draft && <FieldGroup title={editor?.mode === 'reset' ? '临时密码' : '账号信息'}>
         {editor?.mode !== 'reset' && <>
-          <label><span>账号 *</span><input required readOnly={editor?.mode === 'edit'} value={draft.username}
-            autoComplete='off' onChange={(event) => updateDraft({ username: event.target.value })} /></label>
-          <label><span>显示名 *</span><input required value={draft.displayName}
-            onChange={(event) => updateDraft({ displayName: event.target.value })} /></label>
-          <label><span>角色 *</span><Select value={draft.role} options={[...roles]}
-            onValueChange={(role) => updateDraft({ role: role as UserRole })} /></label>
+          <Label><span>账号 *</span><Input required readOnly={editor?.mode === 'edit'} value={draft.username}
+            autoComplete='off' onChange={(event) => updateDraft({ username: event.target.value })} /></Label>
+          <Label><span>显示名 *</span><Input required value={draft.displayName}
+            onChange={(event) => updateDraft({ displayName: event.target.value })} /></Label>
+          <Label><span>角色 *</span><Select value={draft.role} options={[...roles]}
+            onValueChange={(role) => updateDraft({ role: role as UserRole })} /></Label>
           {editor?.mode === 'edit' && <small>角色变更后，该用户的所有旧登录将立即失效。</small>}
         </>}
-        {editor?.mode !== 'edit' && <label><span>临时密码 *</span>
-          <input required type='password' autoComplete='new-password' value={draft.temporaryPassword}
+        {editor?.mode !== 'edit' && <Label><span>临时密码 *</span>
+          <Input required type='password' autoComplete='new-password' value={draft.temporaryPassword}
             onChange={(event) => updateDraft({ temporaryPassword: event.target.value })} />
           <small>至少 {minimumPasswordLength} 个字符。用户下次登录须修改密码。</small>
-        </label>}
+        </Label>}
       </FieldGroup>}
+      <ConfirmDialog open={confirmation === 'reset' || confirmation === 'save-role'} busy={busy}
+        title={confirmation === 'reset' ? '确认重置密码？' : '确认变更角色？'}
+        description={'「' + editor?.user?.username + '」的所有旧登录将立即失效。'}
+        confirmLabel='确认' onCancel={() => setConfirmation(null)} onConfirm={() => void save()} />
     </FormDialog>
-    <ConfirmDialog open={confirmation !== null} busy={busy}
-      title={confirmation === 'toggle' ? (target?.enabled ? '确认停用' : '确认启用') + '「' + target?.username + '」？'
-        : confirmation === 'reset' ? '确认重置密码？' : '确认变更角色？'}
-      description={confirmation === 'toggle'
-        ? (target?.enabled ? '停用后，该用户的所有旧登录将立即失效。' : '启用后，该用户可以重新登录。')
-        : '「' + editor?.user?.username + '」的所有旧登录将立即失效。'}
-      danger={confirmation !== 'toggle' || target?.enabled} confirmLabel='确认' onCancel={() => setConfirmation(null)}
-      onConfirm={() => {
-        if (confirmation === 'toggle') void toggle()
-        else void save()
-      }} />
+    <ConfirmDialog open={confirmation === 'toggle'} busy={busy}
+      title={(target?.enabled ? '确认停用' : '确认启用') + '「' + target?.username + '」？'}
+      description={target?.enabled ? '停用后，该用户的所有旧登录将立即失效。' : '启用后，该用户可以重新登录。'}
+      danger={target?.enabled} confirmLabel='确认' onCancel={() => setConfirmation(null)}
+      onConfirm={() => void toggle()} />
   </>
 }

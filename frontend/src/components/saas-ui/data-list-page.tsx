@@ -1,4 +1,9 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Card } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
+import {
+  Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow,
+} from '@/components/ui/table'
 import type { Collection } from '../../hooks/use-collection'
 import type { ListQuery } from '../../hooks/use-list-query'
 import { ListToolbar, Pagination } from './list-controls'
@@ -24,6 +29,15 @@ type ListProps<T> = SectionProps & {
   refreshing: boolean
   empty: ReactNode
   failure?: ReactNode
+}
+
+export function ListSkeleton({ title }: { title: ReactNode }) {
+  return (
+    <div className='af-skeleton-list' role='status'>
+      <span className='su-sr'>正在加载{title}</span>
+      {[1, 2, 3].map((key) => <Skeleton key={key} className='af-skeleton-row' aria-hidden='true' />)}
+    </div>
+  )
 }
 
 export function DataListPage<T extends { id: number; enabled: boolean }>({
@@ -64,57 +78,54 @@ export function DataListPage<T extends { id: number; enabled: boolean }>({
 
   let content: ReactNode
   if (loading && !rows.length) {
-    content = (
-      <div className='af-skeleton-list' role='status'>
-        <span className='su-sr'>正在加载{page.title}</span>
-        {[1, 2, 3].map((key) => <div key={key} className='af-skeleton-row' aria-hidden='true' />)}
-      </div>
-    )
+    content = <ListSkeleton title={page.title} />
   } else if (compact) {
     content = items.length ? (
       <ul className='su-cards'>
         {items.map((item) => (
           <li key={item.id} data-disabled={!item.enabled}>
-            <div className='su-summary'>
-              {visible.filter((col) => col.mobile === 'title' || col.mobile === 'badge')
-                .map((col) => <div key={col.id}>{col.cell(item)}</div>)}
-            </div>
-            <dl>
-              {visible.filter((col) => !col.mobile).map((col) => (
-                <div key={col.id}><dt>{col.label}</dt><dd>{col.cell(item)}</dd></div>
-              ))}
-            </dl>
-            {visible.find((col) => col.mobile === 'action')?.cell(item)}
-            {detail?.(item)}
+            <Card size='sm' className='rounded-none px-3 ring-0'>
+              <div className='su-summary'>
+                {visible.filter((col) => col.mobile === 'title' || col.mobile === 'badge')
+                  .map((col) => <div key={col.id}>{col.cell(item)}</div>)}
+              </div>
+              <dl>
+                {visible.filter((col) => !col.mobile).map((col) => (
+                  <div key={col.id}><dt>{col.label}</dt><dd>{col.cell(item)}</dd></div>
+                ))}
+              </dl>
+              {visible.find((col) => col.mobile === 'action')?.cell(item)}
+              {detail?.(item)}
+            </Card>
           </li>
         ))}
       </ul>
     ) : empty
   } else {
     content = (
-      <table className='su-table' data-empty={!items.length}>
-        <caption className='su-sr'>{page.title}</caption>
+      <Table className='su-table' data-empty={!items.length}>
+        <TableCaption className='sr-only mt-0'>{page.title}</TableCaption>
         <colgroup>
           {visible.map((col) => <col key={col.id} style={{ width: col.width }} />)}
         </colgroup>
-        <thead><tr>
-          {visible.map((col) => <th key={col.id} scope='col'>{col.label}</th>)}
-        </tr></thead>
-        <tbody>
-          {!items.length && <tr><td colSpan={visible.length}>{empty}</td></tr>}
+        <TableHeader><TableRow>
+          {visible.map((col) => <TableHead key={col.id} scope='col'>{col.label}</TableHead>)}
+        </TableRow></TableHeader>
+        <TableBody>
+          {!items.length && <TableRow><TableCell colSpan={visible.length}>{empty}</TableCell></TableRow>}
           {items.map((item) => {
             const content = detail?.(item)
             return (
               <Fragment key={item.id}>
-                <tr data-disabled={!item.enabled}>
-                  {visible.map((col) => <td key={col.id}>{col.cell(item)}</td>)}
-                </tr>
-                {content && <tr className='su-detail-row'><td colSpan={visible.length}>{content}</td></tr>}
+                <TableRow data-disabled={!item.enabled}>
+                  {visible.map((col) => <TableCell key={col.id}>{col.cell(item)}</TableCell>)}
+                </TableRow>
+                {content && <TableRow className='su-detail-row'><TableCell colSpan={visible.length}>{content}</TableCell></TableRow>}
               </Fragment>
             )
           })}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     )
   }
 

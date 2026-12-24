@@ -11,7 +11,8 @@
 ## 前端
 
 - 沿用 [React、TypeScript 和 Vite](frontend/package.json)，开启严格类型检查，避免使用 `any`。页面和 [API 请求](frontend/src/api/) 分离。
-- 修改页面前查阅同类页面、[控制台组件](frontend/src/components/saas-ui/)和[样式](frontend/src/styles/)。复用现有布局、列表和表单，保持 Tailwind CSS 4 与 shadcn/ui base-nova 的紧凑风格。
+- [基础组件](frontend/src/components/ui/)使用 shadcn/ui 官方源码。新增组件时在 `frontend/` 运行 `npx shadcn add <组件名>`，沿用 [base-nova 配置](frontend/components.json)。主题通过 [Tailwind CSS 入口](frontend/src/index.css)和[主题变量](frontend/src/styles/theme.css)统一维护。
+- [控制台组件](frontend/src/components/saas-ui/)组合基础组件，封装表单校验、未保存提醒、列表筛选和分页等通用行为。页面优先复用现有封装，业务规则放在基础组件目录之外。
 - 新增、编辑和详情使用[居中弹窗](frontend/src/components/saas-ui/form-dialog.tsx)，长表单只滚动内容区。选择字段使用[统一下拉框](frontend/src/components/saas-ui/select.tsx)，区分空值选项与未选择状态。
 - Playground 流式状态、错误和 `AbortController` 集中在 [usePlaygroundStream](frontend/src/hooks/use-playground-stream.ts)。密钥输入框禁止回填明文，编辑时提示“留空则保持不变”。
 

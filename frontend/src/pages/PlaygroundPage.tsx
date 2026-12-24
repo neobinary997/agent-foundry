@@ -4,12 +4,19 @@ import {
   ArrowDown,
   Bot,
   Eraser,
-  Loader2,
   MessageSquarePlus,
   Send,
   Square,
   Trash2,
 } from 'lucide-react'
+import { Alert } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Empty, EmptyTitle, EmptyDescription } from '@/components/ui/empty'
+import { Label } from '@/components/ui/label'
+import { Spinner } from '@/components/ui/spinner'
+import { Textarea } from '@/components/ui/textarea'
+import { Hint } from '@/components/saas-ui/hint'
 import { PlaygroundReply, UserMessage } from '../components/playground-reply'
 import { groupMessages } from '../utils/playground-messages'
 import { Select } from '../components/saas-ui/select'
@@ -254,41 +261,41 @@ export function PlaygroundPage() {
       innerScroll
       actions={
         <>
-          <button
+          <Button variant='outline'
             type='button'
             disabled={selectedAgentId == null || busy}
             onClick={() => void handleNewSession()}
           >
             <MessageSquarePlus size={15} aria-hidden='true' />新建会话
-          </button>
-          <button
+          </Button>
+          <Button variant='outline'
             type='button'
             disabled={!activeSessionKey || busy}
             onClick={() => void handleClearMessages()}
           >
             <Eraser size={15} aria-hidden='true' />清空上下文
-          </button>
+          </Button>
         </>
       }
     >
       {(pageError || agents.error) && (
-        <div className='af-alert-box' role='alert'>
+        <Alert variant='destructive' className='af-alert-box'>
           <span>{pageError || agents.error}</span>
-          <button type='button' onClick={() => setPageError(null)}>关闭</button>
-        </div>
+          <Button variant='outline' type='button' onClick={() => setPageError(null)}>关闭</Button>
+        </Alert>
       )}
 
       {!agents.loading && agents.rows.length === 0 ? (
-        <div className='af-empty'>
+        <Empty className='af-empty'>
           <Bot size={28} aria-hidden='true' />
-          <strong>暂无可调试的 Agent</strong>
-          <span>请先前往 <Link className='af-link-btn' to='/agents'>Agent 管理</Link> 创建并绑定模型。</span>
-        </div>
+          <EmptyTitle>暂无可调试的 Agent</EmptyTitle>
+          <EmptyDescription>请先前往 <Link className='af-link-btn' to='/agents'>Agent 管理</Link> 创建并绑定模型。</EmptyDescription>
+        </Empty>
       ) : (
         <div className='af-playground-grid'>
           <aside className='af-pg-sidebar' aria-label='调试会话列表'>
             <div className='af-pg-sidebar-head'>
-              <label>
+              <Label>
                 <span>选择调试 Agent</span>
                 <Select
                   disabled={busy || agents.rows.length === 0}
@@ -305,7 +312,7 @@ export function PlaygroundPage() {
                     label: agent.name + (!agent.enabled ? ' [已停用]' : !agent.modelAvailable ? ' [模型不可用]' : ''),
                   }))}
                 />
-              </label>
+              </Label>
               {selectedAgent && (
                 <div className='af-muted af-pg-agent-info'>
                   <div>
@@ -333,31 +340,31 @@ export function PlaygroundPage() {
                     key={session.sessionKey}
                     className={`af-pg-session-item ${session.sessionKey === activeSessionKey ? 'is-active' : ''}`}
                   >
-                    <button
+                    <Hint text={session.title ?? session.sessionKey}>
+                      <Button variant='ghost'
+                        type='button'
+                        className='af-pg-session-title'
+                        aria-current={session.sessionKey === activeSessionKey ? 'true' : undefined}
+                        disabled={busy}
+                        onClick={() => {
+                          if (session.sessionKey === activeSessionKey) return
+                          stream.reset()
+                          setMessages([])
+                          setPendingUserText(null)
+                          setActiveSessionKey(session.sessionKey)
+                        }}
+                      >
+                        {session.title || '新调试会话'}
+                      </Button>
+                    </Hint>
+                    <Button variant='ghost' size='icon'
                       type='button'
-                      className='af-pg-session-title'
-                      title={session.title ?? session.sessionKey}
-                      aria-current={session.sessionKey === activeSessionKey ? 'true' : undefined}
-                      disabled={busy}
-                      onClick={() => {
-                        if (session.sessionKey === activeSessionKey) return
-                        stream.reset()
-                        setMessages([])
-                        setPendingUserText(null)
-                        setActiveSessionKey(session.sessionKey)
-                      }}
-                    >
-                      {session.title || '新调试会话'}
-                    </button>
-                    <button
-                      type='button'
-                      className='su-icon-button'
                       aria-label='删除会话'
                       disabled={busy}
                       onClick={() => void handleDeleteSession(session.sessionKey)}
                     >
                       <Trash2 size={13} aria-hidden='true' />
-                    </button>
+                    </Button>
                   </div>
                 ))
               )}
@@ -368,14 +375,14 @@ export function PlaygroundPage() {
             <div className='af-pg-topbar'>
               <div className='af-pg-title'>
                 <strong>{selectedAgent?.name ?? 'Playground'}</strong>
-                {activeSessionKey && <span className='af-mono af-muted' title={activeSessionKey}>{activeSessionKey}</span>}
+                {activeSessionKey && <Hint text={activeSessionKey}><span className='af-mono af-muted'>{activeSessionKey}</span></Hint>}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 {stream.state.streaming && (
-                  <span className='af-badge af-badge-warning'>
-                    <Loader2 size={12} className='su-spin' aria-hidden='true' />
+                  <Badge variant='secondary' className='af-badge af-badge-warning'>
+                    <Spinner className='size-3.5' aria-hidden='true' />
                     第 {Math.max(1, stream.state.step)} 步执行中
-                  </span>
+                  </Badge>
                 )}
                 {stream.state.metrics && !stream.state.streaming && (
                   <span className='af-muted af-mono'>
@@ -404,11 +411,11 @@ export function PlaygroundPage() {
                     messagesLoading || sessionsLoading ? (
                       <div className='af-muted'>正在加载对话历史...</div>
                     ) : (
-                      <div className='af-empty' style={{ margin: 'auto' }}>
+                      <Empty className='af-empty' style={{ margin: 'auto' }}>
                         <Bot size={26} aria-hidden='true' />
-                        <strong>开始在线调试</strong>
-                        <span>发送消息，查看模型回答和工具调用详情。</span>
-                      </div>
+                        <EmptyTitle>开始在线调试</EmptyTitle>
+                        <EmptyDescription>发送消息，查看模型回答和工具调用详情。</EmptyDescription>
+                      </Empty>
                     )
                   )}
                   {turns.map((turn) => {
@@ -431,14 +438,14 @@ export function PlaygroundPage() {
                 </div>
               </div>
               {showLatest && (
-                <button type='button' className='af-pg-latest' onClick={scrollToLatest}>
+                <Button variant='outline' type='button' className='af-pg-latest' onClick={scrollToLatest}>
                   <ArrowDown size={14} aria-hidden='true' />回到最新
-                </button>
+                </Button>
               )}
             </div>
 
             <div className='af-pg-composer'>
-              <textarea
+              <Textarea
                 rows={2}
                 placeholder={
                   !selectedAgent
@@ -453,18 +460,17 @@ export function PlaygroundPage() {
                 onKeyDown={handleKeyDown}
               />
               {stream.state.streaming ? (
-                <button type='button' className='af-btn-danger-solid' onClick={stream.stop}>
+                <Button variant='destructive' type='button' onClick={stream.stop}>
                   <Square size={14} aria-hidden='true' />停止
-                </button>
+                </Button>
               ) : (
-                <button
+                <Button
                   type='button'
-                  className='su-primary'
                   disabled={!canSend || !input.trim()}
                   onClick={() => void handleSend()}
                 >
                   <Send size={14} aria-hidden='true' />发送
-                </button>
+                </Button>
               )}
             </div>
           </div>

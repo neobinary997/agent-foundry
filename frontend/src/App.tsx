@@ -1,5 +1,8 @@
 import { useEffect } from 'react'
 import { createBrowserRouter, Navigate, Outlet, RouterProvider, useLocation } from 'react-router'
+import { Alert } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 import { useAuth } from './hooks/use-auth'
 import { restoreIdentity } from './api/auth'
 import { safeReturnPath, watchAuthChanges } from './utils/auth'
@@ -90,10 +93,10 @@ export function App() {
   if (auth.status === 'loading') return <div className='af-login-page'>正在恢复登录状态…</div>
   if (auth.status === 'error') return (
     <div className='af-login-page'>
-      <div className='af-login-card'>
-        <p role='alert'>{auth.error}</p>
-        <button type='button' className='su-primary' onClick={() => void restoreIdentity()}>重试</button>
-      </div>
+      <Card className='af-login-card'>
+        <Alert variant='destructive'>{auth.error}</Alert>
+        <Button type='button' onClick={() => void restoreIdentity()}>重试</Button>
+      </Card>
     </div>
   )
   return <RouterProvider router={router} />

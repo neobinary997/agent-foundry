@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import { createServer } from 'vite'
 
-const server = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true, include: [] }, server: { middlewareMode: true, ws: false }, appType: 'custom' })
+const server = await createServer({ optimizeDeps: { noDiscovery: true, include: [] }, server: { middlewareMode: true, ws: false }, appType: 'custom' })
 after(() => server.close())
 const { listLoginLogs, parseLoginLogFilters } = await server.ssrLoadModule('/src/api/login-logs.ts')
 const empty = { userId: '', username: '', result: '', from: '', to: '' }

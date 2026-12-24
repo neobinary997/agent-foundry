@@ -1,6 +1,15 @@
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router'
 import { Bot, ChevronDown, Cpu, History, LogOut, MessagesSquare, MessageSquareCode, Moon, KeyRound, ScrollText, Sun, Users, Wrench } from 'lucide-react'
+import { Alert } from '@/components/ui/alert'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
+  DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Separator } from '@/components/ui/separator'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { AppShell } from '../components/saas-ui/app-shell'
 import { logout } from '../api/auth'
 import { useAuth } from '../hooks/use-auth'
@@ -30,7 +39,6 @@ export function ConsoleLayout() {
   const operator = user?.displayName || user?.username || ''
   const [accountError, setAccountError] = useState<string | null>(null)
   const [loggingOut, setLoggingOut] = useState(false)
-  const menuId = useId()
   const themeLabel = theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'
 
   async function handleLogout() {
@@ -53,33 +61,38 @@ export function ConsoleLayout() {
       labels={{ menu: '主导航', close: '关闭导航', skip: '跳到正文', collapse: '收起侧栏', expand: '展开侧栏' }}
       tools={
         <>
-          <button type='button' className='su-icon-button' aria-label={themeLabel} data-tooltip={themeLabel} onClick={() => setTheme(toggleTheme())}>
-            {theme === 'dark' ? <Sun size={16} aria-hidden='true' /> : <Moon size={16} aria-hidden='true' />}
-          </button>
-          <span className='su-header-divider' aria-hidden='true' />
-          <div className='su-account'>
-            <button type='button' className='su-account-trigger' popoverTarget={menuId} aria-label={operator + '，账户菜单'}>
-              <span className='su-avatar' aria-hidden='true'>{operator.slice(0, 1).toUpperCase()}</span>
+          <Tooltip>
+            <TooltipTrigger render={<Button variant='ghost' size='icon' />} aria-label={themeLabel} onClick={() => setTheme(toggleTheme())}>
+              {theme === 'dark' ? <Sun aria-hidden='true' /> : <Moon aria-hidden='true' />}
+            </TooltipTrigger>
+            <TooltipContent>{themeLabel}</TooltipContent>
+          </Tooltip>
+          <Separator orientation='vertical' className='my-2' />
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant='ghost' className='su-account-trigger' />} aria-label={operator + '，账户菜单'}>
+              <Avatar className='size-7' aria-hidden='true'>
+                <AvatarFallback className='su-avatar'>{operator.slice(0, 1).toUpperCase()}</AvatarFallback>
+              </Avatar>
               <span className='su-account-name'>{operator}</span>
-              <ChevronDown size={14} aria-hidden='true' />
-            </button>
-            <div id={menuId} popover='auto' className='su-account-popover'>
-              <div className='af-muted' style={{ padding: '0.5rem' }}>
-                {user?.username} · {user?.role === 'SUPER_ADMIN' ? '超级管理员' : '管理员'}
-              </div>
-              <button type='button' popoverTarget={menuId} popoverTargetAction='hide'
-                onClick={() => navigate('/change-password', { state: { returnTo: window.location.pathname + window.location.search + window.location.hash } })}>
-                <KeyRound size={16} aria-hidden='true' />修改密码
-              </button>
-              <button type='button' disabled={loggingOut} popoverTarget={menuId} popoverTargetAction='hide' onClick={() => void handleLogout()}>
-                <LogOut size={16} aria-hidden='true' />退出
-              </button>
-            </div>
-          </div>
-          {accountError && <span role='alert'>{accountError}</span>}
+              <ChevronDown aria-hidden='true' />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align='end' className='w-48'>
+              <DropdownMenuGroup>
+                <DropdownMenuLabel className='wrap-anywhere'>{user?.username} · {user?.role === 'SUPER_ADMIN' ? '超级管理员' : '管理员'}</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => navigate('/change-password', { state: { returnTo: window.location.pathname + window.location.search + window.location.hash } })}>
+                  <KeyRound aria-hidden='true' />修改密码
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={loggingOut} onClick={() => void handleLogout()}>
+                  <LogOut aria-hidden='true' />退出
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {accountError && <Alert className='absolute top-12 right-2 z-10 max-w-xs' variant='destructive'>{accountError}</Alert>}
         </>
       }
-      navigation={
+      navigation={(collapsed) => (
         <>
           {[
             { title: '配置管理', items: CONFIG_NAV_ITEMS },
@@ -89,15 +102,18 @@ export function ConsoleLayout() {
             <div key={title}>
               <div className='su-nav-label'>{title}</div>
               {items.map(({ to, label, icon: Icon }) => (
-                <NavLink key={to} to={to} aria-label={label} data-tooltip={label}>
-                  <Icon size={16} aria-hidden='true' />
-                  <span data-nav-label=''>{label}</span>
-                </NavLink>
+                <Tooltip key={to}>
+                  <TooltipTrigger disabled={!collapsed} render={<NavLink to={to} />} aria-label={label}>
+                    <Icon size={16} aria-hidden='true' />
+                    <span data-nav-label=''>{label}</span>
+                  </TooltipTrigger>
+                  <TooltipContent side='right'>{label}</TooltipContent>
+                </Tooltip>
               ))}
             </div>
           ))}
         </>
-      }
+      )}
     >
       <Outlet />
     </AppShell>

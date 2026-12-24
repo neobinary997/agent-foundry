@@ -1,11 +1,16 @@
 import { memo } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Separator } from '@/components/ui/separator'
+import { Table } from '@/components/ui/table'
 
 const components: Components = {
+  input: ({ checked }) => <Checkbox className='inline-flex align-middle' disabled checked={!!checked} />,
+  hr: () => <Separator />,
   table: ({ children }) => (
     <div className='af-pg-table' tabIndex={0} role='region' aria-label='表格'>
-      <table>{children}</table>
+      <Table>{children}</Table>
     </div>
   ),
   a: ({ href, children }) => href

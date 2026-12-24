@@ -1,4 +1,8 @@
 import { useEffect, useState } from 'react'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { DialogFrame, FieldGroup } from './saas-ui/form-dialog'
 import { getRunDetail, type AgentRunDetailView } from '../api/runs'
 
@@ -70,33 +74,33 @@ export function RunDetailDialog({
       onClose={onClose}
       onSave={onClose}
     >
-      <button type='button' disabled={loading} onClick={() => setRevision((v) => v + 1)}>刷新运行详情</button>
+      <Button variant='outline' type='button' disabled={loading} onClick={() => setRevision((v) => v + 1)}>刷新运行详情</Button>
       {current && status && <FieldGroup title='执行概览'>
-        <div className='af-test-result'>
+        <Card className='af-test-result'>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <span className={status.cls}>
+            <Badge variant='secondary' className={status.cls}>
               <span className='af-dot' aria-hidden='true' />{status.text}
-            </span>
+            </Badge>
             {current.modelDisplayName && (
-              <span className='af-badge'>{current.modelDisplayName}</span>
+              <Badge variant='secondary' className='af-badge'>{current.modelDisplayName}</Badge>
             )}
             {current.sourceType && (
-              <span className='af-badge'>{current.sourceType}</span>
+              <Badge variant='secondary' className='af-badge'>{current.sourceType}</Badge>
             )}
           </div>
           <div className='af-test-metrics'>
-            <div className='af-test-metric'><span>循环步数</span><strong>{current.stepsCount}</strong></div>
-            <div className='af-test-metric'><span>工具调用</span><strong>{current.toolCallsCount}</strong></div>
-            <div className='af-test-metric'><span>耗时</span><strong>{current.durationMs != null ? `${current.durationMs} ms` : '—'}</strong></div>
-            <div className='af-test-metric'><span>Tokens (入/出)</span><strong>{current.promptTokens} / {current.completionTokens}</strong></div>
+            <Card className='af-test-metric'><span>循环步数</span><strong>{current.stepsCount}</strong></Card>
+            <Card className='af-test-metric'><span>工具调用</span><strong>{current.toolCallsCount}</strong></Card>
+            <Card className='af-test-metric'><span>耗时</span><strong>{current.durationMs != null ? `${current.durationMs} ms` : '—'}</strong></Card>
+            <Card className='af-test-metric'><span>Tokens (入/出)</span><strong>{current.promptTokens} / {current.completionTokens}</strong></Card>
           </div>
           {current.errorMessage && (
             <div className='af-field-error'>错误信息：{current.errorMessage}</div>
           )}
-        </div>
+        </Card>
       </FieldGroup>}
 
-      <FieldGroup title={<>消息与工具轨迹 <span className='af-badge'>{detail?.messages.length ?? 0} 条</span></>}>
+      <FieldGroup title={<>消息与工具轨迹 <Badge variant='secondary' className='af-badge'>{detail?.messages.length ?? 0} 条</Badge></>}>
         {loading ? (
           <div className='af-muted'>正在加载执行轨迹...</div>
         ) : error ? null : !detail || detail.messages.length === 0 ? (
@@ -104,7 +108,7 @@ export function RunDetailDialog({
         ) : (
           <div style={{ display: 'grid', gap: '0.625rem' }}>
             {detail.messages.map((msg) => (
-              <div key={msg.id} className='af-binding-card'>
+              <Card key={msg.id} className='af-binding-card'>
                 <div className='af-pg-role-head'>
                   <strong>
                     {msg.role === 'USER' ? '用户输入' : msg.role === 'ASSISTANT' ? '模型输出' : `工具返回 · ${msg.toolName ?? ''}`}
@@ -112,20 +116,24 @@ export function RunDetailDialog({
                   <span className='af-mono'>#{msg.id}</span>
                 </div>
                 {msg.reasoningContent && (
-                  <details className='af-pg-reasoning'>
-                    <summary>思考过程</summary>
-                    <pre className='af-pg-code'>{msg.reasoningContent}</pre>
-                  </details>
+                  <Collapsible className='af-pg-reasoning'>
+                    <CollapsibleTrigger>思考过程</CollapsibleTrigger>
+                    <CollapsibleContent>
+                      <pre className='af-pg-code'>{msg.reasoningContent}</pre>
+                    </CollapsibleContent>
+                  </Collapsible>
                 )}
                 {msg.toolCalls && msg.toolCalls.length > 0 && (
                   <div style={{ display: 'grid', gap: '0.375rem' }}>
                     {msg.toolCalls.map((tc) => (
-                      <details key={tc.id} className='af-pg-tool-card'>
-                        <summary>
+                      <Collapsible key={tc.id} className='af-pg-tool-card'>
+                        <CollapsibleTrigger>
                           <span className='af-mono'>调用工具: {tc.name}</span>
-                        </summary>
-                        <pre className='af-pg-code'>{tc.argumentsJson}</pre>
-                      </details>
+                        </CollapsibleTrigger>
+                        <CollapsibleContent>
+                          <pre className='af-pg-code'>{tc.argumentsJson}</pre>
+                        </CollapsibleContent>
+                      </Collapsible>
                     ))}
                   </div>
                 )}
@@ -133,9 +141,9 @@ export function RunDetailDialog({
                   <div className='af-pg-content'>{msg.content}</div>
                 )}
                 {msg.role === 'TOOL' && msg.isToolError && (
-                  <span className='af-badge af-badge-danger'>工具报错</span>
+                  <Badge variant='secondary' className='af-badge af-badge-danger'>工具报错</Badge>
                 )}
-              </div>
+              </Card>
             ))}
           </div>
         )}

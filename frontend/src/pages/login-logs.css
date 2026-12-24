@@ -15,7 +15,6 @@
 
 .login-log-filters input {
   width: 10rem;
-  font-size: 0.8125rem;
 }
 
 .login-log-filters .su-date-time { width: 13rem; }
@@ -34,6 +33,11 @@
 .login-log-table th:nth-child(2) { width: 22%; }
 .login-log-table th:nth-child(3) { width: 20%; }
 .login-log-table th:nth-child(4) { width: 9%; }
+
+@container (width < 44rem) {
+  .login-log-table[data-empty='true'] { min-width: 0; }
+  .login-log-table[data-empty='true'] thead { display: none; }
+}
 
 @container (width < 40rem) {
   .login-log-filters { gap: 0.5rem; }
