@@ -30,6 +30,10 @@ flowchart LR
 - **配置生效**　排队中的任务执行前会重新读取配置。切换渠道连接要等配置事务提交，避免使用已回滚的凭据。
 - **消息与执行**　[渠道适配器](../src/main/java/com/agentfoundry/channel/ChannelAdapter.java)负责协议和送达。飞书与 Playground 共用[会话调度与执行器](design/agent-runtime.md)，执行器决定下一步动作，网关只处理[模型协议](design/model-gateway.md)。
 
+### 规划中的知识库
+
+[知识库与 RAG 一期设计](design/knowledge-base.md)在现有进程内增加 `knowledge` 模块。管理端负责导入和测试，执行器在首次推理前调用检索。知识库通过网关调用向量模型，通过 `VectorStore` 访问 pgvector。上图保留当前已实现的依赖。
+
 ## 后续规划
 
 以下方向待评估，排期以[当前迭代](iterations/current.md)为准。

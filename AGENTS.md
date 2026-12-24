@@ -18,6 +18,7 @@
 | 控制台登录、角色与用户隔离 | [认证契约](docs/design/console-auth.md) · [权限矩阵](docs/business-rules.md#控制台认证与权限) · [会话归属](docs/business-rules.md#playground-归属) |
 | 同会话串行、上下文、Agent Loop、Playground 取消 | [运行时](docs/design/agent-runtime.md) |
 | 模型协议、SSE 分片、工具参数拼接 | [模型网关](docs/design/model-gateway.md) |
+| 知识库、Embedding、向量存储、RAG 检索 | [知识库一期设计](docs/design/knowledge-base.md) |
 | 远程 MCP、工具权限、截断、调用失败 | [MCP](docs/design/mcp-integration.md) |
 | 飞书接入、ACK、卡片送达、连接故障 | [飞书](docs/design/channel-feishu.md) |
 | 表结构、迁移、数据归属 | [数据结构](docs/database-schema.md) |
