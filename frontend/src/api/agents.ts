@@ -15,6 +15,9 @@ export type AgentMcpBindingView = {
   allowedTools: string[] | null
 }
 
+export const knowledgeModeLabels = { AUTO: '自动检索', TOOL: '工具检索' } as const
+export type KnowledgeMode = keyof typeof knowledgeModeLabels
+
 type KnowledgeSettings = {
   knowledgeBaseIds: number[]
   knowledgeTopK: number
@@ -23,6 +26,7 @@ type KnowledgeSettings = {
 }
 
 export type AgentView = KnowledgeSettings & {
+  knowledgeMode?: KnowledgeMode
   id: number
   name: string
   description: string | null
@@ -49,6 +53,7 @@ export type AgentView = KnowledgeSettings & {
 }
 
 export type SaveAgentPayload = KnowledgeSettings & {
+  knowledgeMode: KnowledgeMode
   name: string
   description: string | null
   runtimeType: string

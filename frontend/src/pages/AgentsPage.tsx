@@ -22,6 +22,7 @@ import { listMcpServers } from '../api/mcp'
 import {
   createAgent,
   deleteAgent,
+  knowledgeModeLabels,
   listAgents,
   toggleAgentEnabled,
   updateAgent,
@@ -61,6 +62,7 @@ function createEmptyDraft(defaultModelId: string): AgentDraft {
     enabled: true,
     mcpBindings: [],
     knowledgeBaseIds: [],
+    knowledgeMode: 'AUTO',
     ...retrievalDefaults,
     knowledgeMaxChars: '6000',
   }
@@ -81,6 +83,7 @@ function toDraft(item: AgentView): AgentDraft {
     historyWindowSize: String(item.historyWindowSize),
     enabled: item.enabled,
     knowledgeBaseIds: item.knowledgeBaseIds,
+    knowledgeMode: item.knowledgeMode ?? 'AUTO',
     knowledgeTopK: String(item.knowledgeTopK),
     knowledgeMinScore: String(item.knowledgeMinScore),
     knowledgeMaxChars: String(item.knowledgeMaxChars),
@@ -109,6 +112,7 @@ export function AgentsPage() {
   const preferred = models.rows.find((model) => model.enabled && model.providerEnabled) ?? models.rows[0]
 
   const boundModel = models.rows.find((model) => String(model.id) === draft.modelId)
+  const incompatible = draft.knowledgeBaseIds.length > 0 && draft.knowledgeMode === 'TOOL' && !boundModel?.supportTools
 
   function toggleMcpServer(serverId: number) {
     const exists = draft.mcpBindings.some((b) => b.mcpServerId === serverId)
@@ -202,6 +206,7 @@ export function AgentsPage() {
       enabled: draft.enabled,
       mcpBindings: draft.mcpBindings,
       knowledgeBaseIds: draft.knowledgeBaseIds,
+      knowledgeMode: knowledge.knowledgeMode,
       knowledgeTopK: Number(knowledge.knowledgeTopK),
       knowledgeMinScore: Number(knowledge.knowledgeMinScore),
       knowledgeMaxChars: Number(knowledge.knowledgeMaxChars),
@@ -241,7 +246,8 @@ export function AgentsPage() {
       )}
       columns={[
         { id: 'name', label: 'Agent 名称', mobile: 'title', cell: (item) => <Identity name={item.name} detail={item.description}
-          note={item.knowledgeBaseIds.length ? item.knowledgeBaseIds.length + ' 个知识库' : null} /> },
+          note={item.knowledgeBaseIds.length
+            ? `${item.knowledgeBaseIds.length} 个知识库 · ${knowledgeModeLabels[item.knowledgeMode ?? 'AUTO']}` : null} /> },
         {
           id: 'model',
           label: '绑定模型',
@@ -293,6 +299,7 @@ export function AgentsPage() {
     />
     <FormDialog size='large'
       {...editor.dialog}
+      saveDisabled={incompatible}
       title={editing ? `编辑 Agent · ${editing.name}` : '新建 Agent'}
       labels={{ cancel: '取消', save: editing ? '保存修改' : '创建 Agent', saving: '保存中...' }}
       onSave={handleSave}
@@ -336,6 +343,9 @@ export function AgentsPage() {
           {boundModel && (!boundModel.enabled || !boundModel.providerEnabled) && (
             <Badge variant='secondary' className='af-badge af-badge-warning'>所选模型或厂商已停用</Badge>
           )}
+          {incompatible && <span className='af-field-error' role='alert'>
+            请更换支持工具调用的模型，或在「绑定知识库」中改用自动检索。
+          </span>}
         </Label>
 
         <Label>
@@ -350,7 +360,7 @@ export function AgentsPage() {
         </Label>
       </FieldGroup>
 
-      {editor.dialog.open && <KnowledgeOptions agentId={editing?.id} draft={draft}
+      {editor.dialog.open && <KnowledgeOptions agentId={editing?.id} draft={draft} supportTools={!!boundModel?.supportTools}
         update={(changes) => setDraft({ ...draft, ...changes })} />}
 
       <FieldGroup

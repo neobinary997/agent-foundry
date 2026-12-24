@@ -1,9 +1,12 @@
 package com.agentfoundry.knowledge.indexing;
 
+import com.agentfoundry.admin.dto.SaveAgentRequest;
 import com.agentfoundry.admin.dto.SaveKnowledgeBaseRequest;
+import com.agentfoundry.admin.service.AgentAdminService;
 import com.agentfoundry.admin.service.ChunkPreviewService;
 import com.agentfoundry.admin.service.KnowledgeAdminService;
 import com.agentfoundry.common.exception.BizException;
+import com.agentfoundry.gateway.CancellationToken;
 import com.agentfoundry.knowledge.EmbeddingService;
 import com.agentfoundry.knowledge.document.DocumentChunker;
 import com.agentfoundry.knowledge.document.OfficeDocumentParser;
@@ -12,13 +15,18 @@ import com.agentfoundry.knowledge.retrieval.KnowledgeRetrievalService;
 import com.agentfoundry.knowledge.storage.LocalFileStorage;
 import com.agentfoundry.knowledge.store.PgVectorStore;
 import com.agentfoundry.knowledge.store.VectorStore;
+import com.agentfoundry.persistence.entity.AgentEntity;
 import com.agentfoundry.persistence.entity.LlmModelEntity;
 import com.agentfoundry.persistence.entity.LlmProviderEntity;
+import com.agentfoundry.persistence.mapper.AgentMapper;
+import com.agentfoundry.persistence.mapper.AgentMcpBindingMapper;
+import com.agentfoundry.persistence.mapper.ChannelMapper;
 import com.agentfoundry.persistence.mapper.KnowledgeIndexMapper;
 import com.agentfoundry.persistence.mapper.KnowledgeMapper;
 import com.agentfoundry.persistence.mapper.KnowledgeRetrievalMapper;
 import com.agentfoundry.persistence.mapper.LlmModelMapper;
 import com.agentfoundry.persistence.mapper.LlmProviderMapper;
+import com.agentfoundry.persistence.mapper.McpServerMapper;
 import com.agentfoundry.persistence.mapper.VectorMapper;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
@@ -61,7 +69,49 @@ class KnowledgePostgresTest {
     private EmbeddingService embeddings;
     private KnowledgeIndexWorker worker;
     private KnowledgeAdminService service;
+    private KnowledgeRetrievalService retrieval;
     private ChunkPreviewService previews;
+
+    @Test
+    void agentKnowledgeModeSurvivesLegacyEditsWithoutReindexing() {
+        tx.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long provider = provider(db.getMapper(LlmProviderMapper.class));
+            long base = service.save(null, request(model(models, provider, 2))).id();
+            var chat = new LlmModelEntity();
+            chat.setModelCode("chat");
+            chat.setDisplayName("Chat");
+            chat.setProviderId(provider);
+            chat.setContextWindow(4000);
+            chat.setSupportReasoning(false);
+            chat.setSupportTools(true);
+            chat.setEnabled(true);
+            models.insert(chat);
+
+            var agents = db.getMapper(AgentMapper.class);
+            var admin = new AgentAdminService(agents, models, db.getMapper(AgentMcpBindingMapper.class),
+                    db.getMapper(McpServerMapper.class), new tools.jackson.databind.ObjectMapper(),
+                    db.getMapper(ChannelMapper.class), event -> {});
+            var legacy = new SaveAgentRequest("助手", null, null, null, chat.getId(), "回答", null, null,
+                    null, null, null, null, true, null, null, null, null, null, null);
+            var created = admin.create(legacy);
+            assertThat(created.knowledgeMode()).isEqualTo("AUTO");
+            var tool = new SaveAgentRequest("助手", null, null, null, chat.getId(), "回答", null, null,
+                    null, null, null, null, true, null, List.of(base), 3, 0.5, 2000, "TOOL");
+            assertThat(admin.update(created.id(), tool).knowledgeMode()).isEqualTo("TOOL");
+            var updated = admin.update(created.id(), legacy);
+            assertThat(updated.knowledgeMode()).isEqualTo("TOOL");
+            assertThat(updated.knowledgeBaseIds()).containsExactly(base);
+            assertThat(agents.findById(created.id()).usesKnowledgeTool()).isTrue();
+            assertThat(admin.list("助手", true).getFirst().knowledgeMode()).isEqualTo("TOOL");
+            assertThat(jobs.hasWork(base)).isFalse();
+
+            chat.setSupportTools(false);
+            models.update(chat);
+            assertThatThrownBy(() -> admin.update(created.id(), legacy))
+                    .isInstanceOf(BizException.class).hasMessageContaining("工具调用");
+        });
+    }
 
     @BeforeEach
     void setUp(@TempDir Path files) throws Exception {
@@ -79,12 +129,55 @@ class KnowledgePostgresTest {
         var store = new LocalFileStorage(files);
         vectors = new PgVectorStore(db.getMapper(VectorMapper.class));
         embeddings = mock(EmbeddingService.class);
-        var retrieval = new KnowledgeRetrievalService(db.getMapper(KnowledgeRetrievalMapper.class), vectors, embeddings);
+        retrieval = new KnowledgeRetrievalService(db.getMapper(KnowledgeRetrievalMapper.class), vectors, embeddings);
         var uploads = new UploadDocumentSource(store, new OfficeDocumentParser());
         var chunker = new DocumentChunker();
         worker = new KnowledgeIndexWorker(bases, jobs, models, uploads, chunker, embeddings, vectors, store, tx);
         previews = new ChunkPreviewService(bases, models, uploads, chunker, new tools.jackson.databind.ObjectMapper());
         service = new KnowledgeAdminService(bases, jobs, models, store, vectors, retrieval, tx);
+    }
+
+    @Test
+    void toolChecksEnabledBindingsBeforeEmbeddingAndAgainWhenReadingSources() {
+        tx.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var agents = db.getMapper(AgentMapper.class);
+            var agent = new AgentEntity();
+            agent.setName("检索权限测试");
+            agent.setSystemPrompt("测试");
+            agent.setRuntimeType("NATIVE");
+            agent.setKnowledgeMode("TOOL");
+            agent.setEnabled(true);
+            agent.setMaxSteps(5);
+            agent.setRunTimeoutSeconds(120);
+            agent.setHistoryWindowSize(20);
+            agent.setToolResultMaxChars(8000);
+            agents.insert(agent);
+            long id = agent.getId();
+            long model = model(models, provider(db.getMapper(LlmProviderMapper.class)), 2);
+            long base = service.save(null, request(model)).id();
+            var ids = List.of(base);
+            var token = CancellationToken.none();
+            assertThat(retrieval.searchForAgent(id, ids, "未绑定", 5, 0, token)).isEmpty();
+            agents.insertKnowledgeBindings(id, ids);
+            service.toggle(base, false);
+            assertThat(retrieval.searchForAgent(id, ids, "已停用", 5, 0, token)).isEmpty();
+            service.toggle(base, true);
+            assertThat(retrieval.searchForAgent(id, List.of(base + 1), "本轮未绑定", 5, 0, token)).isEmpty();
+            verifyNoInteractions(embeddings);
+
+            var vector = List.of(new float[]{1, 0});
+            when(embeddings.embed(eq(model), anyList(), any(), anyInt())).thenReturn(vector);
+            service.upload(base, new MockMultipartFile("file", "手册.txt", "text/plain",
+                    "资料".getBytes(StandardCharsets.UTF_8)));
+            worker.process(jobs.claim());
+            assertThat(retrieval.searchForAgent(id, ids, "已绑定", 5, 0, token)).hasSize(1);
+            when(embeddings.embed(eq(model), eq(List.of("途中解绑")), any(), anyInt())).thenAnswer(call -> {
+                agents.deleteKnowledgeBindings(id);
+                return vector;
+            });
+            assertThat(retrieval.searchForAgent(id, ids, "途中解绑", 5, 0, token)).isEmpty();
+        });
     }
 
     @ParameterizedTest

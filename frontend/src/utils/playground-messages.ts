@@ -24,7 +24,12 @@ export type ConversationTurn = {
   steps: ReplyStep[]
 }
 
+export function isKnowledgeTool(name: string | null) {
+  return name === 'knowledge_search' || name === '知识库检索'
+}
+
 export function toolLabel(name: string, bindings: AgentMcpBindingView[]) {
+  if (isKnowledgeTool(name)) return '知识库检索'
   const match = /^mcp_(\d+)__(.+)$/.exec(name)
   if (!match) return name
   const server = bindings.find((binding) => String(binding.mcpServerId) === match[1])

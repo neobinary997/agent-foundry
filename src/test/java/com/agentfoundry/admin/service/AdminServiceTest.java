@@ -313,8 +313,36 @@ class AdminServiceTest {
     }
 
     private SaveAgentRequest agentWithKnowledge(List<Long> ids) {
+        return agentWithKnowledge(ids, null);
+    }
+
+    private SaveAgentRequest agentWithKnowledge(List<Long> ids, String mode) {
         return new SaveAgentRequest("助手", null, "NATIVE", null, 5L, "请回答",
-                null, null, 10, 180, 8000, 20, true, null, ids, 3, 0.5, 2000);
+                null, null, 10, 180, 8000, 20, true, null, ids, 3, 0.5, 2000, mode);
+    }
+
+    @Test
+    void rejectUnknownKnowledgeModeAndRequireCapableModelOnlyWhenBound() {
+        assertThatThrownBy(() -> agentAdminService.create(agentWithKnowledge(null, "UNSUPPORTED")))
+                .isInstanceOf(BizException.class).hasMessageContaining("检索模式");
+        var model = new LlmModelEntity();
+        model.setSupportTools(false);
+        when(modelMapper.findByIdForUpdate(5L)).thenReturn(model);
+        assertThatThrownBy(() -> agentAdminService.create(agentWithKnowledge(List.of(3L), "TOOL")))
+                .isInstanceOf(BizException.class).hasMessageContaining("工具调用");
+
+        var existing = new AgentEntity();
+        existing.setId(1L);
+        existing.setKnowledgeMode("TOOL");
+        existing.setKnowledgeBaseIds(new Long[]{3L});
+        when(agentMapper.findById(1L)).thenReturn(existing);
+        assertThatThrownBy(() -> agentAdminService.update(1L, agentWithKnowledge(null)))
+                .isInstanceOf(BizException.class).hasMessageContaining("工具调用");
+        when(agentMapper.update(existing)).thenReturn(1);
+        var unbound = agentAdminService.update(1L, agentWithKnowledge(List.of()));
+        assertThat(unbound.knowledgeMode()).isEqualTo("TOOL");
+        assertThat(unbound.knowledgeBaseIds()).isEmpty();
+        assertThat(existing.usesKnowledgeTool()).isFalse();
     }
 
     @Test
@@ -323,7 +351,7 @@ class AdminServiceTest {
 
         assertThatThrownBy(() -> agentAdminService.create(new SaveAgentRequest(
                 "NoModelAgent", null, "NATIVE", null, null, "You are helpful",
-                null, null, 10, 180, 8000, 20, true, null, null, null, null, null
+                null, null, 10, 180, 8000, 20, true, null, null, null, null, null, null
         )))
                 .isInstanceOf(BizException.class)
                 .extracting(ex -> ((BizException) ex).errorCode())
@@ -335,7 +363,7 @@ class AdminServiceTest {
 
         assertThatThrownBy(() -> agentAdminService.create(new SaveAgentRequest(
                 "TooManyStepsAgent", null, "NATIVE", null, 5L, "You are helpful",
-                null, null, 31, 180, 8000, 20, true, null, null, null, null, null
+                null, null, 31, 180, 8000, 20, true, null, null, null, null, null, null
         )))
                 .isInstanceOf(BizException.class)
                 .extracting(ex -> ((BizException) ex).errorCode())

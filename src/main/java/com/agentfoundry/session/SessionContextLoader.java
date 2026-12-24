@@ -4,6 +4,7 @@ import com.agentfoundry.gateway.LlmMessage;
 import com.agentfoundry.gateway.ToolCall;
 import com.agentfoundry.persistence.entity.ChatMessageEntity;
 import com.agentfoundry.persistence.mapper.ChatMessageMapper;
+import com.agentfoundry.runtime.RunTools;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -60,9 +61,13 @@ public class SessionContextLoader {
                     i++;
                 }
                 case "ASSISTANT" -> {
-                    List<ToolCall> toolCalls = parseToolCalls(msg.getToolCallsJson());
+                    var storedCalls = parseToolCalls(msg.getToolCallsJson());
+                    List<ToolCall> toolCalls = storedCalls.stream()
+                            .filter(call -> !RunTools.isKnowledgeSearch(call.name())).toList();
                     if (toolCalls.isEmpty()) {
-                        result.add(LlmMessage.assistant(msg.getContent(), msg.getReasoningContent(), List.of()));
+                        if (storedCalls.isEmpty() || (msg.getContent() != null && !msg.getContent().isBlank())) {
+                            result.add(LlmMessage.assistant(msg.getContent(), msg.getReasoningContent(), List.of()));
+                        }
                         i++;
                     } else {
                         // Ensure all tool_calls have matching following TOOL results to avoid provider 400 errors
@@ -77,7 +82,8 @@ public class SessionContextLoader {
                         int j = i + 1;
                         while (j < recent.size() && "TOOL".equalsIgnoreCase(recent.get(j).getRole())) {
                             ChatMessageEntity toolMsg = recent.get(j);
-                            if (toolMsg.getToolCallId() != null && expectedIds.contains(toolMsg.getToolCallId())) {
+                            if (!RunTools.isKnowledgeSearch(toolMsg.getToolName())
+                                    && toolMsg.getToolCallId() != null && expectedIds.contains(toolMsg.getToolCallId())) {
                                 matchedIds.add(toolMsg.getToolCallId());
                                 followingTools.add(LlmMessage.toolResult(
                                         toolMsg.getToolCallId(),
@@ -124,7 +130,7 @@ public class SessionContextLoader {
             List<ToolCall> list = objectMapper.readValue(toolCallsJson, new TypeReference<>() {});
             return list == null ? List.of() : list;
         } catch (RuntimeException ex) {
-            log.warn("Failed to parse tool_calls_json during context loading: {}", ex.getMessage());
+            log.warn("Failed to parse tool_calls_json during context loading: {}", ex.getClass().getSimpleName());
             return List.of();
         }
     }

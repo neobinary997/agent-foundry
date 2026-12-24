@@ -6,10 +6,12 @@ import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { knowledgeModeLabels, type KnowledgeMode } from '../api/agents'
 import { listChannels } from '../api/channels'
 import { listKnowledgeBases } from '../api/knowledge'
 import { useCollection } from '../hooks/use-collection'
 import { FieldGroup } from './saas-ui/form-dialog'
+import { Select } from './saas-ui/select'
 
 export type RetrievalDraft = {
   knowledgeTopK: string
@@ -18,6 +20,7 @@ export type RetrievalDraft = {
 
 export type KnowledgeDraft = RetrievalDraft & {
   knowledgeBaseIds: number[]
+  knowledgeMode: KnowledgeMode
   knowledgeMaxChars: string
 }
 
@@ -39,17 +42,20 @@ export function RetrievalFields({ draft, update }: {
   </div>
 }
 
-export function KnowledgeOptions({ agentId, draft, update }: {
+export function KnowledgeOptions({ agentId, draft, update, supportTools }: {
   agentId?: number
   draft: KnowledgeDraft
   update: (changes: Partial<KnowledgeDraft>) => void
+  supportTools: boolean
 }) {
   const bases = useCollection(listKnowledgeBases)
   const channels = useCollection(useCallback(async (signal: AbortSignal) => agentId
     ? (await listChannels('', '', signal)).filter((c) => c.agentId === agentId) : [], [agentId]))
   const ids = draft.knowledgeBaseIds
+  const toolMode = draft.knowledgeMode === 'TOOL'
 
-  return <FieldGroup title='绑定知识库' summary={ids.length ? `已选 ${ids.length} 个知识库 · Top ${draft.knowledgeTopK}` : '未绑定'}>
+  return <FieldGroup title='绑定知识库' summary={ids.length
+    ? `已选 ${ids.length} 个 · ${knowledgeModeLabels[draft.knowledgeMode]} · Top ${draft.knowledgeTopK}` : '未绑定'}>
     {bases.error ? <div className='af-field-error'>
       {bases.error} <Button type='button' variant='outline' onClick={bases.reload}>重试</Button>
     </div> : bases.loading ? <span className='af-muted'>正在加载知识库…</span>
@@ -71,10 +77,23 @@ export function KnowledgeOptions({ agentId, draft, update }: {
         })}
       </div>}
     {!!ids.length && <>
+      <Label>
+        <span>检索模式</span>
+        <Select value={draft.knowledgeMode} aria-label='检索模式'
+          onValueChange={(value) => update({ knowledgeMode: value as KnowledgeMode })}
+          options={[
+            { value: 'AUTO', label: knowledgeModeLabels.AUTO },
+            { value: 'TOOL', label: knowledgeModeLabels.TOOL, disabled: !supportTools },
+          ]} />
+        <small>{toolMode
+          ? '模型自行决定是否检索和查询内容，每次任务最多检索 3 次。所有检索共用参考资料总字符上限。'
+          : '每次回答前，用用户的原始问题检索一次。'}</small>
+        {!supportTools && <small>如需工具检索，请选择支持工具调用的对话模型。</small>}
+      </Label>
       <div className='text-sm text-muted-foreground'>
         {channels.error ? <div className='af-field-error'>无法确认关联渠道。<Button type='button' variant='link' onClick={channels.reload}>重试</Button></div>
           : !!channels.rows.length && <div>已关联飞书渠道：{channels.rows.map((c) => c.name).join('、')}</div>}
-        绑定后，使用此 Agent 的飞书私聊和群聊也可获得知识库内容。命中的资料会发送给对话模型。
+        使用此 Agent 的飞书私聊和群聊也可获得知识库内容。{toolMode ? '模型生成的查询' : '用户的原始问题'}会发送给向量模型，命中的资料会发送给对话模型。
       </div>
       <RetrievalFields draft={draft} update={update} />
       <Label><span>参考资料总字符上限（100 ~ 50000）</span>

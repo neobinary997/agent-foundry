@@ -1,8 +1,16 @@
 package com.agentfoundry.session;
 
+import com.agentfoundry.common.crypto.CryptoService;
 import com.agentfoundry.common.exception.BizException;
+import com.agentfoundry.gateway.LlmClient;
+import com.agentfoundry.gateway.LlmClientRegistry;
 import com.agentfoundry.gateway.LlmMessage;
+import com.agentfoundry.gateway.LlmProtocol;
+import com.agentfoundry.gateway.LlmRequest;
+import com.agentfoundry.gateway.LlmResponse;
 import com.agentfoundry.gateway.ToolCall;
+import com.agentfoundry.knowledge.retrieval.KnowledgeHit;
+import com.agentfoundry.knowledge.retrieval.KnowledgeRetrievalService;
 import com.agentfoundry.mcp.McpToolRouter;
 import com.agentfoundry.persistence.entity.AgentEntity;
 import com.agentfoundry.persistence.entity.AgentRunEntity;
@@ -24,11 +32,14 @@ import com.agentfoundry.runtime.AgentExecutorRegistry;
 import com.agentfoundry.runtime.AgentRunResult;
 import com.agentfoundry.runtime.AgentRunStatus;
 import com.agentfoundry.runtime.AgentRuntimeType;
+import com.agentfoundry.runtime.KnowledgeContext;
+import com.agentfoundry.runtime.NativeAgentExecutor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
@@ -44,8 +55,10 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class SessionDispatcherTest {
@@ -57,22 +70,22 @@ class SessionDispatcherTest {
     private final McpToolRouter tools = mock(McpToolRouter.class);
     private final AgentExecutor executor = mock(AgentExecutor.class);
     private final ChatSessionEntity session = new ChatSessionEntity();
+    private final AgentEntity agent = new AgentEntity();
+    private final LlmModelEntity model = new LlmModelEntity();
+    private final LlmProviderEntity provider = new LlmProviderEntity();
     private SessionDispatcher dispatcher;
 
     @BeforeEach
     void setUp() {
         LlmModelMapper models = mock(LlmModelMapper.class);
         LlmProviderMapper providers = mock(LlmProviderMapper.class);
-        AgentEntity agent = new AgentEntity();
         agent.setId(1L);
         agent.setRuntimeType("NATIVE");
         agent.setEnabled(true);
         agent.setModelId(2L);
-        LlmModelEntity model = new LlmModelEntity();
         model.setId(2L);
         model.setEnabled(true);
         model.setProviderId(3L);
-        LlmProviderEntity provider = new LlmProviderEntity();
         provider.setEnabled(true);
         when(agents.findById(1L)).thenReturn(agent);
         when(models.findById(2L)).thenReturn(model);
@@ -100,6 +113,87 @@ class SessionDispatcherTest {
     private InboundMessage message(String key) {
         return new InboundMessage(key, SessionSourceType.PLAYGROUND, ChatType.PLAYGROUND, null,
                 1L, null, null, "7", "示例用户", "hello", null, null, 7L);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"PLAYGROUND, 住宿能报多少", "GROUP, '[甲]: 住宿能报多少'"})
+    void playgroundAndFeishuGroupShareNativeKnowledgeToolLoop(ChatType type, String expectedPrompt) throws Exception {
+        String question = "住宿能报多少";
+        var inbound = type == ChatType.GROUP
+                ? new InboundMessage("7:1:GROUP:g", SessionSourceType.CHANNEL, type, 7L,
+                        1L, "g", null, "u", "甲", question, null, null, null)
+                : new InboundMessage(session.getSessionKey(), SessionSourceType.PLAYGROUND, type, null,
+                        1L, null, null, "7", "甲", question, null, null, 7L);
+        when(sessions.insert(any())).thenAnswer(call -> {
+            call.<ChatSessionEntity>getArgument(0).setId(6L);
+            return 1;
+        });
+        agent.setSystemPrompt("请依据制度作答");
+        agent.setKnowledgeBaseIds(new Long[]{9L});
+        agent.setKnowledgeMode("TOOL");
+        agent.setKnowledgeTopK(2);
+        model.setSupportTools(true);
+        provider.setProtocol("OPENAI");
+        var client = mock(LlmClient.class);
+        when(client.protocol()).thenReturn(LlmProtocol.OPENAI);
+        var search = new ToolCall("lookup", "knowledge_search", "{\"query\":\"差旅住宿标准\"}");
+        when(client.streamChat(any(), any(), any())).thenReturn(
+                new LlmResponse("", "", List.of(search), "tool_calls", null),
+                new LlmResponse("每晚 500 元，见资料 1。", "", List.of(), "stop", null));
+        var retrieval = mock(KnowledgeRetrievalService.class);
+        when(retrieval.searchForAgent(eq(1L), eq(List.of(9L)), eq("差旅住宿标准"), eq(2), eq(0.3), any()))
+                .thenReturn(List.of(new KnowledgeHit(9, "制度", 8, "差旅", 7, 0, "第三章", "每晚 500 元", 0.9)));
+        var json = new ObjectMapper();
+        var nativeExecutor = new NativeAgentExecutor(new LlmClientRegistry(List.of(client)), tools,
+                mock(CryptoService.class), messages, runs, json, new KnowledgeContext(retrieval, runs, json));
+        try {
+            when(executor.execute(any(), any(), any())).thenAnswer(call -> nativeExecutor.execute(
+                    call.getArgument(0), call.getArgument(1), call.getArgument(2)));
+            var result = dispatcher.dispatch(inbound, null, null).completionFuture().get(5, TimeUnit.SECONDS);
+            assertThat(result.status()).isEqualTo(AgentRunStatus.COMPLETED);
+            assertThat(result.toolCallsCount()).isOne();
+            assertThat(result.finalText()).contains("500 元", "资料 1");
+            var context = ArgumentCaptor.forClass(AgentExecutionContext.class);
+            verify(executor).execute(context.capture(), any(), any());
+            assertThat(context.getValue().rawQuestion()).isEqualTo(question);
+            assertThat(context.getValue().agent().usesKnowledgeTool()).isTrue();
+            var requests = ArgumentCaptor.forClass(LlmRequest.class);
+            verify(client, times(2)).streamChat(requests.capture(), any(), any());
+            var first = requests.getAllValues().getFirst();
+            assertThat(first.messages()).containsExactly(LlmMessage.user(expectedPrompt));
+            assertThat(first.tools()).extracting(tool -> tool.name()).containsExactly("knowledge_search");
+            var response = requests.getAllValues().getLast().messages().getLast();
+            assertThat(response.toolCallId()).isEqualTo("lookup");
+            assertThat(response.content()).contains("差旅", "第三章", "每晚 500 元");
+            verify(retrieval).searchForAgent(eq(1L), eq(List.of(9L)), eq("差旅住宿标准"), eq(2), eq(0.3), any());
+            verifyNoMoreInteractions(retrieval);
+        } finally {
+            nativeExecutor.destroy();
+        }
+    }
+
+    @Test
+    void knowledgeToolRequiresSupportedModelAtAdmissionAndDequeue() throws Exception {
+        agent.setKnowledgeBaseIds(new Long[]{9L});
+        agent.setKnowledgeMode("TOOL");
+        model.setSupportTools(false);
+        assertThatThrownBy(() -> dispatcher.dispatch(message(session.getSessionKey()), null, null))
+                .isInstanceOf(BizException.class).hasMessageContaining("工具调用");
+        verifyNoInteractions(runs);
+
+        model.setSupportTools(true);
+        var release = new CompletableFuture<Void>();
+        queue.submit(session.getSessionKey(), release::join);
+        List<AgentEvent> events = new ArrayList<>();
+        var handle = dispatcher.dispatch(message(session.getSessionKey()), events::add, null);
+        model.setSupportTools(false);
+        release.complete(null);
+        var result = handle.completionFuture().get(3, TimeUnit.SECONDS);
+        assertThat(result.status()).isEqualTo(AgentRunStatus.FAILED);
+        assertThat(result.errorMessage()).contains("工具调用");
+        assertThat(events).containsExactly(new AgentEvent.RunFailed(5L, "CONFIGURATION_ERROR", result.errorMessage()));
+        verifyNoInteractions(messages, tools);
+        verify(executor, never()).execute(any(), any(), any());
     }
 
     @Test

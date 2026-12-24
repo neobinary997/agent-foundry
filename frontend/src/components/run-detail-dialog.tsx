@@ -4,7 +4,9 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { DialogFrame, FieldGroup } from './saas-ui/form-dialog'
-import { getRunDetail, type AgentRunDetailView } from '../api/runs'
+import { knowledgeModeLabels } from '../api/agents'
+import { getRunDetail, type AgentRunDetailView, type KnowledgeTrace } from '../api/runs'
+import { isKnowledgeTool } from '../utils/playground-messages'
 
 function runStatusMeta(status: string) {
   switch (status) {
@@ -20,6 +22,36 @@ function runStatusMeta(status: string) {
     default:
       return { cls: 'af-badge af-badge-danger', text: '执行失败' }
   }
+}
+
+const retrievalStatus = {
+  EMPTY: '未命中相关资料',
+  FAILED: '检索失败',
+  LIMIT: '达到检索限制',
+  NOT_CALLED: '未调用检索工具',
+}
+
+export function KnowledgeTraceDetails({ trace }: { trace: KnowledgeTrace }) {
+  // Old records carry one automatic search directly on the trace.
+  const calls = trace.calls?.length ? trace.calls : [trace]
+  return <FieldGroup title={<>知识库检索 <Badge variant='secondary' className='af-badge'>
+    {knowledgeModeLabels[trace.mode ?? 'AUTO']}
+  </Badge></>}>
+    {calls.map((call, index) => <Card className='af-binding-card' key={index}>
+      <div className='af-binding-head flex-wrap'>
+        <strong>
+          {trace.mode === 'TOOL' && call.status !== 'NOT_CALLED' && `第 ${index + 1} 次 · `}
+          {call.status === 'HIT' ? `命中 ${call.hits.length} 个分片`
+            : call.status === 'EMPTY' && index > 0 ? '未命中新资料' : retrievalStatus[call.status]}
+        </strong>
+        {call.status !== 'NOT_CALLED' && <span className='af-muted'>{call.durationMs} ms</span>}
+      </div>
+      {call.hits.map((hit, i) => <div className='af-binding-head flex-wrap' key={hit.chunkId}>
+        <span>资料 {hit.id ?? i + 1} · 知识库 #{hit.knowledgeBaseId} · 文档 #{hit.documentId} · 分片 #{hit.chunkId}</span>
+        <span className='af-mono'>相似度 {hit.score.toFixed(4)}</span>
+      </div>)}
+    </Card>)}
+  </FieldGroup>
 }
 
 export function RunDetailDialog({
@@ -101,19 +133,7 @@ export function RunDetailDialog({
         </Card>
       </FieldGroup>}
 
-      {knowledge && <FieldGroup title='知识库检索'>
-        <Card className='af-binding-card'>
-          <div className='af-binding-head'>
-            <strong>{knowledge.status === 'FAILED' ? '检索失败' : knowledge.status === 'EMPTY'
-              ? '未命中相关资料' : `引用 ${knowledge.hits.length} 个分片`}</strong>
-            <span className='af-muted'>{knowledge.durationMs} ms</span>
-          </div>
-          {knowledge.hits.map((hit, index) => <div className='af-binding-head flex-wrap' key={hit.chunkId}>
-            <span>资料 {index + 1} · 知识库 #{hit.knowledgeBaseId} · 文档 #{hit.documentId} · 分片 #{hit.chunkId}</span>
-            <span className='af-mono'>相似度 {hit.score.toFixed(4)}</span>
-          </div>)}
-        </Card>
-      </FieldGroup>}
+      {knowledge && <KnowledgeTraceDetails trace={knowledge} />}
 
       <FieldGroup title={<>消息与工具轨迹 <Badge variant='secondary' className='af-badge'>{detail?.messages.length ?? 0} 条</Badge></>}>
         {loading ? (
@@ -126,7 +146,8 @@ export function RunDetailDialog({
               <Card key={msg.id} className='af-binding-card'>
                 <div className='af-pg-role-head'>
                   <strong>
-                    {msg.role === 'USER' ? '用户输入' : msg.role === 'ASSISTANT' ? '模型输出' : `工具返回 · ${msg.toolName ?? ''}`}
+                    {msg.role === 'USER' ? '用户输入' : msg.role === 'ASSISTANT' ? '模型输出'
+                      : `工具返回 · ${isKnowledgeTool(msg.toolName) ? '知识库检索' : msg.toolName ?? ''}`}
                   </strong>
                   <span className='af-mono'>#{msg.id}</span>
                 </div>
@@ -140,7 +161,9 @@ export function RunDetailDialog({
                 )}
                 {msg.toolCalls && msg.toolCalls.length > 0 && (
                   <div style={{ display: 'grid', gap: '0.375rem' }}>
-                    {msg.toolCalls.map((tc) => (
+                    {msg.toolCalls.map((tc) => isKnowledgeTool(tc.name) ? (
+                      <div key={tc.id} className='af-muted'>调用知识库检索 · 查询内容已隐藏</div>
+                    ) : (
                       <Collapsible key={tc.id} className='af-pg-tool-card'>
                         <CollapsibleTrigger>
                           <span className='af-mono'>调用工具: {tc.name}</span>
@@ -153,7 +176,8 @@ export function RunDetailDialog({
                   </div>
                 )}
                 {msg.content && (
-                  <div className='af-pg-content'>{msg.content}</div>
+                  <div className='af-pg-content'>{msg.role === 'TOOL' && isKnowledgeTool(msg.toolName)
+                    ? '检索摘要见上方「知识库检索」' : msg.content}</div>
                 )}
                 {msg.role === 'TOOL' && msg.isToolError && (
                   <Badge variant='secondary' className='af-badge af-badge-danger'>工具报错</Badge>

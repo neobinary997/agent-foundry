@@ -88,11 +88,12 @@ public class AgentAdminService {
         }
 
         String runtimeType = validateRuntimeType(req.runtimeType());
-        validateModelBinding(runtimeType, req.modelId());
+        AgentEntity entity = new AgentEntity();
+        configureKnowledge(entity, req);
+        validateModelBinding(runtimeType, req.modelId(), entity.usesKnowledgeTool());
         int maxSteps = validateMaxSteps(req.maxSteps());
         validateMcpBindings(req.mcpBindings());
 
-        AgentEntity entity = new AgentEntity();
         entity.setName(name);
         entity.setDescription(trimToNull(req.description()));
         entity.setRuntimeType(runtimeType);
@@ -107,7 +108,6 @@ public class AgentAdminService {
         entity.setHistoryWindowSize(req.historyWindowSize() != null ? req.historyWindowSize() : DEFAULT_HISTORY_WINDOW_SIZE);
         entity.setEnabled(req.enabled() == null || req.enabled());
 
-        configureKnowledge(entity, req);
         agentMapper.insert(entity);
         if (req.knowledgeBaseIds() != null) replaceKnowledge(entity.getId(), req.knowledgeBaseIds());
         if (req.mcpBindings() != null) {
@@ -126,7 +126,8 @@ public class AgentAdminService {
         }
 
         String runtimeType = validateRuntimeType(req.runtimeType());
-        validateModelBinding(runtimeType, req.modelId());
+        configureKnowledge(existing, req);
+        validateModelBinding(runtimeType, req.modelId(), existing.usesKnowledgeTool());
         int maxSteps = req.maxSteps() != null ? validateMaxSteps(req.maxSteps()) : existing.getMaxSteps();
         if (req.mcpBindings() != null) {
             validateMcpBindings(req.mcpBindings());
@@ -155,7 +156,6 @@ public class AgentAdminService {
             existing.setEnabled(req.enabled());
         }
 
-        configureKnowledge(existing, req);
         if (agentMapper.update(existing) == 0) {
             throw new BizException(ErrorCode.NOT_FOUND, "Agent 已被删除");
         }
@@ -199,6 +199,14 @@ public class AgentAdminService {
     }
 
     private void configureKnowledge(AgentEntity agent, SaveAgentRequest req) {
+        // Omitted bindings and mode retain their previous values. An empty list explicitly unbinds all bases.
+        if (req.knowledgeBaseIds() != null) agent.setKnowledgeBaseIds(req.knowledgeBaseIds().toArray(Long[]::new));
+        if (req.knowledgeMode() != null) {
+            if (!"AUTO".equals(req.knowledgeMode()) && !"TOOL".equals(req.knowledgeMode())) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "知识库检索模式仅支持 AUTO 或 TOOL");
+            }
+            agent.setKnowledgeMode(req.knowledgeMode());
+        }
         if (req.knowledgeTopK() != null) agent.setKnowledgeTopK(req.knowledgeTopK());
         if (req.knowledgeMinScore() != null) agent.setKnowledgeMinScore(req.knowledgeMinScore());
         if (req.knowledgeMaxChars() != null) agent.setKnowledgeMaxChars(req.knowledgeMaxChars());
@@ -298,7 +306,7 @@ public class AgentAdminService {
         return normalized;
     }
 
-    private void validateModelBinding(String runtimeType, Long modelId) {
+    private void validateModelBinding(String runtimeType, Long modelId, boolean requiresKnowledgeTool) {
         if (RUNTIME_NATIVE.equals(runtimeType)) {
             if (modelId == null) {
                 throw new BizException(ErrorCode.BAD_REQUEST, "NATIVE 模式必须绑定一个具体模型");
@@ -309,6 +317,9 @@ public class AgentAdminService {
             }
             if (!"CHAT".equals(model.getModelType())) {
                 throw new BizException(ErrorCode.BAD_REQUEST, "Agent 只能绑定对话模型");
+            }
+            if (requiresKnowledgeTool && !Boolean.TRUE.equals(model.getSupportTools())) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "知识库工具检索需要支持工具调用的对话模型");
             }
         }
     }

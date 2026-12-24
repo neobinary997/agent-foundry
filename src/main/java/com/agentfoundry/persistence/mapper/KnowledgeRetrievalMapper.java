@@ -10,6 +10,7 @@ public interface KnowledgeRetrievalMapper {
     record Source(long chunkId, String baseName, long documentId, String documentName,
                   int chunkIndex, String location, String content) {}
 
-    List<Target> targets(@Param("ids") List<Long> ids);
-    List<Source> sources(@Param("scope") VectorStore.Scope scope, @Param("ids") List<Long> ids);
+    List<Target> targets(@Param("ids") List<Long> ids, @Param("agentId") Long agentId);
+    List<Source> sources(@Param("scope") VectorStore.Scope scope, @Param("ids") List<Long> ids,
+                         @Param("agentId") Long agentId);
 }

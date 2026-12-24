@@ -16,12 +16,78 @@ const { KnowledgeSearch } = await server.ssrLoadModule('/src/pages/KnowledgeSear
 const { chunkDraft, chunkSettings, changedSettings, chunkSummary, validateChunks } = await server.ssrLoadModule('/src/utils/chunking.ts')
 const { ChunkingFields } = await server.ssrLoadModule('/src/components/chunking-fields.tsx')
 const { PreviewResults } = await server.ssrLoadModule('/src/pages/ChunkPreviewDialog.tsx')
+const { KnowledgeOptions } = await server.ssrLoadModule('/src/components/knowledge-options.tsx')
+const { KnowledgeTraceDetails } = await server.ssrLoadModule('/src/components/run-detail-dialog.tsx')
+const { isKnowledgeTool, toolLabel } = await server.ssrLoadModule('/src/utils/playground-messages.ts')
 
 const base = { id: 12, embeddingModelName: 'Embed', enabled: true, documentCount: 1 }
 const doc = { id: 8, name: '示例.md', status: 'PROCESSING', progress: 45, chunkCount: 5, sizeBytes: 100 }
 function docsHtml(document, overrides = {}) {
   return renderToStaticMarkup(h(KnowledgeDocuments, { base: { ...base, ...overrides }, docs: [document], reload() {} }))
 }
+
+test('Agent 绑定后展示检索模式及外发提示，模型不兼容时仍回显工具检索', () => {
+  const render = (knowledgeMode, supportTools, knowledgeBaseIds = [7]) => renderToStaticMarkup(h(KnowledgeOptions, {
+    draft: { knowledgeBaseIds, knowledgeMode, knowledgeMaxChars: '4000', knowledgeTopK: '6', knowledgeMinScore: '0.4' },
+    supportTools, update() {},
+  }))
+  assert.doesNotMatch(render('TOOL', false, []), /检索模式|工具检索|参考资料总字符上限/)
+  const auto = render('AUTO', false)
+  assert.match(auto, /自动检索 · Top 6/)
+  assert.match(auto, /用户的原始问题会发送给向量模型/)
+  assert.match(auto, /请选择支持工具调用的对话模型/)
+  const tool = render('TOOL', true)
+  assert.match(tool, /工具检索 · Top 6/)
+  assert.match(tool, /模型生成的查询会发送给向量模型/)
+  assert.match(tool, /最多检索 3 次/)
+  assert.doesNotMatch(tool, /请选择支持工具调用的对话模型/)
+  const switched = render('TOOL', false)
+  assert.match(switched, /工具检索 · Top 6/)
+  assert.match(switched, /请选择支持工具调用的对话模型/)
+})
+
+test('运行详情兼容旧版单次自动检索，按顺序显示资料编号', () => {
+  const hit = { knowledgeBaseId: 6, documentId: 7, chunkId: 8, score: 0.72345 }
+  const html = renderToStaticMarkup(h(KnowledgeTraceDetails, {
+    trace: { status: 'HIT', durationMs: 12, hits: [hit, { ...hit, chunkId: 9 }] },
+  }))
+  for (const text of ['自动检索', '命中 2 个分片', '12 ms', '资料 1', '资料 2', '相似度 0.7235']) {
+    assert.ok(html.includes(text), text)
+  }
+})
+
+test('工具检索按次展示状态和来源，区分未调用、未命中、失败和达到限制，不渲染原文', () => {
+  const hit = { id: 4, knowledgeBaseId: 6, documentId: 7, chunkId: 8, score: 0.91, content: '测试分片内容' }
+  const render = (calls) => renderToStaticMarkup(h(KnowledgeTraceDetails, {
+    trace: { mode: 'TOOL', status: calls.length ? 'HIT' : 'NOT_CALLED', durationMs: 30, calls, hits: [] },
+  }))
+  assert.match(render([]), /未调用检索工具/)
+  assert.doesNotMatch(render([]), /第 1 次|未命中/)
+  assert.match(render([
+    { status: 'HIT', durationMs: 15, hits: [hit] },
+    { status: 'EMPTY', durationMs: 15, hits: [] },
+  ]), /第 2 次 · 未命中新资料/)
+  const details = render([
+    { status: 'EMPTY', durationMs: 2, hits: [] },
+    { status: 'HIT', durationMs: 21, hits: [hit], query: '测试查询' },
+    { status: 'FAILED', durationMs: 7, hits: [] },
+    { status: 'LIMIT', durationMs: 0, hits: [] },
+  ])
+  for (const text of ['工具检索', '第 1 次 · 未命中相关资料', '第 2 次 · 命中 1 个分片', '21 ms',
+    '资料 4 · 知识库 #6 · 文档 #7 · 分片 #8', '第 3 次 · 检索失败', '第 4 次 · 达到检索限制']) {
+    assert.ok(details.includes(text), text)
+  }
+  assert.doesNotMatch(details, /测试分片内容|测试查询|未调用检索工具/)
+})
+
+test('知识库检索工具在历史和流式消息中均识别为内置工具，不混淆同名 MCP', () => {
+  for (const name of ['knowledge_search', '知识库检索']) {
+    assert.equal(isKnowledgeTool(name), true)
+    assert.equal(toolLabel(name, []), '知识库检索')
+  }
+  assert.equal(isKnowledgeTool('mcp_4__knowledge_search'), false)
+  assert.equal(toolLabel('mcp_4__knowledge_search', []), 'MCP #4 / knowledge_search')
+})
 
 test('单文档处理中保留旧版预览，禁止重复提交，失败后提示原因和重试', () => {
   const processing = docsHtml(doc)

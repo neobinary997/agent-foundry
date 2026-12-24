@@ -32,9 +32,20 @@ public class KnowledgeRetrievalService {
 
     public List<KnowledgeHit> search(List<Long> baseIds, String query, int topK, double minScore, int maxChars,
                                      CancellationToken token) {
+        return search(null, baseIds, query, topK, minScore, maxChars, token);
+    }
+
+    /** 工具在本轮跨次去重后按剩余字数裁剪，避免重复命中抢占正文预算。 */
+    public List<KnowledgeHit> searchForAgent(long agentId, List<Long> baseIds, String query, int topK,
+                                             double minScore, CancellationToken token) {
+        return search(agentId, baseIds, query, topK, minScore, Integer.MAX_VALUE, token);
+    }
+
+    private List<KnowledgeHit> search(Long agentId, List<Long> baseIds, String query, int topK, double minScore,
+                                      int maxChars, CancellationToken token) {
         if (baseIds == null || baseIds.isEmpty() || query.isBlank()) return List.of();
         checkCancelled(token);
-        var groups = mapper.targets(baseIds).stream()
+        var groups = mapper.targets(baseIds, agentId).stream()
                 .collect(Collectors.groupingBy(Target::modelId, LinkedHashMap::new, Collectors.toList()));
         List<List<KnowledgeHit>> ranked = new ArrayList<>();
         for (var group : groups.entrySet()) {
@@ -48,7 +59,8 @@ public class KnowledgeRetrievalService {
                 checkCancelled(token);
                 if (matches.isEmpty()) continue;
                 // 重新检查归属和当前版本。命中后已被移除或替换的片段直接舍弃。
-                Map<Long, Source> sources = mapper.sources(scope, matches.stream().map(VectorStore.Match::chunkId).toList())
+                var chunkIds = matches.stream().map(VectorStore.Match::chunkId).toList();
+                Map<Long, Source> sources = mapper.sources(scope, chunkIds, agentId)
                         .stream().collect(Collectors.toMap(Source::chunkId, Function.identity()));
                 for (var match : matches) {
                     Source s = sources.get(match.chunkId());

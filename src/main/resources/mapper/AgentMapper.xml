@@ -19,6 +19,7 @@
         <result property="toolResultMaxChars" column="tool_result_max_chars"/>
         <result property="historyWindowSize" column="history_window_size"/>
         <result property="knowledgeBaseIds" column="knowledge_base_ids" typeHandler="org.apache.ibatis.type.ArrayTypeHandler"/>
+        <result property="knowledgeMode" column="knowledge_mode"/>
         <result property="knowledgeTopK" column="knowledge_top_k"/>
         <result property="knowledgeMinScore" column="knowledge_min_score"/>
         <result property="knowledgeMaxChars" column="knowledge_max_chars"/>
@@ -48,6 +49,7 @@
         a.run_timeout_seconds,
         a.tool_result_max_chars,
         a.history_window_size,
+        a.knowledge_mode,
         a.knowledge_top_k,
         a.knowledge_min_score,
         a.knowledge_max_chars,
@@ -124,7 +126,7 @@
             max_steps,
             run_timeout_seconds,
             tool_result_max_chars,
-            knowledge_top_k, knowledge_min_score, knowledge_max_chars,
+            knowledge_mode, knowledge_top_k, knowledge_min_score, knowledge_max_chars,
             history_window_size,
             enabled
         ) VALUES (
@@ -139,7 +141,7 @@
             #{maxSteps},
             #{runTimeoutSeconds},
             #{toolResultMaxChars},
-            #{knowledgeTopK}, #{knowledgeMinScore}, #{knowledgeMaxChars},
+            #{knowledgeMode}, #{knowledgeTopK}, #{knowledgeMinScore}, #{knowledgeMaxChars},
             #{historyWindowSize},
             #{enabled}
         )
@@ -159,6 +161,7 @@
             max_steps = #{maxSteps},
             run_timeout_seconds = #{runTimeoutSeconds},
             tool_result_max_chars = #{toolResultMaxChars},
+            knowledge_mode = #{knowledgeMode},
             knowledge_top_k = #{knowledgeTopK},
             knowledge_min_score = #{knowledgeMinScore},
             knowledge_max_chars = #{knowledgeMaxChars},

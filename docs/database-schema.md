@@ -21,6 +21,8 @@
 
 [V5](../src/main/resources/db/postgresql/V5__chunking_strategy.sql) 为知识库和索引任务补充分片策略及专属配置，为未完成的索引任务补齐模型输入上限。升级保留原切法，不触发重建。后续变更见[配置与重建](design/knowledge-base.md#配置与重建)。
 
+[V6](../src/main/resources/db/postgresql/V6__agent_knowledge_mode.sql) 将[检索模式](design/knowledge-base.md#agent-检索模式)保存在 Agent 上，沿用现有绑定和索引。Run 仍使用原有摘要列，读取时兼容单次检索记录。
+
 知识库、厂商、Agent、MCP 服务和渠道名称以及同一厂商下的模型编码按小写值判重。外部消息 ID 与会话键按原值匹配，区分大小写。
 
 旧 MySQL 脚本仅保留历史，Flyway 只加载 PostgreSQL 脚本。切换数据库需新建专用库，不能复用旧数据卷或迁移记录，也不会导入旧数据。[回滚](deployment.md#回滚)到 MySQL 版本时需恢复对应的应用、配置和旧库，切换后在 PostgreSQL 中产生的数据不会同步回旧库。

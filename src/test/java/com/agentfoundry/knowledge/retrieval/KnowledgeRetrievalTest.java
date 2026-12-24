@@ -40,7 +40,7 @@ class KnowledgeRetrievalTest {
     @Test
     void embedsOncePerModelAndDiscardsReplacedMatches() {
         var ids = List.of(1L, 2L, 3L);
-        when(mapper.targets(ids)).thenReturn(List.of(new Target(1, 11, 2, 0),
+        when(mapper.targets(ids, null)).thenReturn(List.of(new Target(1, 11, 2, 0),
                 new Target(2, 11, 2, 0), new Target(3, 22, 3, 1)));
         when(embeddings.embed(eq(11L), any(), eq(token), anyInt())).thenReturn(List.of(new float[]{0, 1}));
         when(embeddings.embed(eq(22L), any(), eq(token), anyInt())).thenReturn(List.of(new float[]{0, 1, 1}));
@@ -56,7 +56,8 @@ class KnowledgeRetrievalTest {
     private void stub(VectorStore.Scope scope, long id, double score, String text) {
         when(store.search(eq(scope), any(), eq(3), eq(0.3)))
                 .thenReturn(List.of(new VectorStore.Match(99, 0.95), new VectorStore.Match(id, score)));
-        when(mapper.sources(scope, List.of(99L, id))).thenReturn(List.of(new Source(id, "资料库", id, "手册", 0, null, text)));
+        when(mapper.sources(scope, List.of(99L, id), null))
+                .thenReturn(List.of(new Source(id, "资料库", id, "手册", 0, null, text)));
     }
 
     @Test

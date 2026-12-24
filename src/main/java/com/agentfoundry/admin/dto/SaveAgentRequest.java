@@ -59,6 +59,7 @@ public record SaveAgentRequest(
         List<@NotNull @Positive Long> knowledgeBaseIds,
         @Min(1) @Max(20) Integer knowledgeTopK,
         @DecimalMin("-1") @DecimalMax("1") Double knowledgeMinScore,
-        @Min(100) @Max(50000) Integer knowledgeMaxChars
+        @Min(100) @Max(50000) Integer knowledgeMaxChars,
+        String knowledgeMode
 ) {
 }

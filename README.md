@@ -7,7 +7,7 @@
 ## 当前状态
 
 - 在控制台配置 OpenAI 兼容或 Anthropic 模型，为 Agent 绑定远程 MCP 服务并限制可用工具。
-- 在[知识库](docs/design/knowledge-base.md)上传 TXT、Markdown、PDF 或 DOCX，向量化前可[预览固定长度、递归或 Markdown 结构切分效果](docs/design/knowledge-base.md#分片策略与预览)。测试召回后绑定 Agent，在运行记录中查看参考资料来源。
+- 在[知识库](docs/design/knowledge-base.md)上传 TXT、Markdown、PDF 或 DOCX，向量化前可[预览分片效果](docs/design/knowledge-base.md#分片策略与预览)。绑定 Agent 时选择[自动检索或工具检索](docs/design/knowledge-base.md#agent-检索模式)，在运行记录中查看每次检索的来源。
 - 在 Playground 调试多轮对话、查看工具调用并请求停止生成。运行记录可按 Agent、来源、渠道和状态筛选。
 - 管理员使用个人账号登录，Playground 对话及运行记录按用户隔离。超级管理员可管理账号和查询登录日志。
 - 接入飞书私聊和群聊 @ 消息，通过流式卡片回复，在收件箱处理积压并核对送达结果。换绑后的上下文隔离见[飞书历史会话规则](docs/business-rules.md#飞书换绑后的历史会话)。

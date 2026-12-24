@@ -7,7 +7,7 @@
 - 执行队列满时 Run 记为 `FAILED`，错误码为 `QUEUE_FULL`。容量与空闲回收见 [SessionSerialExecutor](../../src/main/java/com/agentfoundry/session/SessionSerialExecutor.java)。
 - [历史窗口](../../src/main/java/com/agentfoundry/session/SessionContextLoader.java)可能切断工具调用。从首条用户消息开始，保留助手正文及结果齐全的调用组，跳过孤立结果。
 
-知识库检索计入执行总超时。当前的自动检索发生在首次推理前。[工具检索设计](knowledge-base.md#运行时检索)将检索放入现有工具循环，模型可以根据历史消息和其他工具的结果决定查询内容。两种模式共用下述步数与取消规则。
+知识库检索计入执行总超时。[自动检索](knowledge-base.md#agent-检索模式)发生在首次推理前。[工具检索](knowledge-base.md#内置检索工具)进入现有工具循环，模型可以根据历史消息和其他工具的结果决定查询内容。两种模式共用下述步数与取消规则。
 
 ## 步数与超时
 

@@ -4,7 +4,7 @@ import { Badge } from '@/components/ui/badge'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Spinner } from '@/components/ui/spinner'
 import type { AgentMcpBindingView } from '../api/agents'
-import { toolLabel, type ReplyStep, type ReplyTool } from '../utils/playground-messages'
+import { isKnowledgeTool, toolLabel, type ReplyStep, type ReplyTool } from '../utils/playground-messages'
 
 const Markdown = lazy(() => import('./playground-markdown'))
 
@@ -34,7 +34,9 @@ function ToolCall({ tool, bindings, streaming }: {
         <Badge variant='secondary' className={`af-badge af-badge-${color}`}>{label}</Badge>
         <ChevronRight className='af-pg-chevron' size={14} aria-hidden='true' />
       </CollapsibleTrigger>
-      <CollapsibleContent>
+      <CollapsibleContent>{isKnowledgeTool(tool.displayName) ? (
+        <div className='af-field-hint'>已隐藏查询内容和分片正文。可在运行详情查看检索摘要。</div>
+      ) : <>
         <div className='af-field-hint'>入参</div>
         <pre className='af-pg-code'>{tool.argumentsJson}</pre>
         {result != null && (
@@ -43,7 +45,7 @@ function ToolCall({ tool, bindings, streaming }: {
             <pre className='af-pg-code'>{result}</pre>
           </>
         )}
-      </CollapsibleContent>
+      </>}</CollapsibleContent>
     </Collapsible>
   )
 }

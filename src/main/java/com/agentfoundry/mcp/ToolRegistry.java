@@ -2,7 +2,7 @@ package com.agentfoundry.mcp;
 
 import com.agentfoundry.gateway.ToolDefinition;
 
-import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -63,6 +63,7 @@ public final class ToolRegistry {
 
     public static final class Builder {
         private final Map<String, RegisteredTool> entries = new LinkedHashMap<>();
+        private final Set<String> conflicts = new HashSet<>();
 
         public Builder registerServerTools(
                 McpServerConfig server,
@@ -80,6 +81,13 @@ public final class ToolRegistry {
                     continue;
                 }
                 String exposedName = ToolNamespaceCodec.encode(server.id(), tool.name());
+                if (conflicts.contains(exposedName)) continue;
+                // Distinct remote names can collapse to the same model-safe identifier.
+                if (entries.containsKey(exposedName)) {
+                    entries.remove(exposedName);
+                    conflicts.add(exposedName);
+                    continue;
+                }
                 String displayName = ToolNamespaceCodec.displayName(server.name(), tool.name());
                 String desc = tool.description();
                 if (desc == null || desc.isBlank()) {

@@ -1,4 +1,5 @@
 import { apiRequest, buildQuery } from './client'
+import type { KnowledgeMode } from './agents'
 
 export type ToolCallView = {
   id: string
@@ -54,13 +55,23 @@ export type AgentRunView = {
   createdAt: string
 }
 
+type KnowledgeCall = {
+  status: 'HIT' | 'EMPTY' | 'FAILED' | 'LIMIT'
+  durationMs: number
+  hits: { id?: number | null; knowledgeBaseId: number; documentId: number; chunkId: number; score: number }[]
+}
+
+export type KnowledgeTrace = {
+  mode?: KnowledgeMode | null
+  calls?: KnowledgeCall[] | null
+  status: KnowledgeCall['status'] | 'NOT_CALLED'
+  durationMs: number
+  hits: KnowledgeCall['hits']
+}
+
 export type AgentRunDetailView = {
   run: AgentRunView
-  knowledge?: {
-    status: 'HIT' | 'EMPTY' | 'FAILED'
-    durationMs: number
-    hits: { knowledgeBaseId: number; documentId: number; chunkId: number; score: number }[]
-  } | null
+  knowledge?: KnowledgeTrace | null
   messages: ChatMessageView[]
 }
 
