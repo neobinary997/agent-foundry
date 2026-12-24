@@ -131,7 +131,6 @@
                     <!-- Keep local overrides available to spring-boot:run only. -->
                     <forceCreation>true</forceCreation>
                     <excludes>
-                        <exclude>db/migration/**</exclude>
                         <exclude>**/application-local.*</exclude>
                         <exclude>**/.env</exclude>
                         <exclude>**/.env.*</exclude>
