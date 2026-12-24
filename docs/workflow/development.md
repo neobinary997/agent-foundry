@@ -16,6 +16,8 @@
 | 脚本、配置 | 检查语法和受影响的路径，可用模拟响应 |
 | 整体验收、打包 | 一次验证跨端关键流程，按交付范围运行 `make check`、`make build` 和前端测试（在 `frontend/` 运行 `node --test test/*.test.mjs`） |
 
+[Makefile](../../Makefile) 和[当前 CI](../../.github/workflows/ci.yml) 均未运行前端 Node 测试。涉及知识库 SQL 或向量检索时，核对[专用库集成测试](../design/knowledge-base.md#数据与索引)是否实际执行。CI 的 PostgreSQL 冒烟测试覆盖[登录、配置和会话读写](../../scripts/check-postgres.mjs)，不包含向量入库与召回。
+
 同批共用检查结果，修复后只重跑受影响部分。交付前核对差异并执行 `git diff --check`。保留现有测试、类型检查和 CI。失败先定位原因，不跳过失败用例或放宽检查。说明未通过或未验证的部分和影响。
 
 ## 提交与评审

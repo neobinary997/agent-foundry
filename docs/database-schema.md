@@ -9,7 +9,7 @@
 | 配置能保存但不能执行 | 数据库允许部分引用为空，执行前仍要满足[模型、Agent 和渠道条件](business-rules.md#配置与删除保护)。工具绑定的空值和空数组有[不同授权含义](design/mcp-integration.md#工具权限) |
 | 飞书消息未回复 | 从收件箱的 `run_id` 查执行结果。积压消息可能还没有 Run，运行成功也可能[送达失败](design/channel-feishu.md#发送失败与排查) |
 | 渠道换绑 | 收件箱按原始会话键排队，执行历史按[实际分派的 Agent](business-rules.md#飞书换绑后的历史会话)隔离。不能用渠道当前绑定反推历史归属 |
-| 知识库有文档但没有召回 | 核对[生效版本和向量模型](design/knowledge-base.md#数据与索引)，查看处理任务状态。切换模型前的索引与在建索引不可混用 |
+| 知识库有文档但没有召回 | 按[向量查询](../src/main/resources/mapper/VectorMapper.xml)核对库的启用状态、生效模型和维度。向量版本须与所属文档的生效版本一致，单文档处理后可与[整库版本](design/knowledge-base.md#数据与索引)不同 |
 | 删除对话后仍有运行记录 | Run 独立保存归属，原会话可能已不存在。列表、详情和取消操作按[归属规则](business-rules.md#playground-归属)校验 |
 | 恢复备份后无法解密 | 数据库中的厂商、MCP 和渠道凭据依赖[原主密钥](deployment.md#连接与密钥配置)，单独恢复数据库不足以恢复调用能力 |
 
@@ -19,7 +19,7 @@
 
 已有 V1 数据库升级到知识库版本前先完成[数据库与文件准备](deployment.md#选择数据库)。[V2](../src/main/resources/db/postgresql/V2__model_types.sql) 将存量模型归入对话类型，[V3](../src/main/resources/db/postgresql/V3__knowledge.sql) 建立知识库和绑定关系，[V4](../src/main/resources/db/postgresql/V4__agent_knowledge.sql) 保存 Agent 检索参数和 Run 来源摘要。既有 Agent 默认不绑定知识库。旧版本不能识别向量模型，回滚须先核对模型绑定和数据兼容性。
 
-[V5](../src/main/resources/db/postgresql/V5__chunking_strategy.sql) 为知识库和索引任务补充分片策略及专属配置，为未完成的索引任务补齐模型输入上限。升级保留原切法，不触发重建。后续变更见[配置与重建](design/knowledge-base.md#配置与重建)。
+[V5](../src/main/resources/db/postgresql/V5__chunking_strategy.sql) 为已有知识库和任务保留固定长度切分，只为排队和处理中的索引任务回填模型输入上限。升级不触发重建。新库的[默认策略](design/knowledge-base.md#策略选择)由应用指定。
 
 [V6](../src/main/resources/db/postgresql/V6__agent_knowledge_mode.sql) 将[检索模式](design/knowledge-base.md#agent-检索模式)保存在 Agent 上，沿用现有绑定和索引。Run 仍使用原有摘要列，读取时兼容单次检索记录。
 

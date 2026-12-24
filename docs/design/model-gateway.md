@@ -13,7 +13,7 @@
 | [OpenAI 兼容](../../src/main/java/com/agentfoundry/gateway/OpenAiCompatibleLlmClient.java) | 同一轮可能交错返回多个工具调用，按 `index` 拼接参数。思考和正文分别转发，允许兼容端点缺少用量字段 |
 | [Anthropic Messages](../../src/main/java/com/agentfoundry/gateway/AnthropicLlmClient.java) | 按内容块索引拼接工具输入。连续的工具结果合入同一条用户消息，保留调用 ID 与错误标志。请求必须带输出上限 |
 
-兼容端点可能已包含版本或完整路径，统一用 [LlmUrlUtils](../../src/main/java/com/agentfoundry/gateway/LlmUrlUtils.java) 处理，避免重复拼接。
+[LlmUrlUtils](../../src/main/java/com/agentfoundry/gateway/LlmUrlUtils.java) 识别以 `/v1` 结尾的地址和完整接口路径。OpenAI 兼容厂商的地址若以 `/chat/completions` 或 `/embeddings` 结尾，网关会按请求类型替换末尾路径。使用其他版本前缀时请填写完整接口路径，否则网关会额外追加 `/v1`。[厂商地址](../../src/main/java/com/agentfoundry/admin/dto/ProviderView.java)会在管理接口中返回，凭据请填入 API Key 或额外请求头。
 
 ## 流结束与失败
 

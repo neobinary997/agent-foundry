@@ -11,18 +11,18 @@
 | `gateway.EmbeddingClient` | 接收已解析的模型配置、文本批次、超时与取消信号，按输入顺序返回向量及可用的用量信息 | OpenAI 兼容 Embeddings 协议，复用[网关](model-gateway.md)的 HTTP 客户端、地址处理与错误脱敏 |
 | `DocumentSource` | 按来源标识取得内容，统一输出 [Document](#文档来源与原件存储) | `UploadDocumentSource` 读取手动上传的原件，调用解析器 |
 | `FileStorage` | 按存储键保存、读取和删除原件 | `LocalFileStorage` 使用本地磁盘 |
-| `knowledge.document.DocumentParser` | 从文件中提取文本及页码或段落位置 | TXT、Markdown、可提取文字的 PDF 和 Word（DOCX） |
+| `knowledge.document.DocumentParser` | 提取正文，保留 PDF 页码。其他格式的段落位置由切分器计算 | TXT、Markdown、可提取文字的 PDF 和 Word（DOCX） |
 | `knowledge.document` 与 `knowledge.indexing` | 切分标准化文档，调度批量向量化并发布可检索版本 | [可选分片策略](#分片策略与预览)与持久化索引任务 |
 | `knowledge.store.VectorStore` | 按稳定的分片标识批量写入或覆盖，按文档、版本或库删除，按限定范围检索 | `PgVectorStore`，SQL 集中在 Mapper XML |
 | `knowledge.retrieval` | 解析允许检索的库，生成问题向量，合并命中项并按预算组装资料 | 检索测试与 Agent 共用 |
 
-向量查询必须指定知识库范围、模型、维度和有效版本条件，可附文档过滤、Top K 和最低相似度。空范围返回空结果。存储接口返回分片标识和相似度，检索层校验归属并读取正文。向量类型、距离运算符和索引细节留在适配器内。
+向量查询必须指定知识库范围、模型、维度、生效版本、Top K 和最低相似度，可附文档过滤条件。空范围返回空结果。存储接口返回分片标识和相似度，检索层校验归属并读取正文。向量类型、距离运算符和索引细节留在适配器内。
 
 ## 文档来源与原件存储
 
 **统一输入。** `DocumentSource` 交给切分器的 `Document` 包含标题、正文（纯文本或 Markdown）、来源类型与稳定标识、内容版本、更新时间，以及可选的原始链接、位置标记和扩展元数据。切分、向量化和索引构建只消费标准化内容，保留引用所需的来源和位置。下游无需访问文件路径、上传请求或第三方 SDK。
 
-**手动上传。** 一期仅实现上传来源。原件写入[本地持久目录](../deployment.md#知识库原件与备份)。存储键由服务端生成，原始文件名仅用于展示，同名上传互不覆盖。数据库保存来源信息、文件元数据和存储键。
+**手动上传。** 原件写入[本地持久目录](../deployment.md#知识库原件与备份)。服务端为每次上传生成独立的来源标识和存储键，同名文件互不覆盖。原始文件名用作文档标题和引用来源，[解析器](../../src/main/java/com/agentfoundry/knowledge/document/OfficeDocumentParser.java)按扩展名选择格式，TXT 和 Markdown（`.md`）须用 UTF-8 编码。
 
 **后续连接器。** 未来由独立的连接器模块负责第三方授权、读取和增量同步。以飞书知识库为例，来源适配器可直接把在线正文转换为 `Document`，无需生成本地文件。现有飞书消息渠道只负责对话接入和送达。一期不开发连接器或同步任务。
 
@@ -32,7 +32,7 @@
 
 ### 策略选择
 
-每个知识库选用一种策略。创建和编辑时显示策略说明、分片长度、重叠长度及该策略支持的选项。新库默认递归切分，通用参数沿用 800 字符、重叠 100 字符。存量库保留原有切法和参数。
+每个知识库选用一种策略。创建和编辑时显示策略说明、分片长度、重叠长度及该策略支持的选项。新库默认递归切分，长度与重叠量的初始值见[管理端表单](../../frontend/src/utils/chunking.ts)。存量库保留原有切法和参数。
 
 | 策略 | 切分规则 | 适用内容 |
 | --- | --- | --- |
@@ -49,8 +49,9 @@
 [切分器](../../src/main/java/com/agentfoundry/knowledge/document/DocumentChunker.java)按配置选择 [ChunkingStrategy](../../src/main/java/com/agentfoundry/knowledge/document/ChunkingStrategy.java) 实现，接收标准化文档，按原文顺序返回分片。策略不读取原件、不访问数据库、不调用模型。预览与[索引任务](../../src/main/java/com/agentfoundry/knowledge/indexing/KnowledgeIndexWorker.java)共用该入口及[切分限制](#数据与索引)，有效长度受模型输入上限约束。重叠量必须小于有效长度。
 
 - [配置校验](../../src/main/java/com/agentfoundry/knowledge/document/ChunkingConfig.java)按策略限定可用选项并补齐默认值。旧客户端创建时省略策略采用新库默认值，编辑时省略策略及专属选项则保留原配置。
-- [V5 迁移](../../src/main/resources/db/postgresql/V5__chunking_strategy.sql)将存量库与旧任务回填为 `FIXED`。任务入队时记录策略、参数和模型输入上限，执行和中断恢复时使用该快照。
-- 比较规范化后的生效配置，避免仅因 JSON 顺序或显式默认值而重建。空库直接保存。非空库变更策略或切分参数时展示受影响文档数和模型调用提示，确认后按任务快照整库重建。成功后原子切换配置和索引，失败时旧配置和索引继续服务。
+- 任务入队时记录策略、参数和模型输入上限，执行和中断恢复时使用该快照。旧任务的回填规则见[数据库升级](../database-schema.md#postgresql-基线与兼容性)。
+- [保存设置](../../src/main/java/com/agentfoundry/admin/service/KnowledgeAdminService.java)时比较规范化后的配置，避免仅因 JSON 顺序或显式默认值而重建。空库直接保存。非空库变更向量模型、策略或切分参数时提示受影响文档数和模型费用，确认后整库重建。名称、描述及启停状态在保存时生效，模型和切分配置随[索引发布](#数据与索引)一起切换。
+- 库内有排队或处理中的索引任务时无法发起重建。整库重建期间暂停上传、重试、重新处理和删除单份文档，已启用的库继续使用原索引检索。
 
 ### 向量化前预览
 
@@ -62,16 +63,16 @@
 
 ## 模型管理
 
-在现有[模型表单](../../frontend/src/pages/ModelDialog.tsx)增加类型选择。厂商负责协议、地址和凭据，模型负责用途。同一厂商可挂两类模型，保留原有编码唯一性。已有模型迁移为 `CHAT`。
+厂商负责协议、地址和凭据，在[模型表单](../../frontend/src/pages/ModelDialog.tsx)选择用途。同一厂商下的两类模型共用[编码唯一性约束](../business-rules.md#配置与删除保护)。
 
 | `llm_model.model_type` | 配置与使用方 | 连通性测试 |
 | --- | --- | --- |
 | `CHAT` | 保留上下文窗口、输出上限、工具和推理能力。供 Agent 选择 | 沿用流式对话测试 |
 | `EMBEDDING` | 配置向量维度、单条最大输入 Token。供知识库选择，隐藏并禁用对话能力 | 用短文本测试，展示实际维度、耗时及可用的用量信息 |
 
-- 列表可按类型过滤。已有模型按其类型测试，手动输入模型编码时可选类型，默认对话。一期仅对 `OPENAI` 兼容协议开放向量模型，实际能力通过测试验证。
-- 保存绑定和执行时均校验类型。厂商或模型停用后保留绑定，停止新调用。删除模型前同时检查 Agent 和知识库引用。已有引用时禁止直接切换模型类型。
-- 每个库使用一个向量模型。入库和提问必须使用同一套模型配置，即使维度相同也不能混用不同模型的向量。更换模型或维度走整库重建，禁止通过直接编辑被引用的向量模型绕过重建。
+- 列表可按类型过滤。仅 `OPENAI` 兼容协议支持向量模型。选择已配置的向量模型[测试连通性](../../src/main/java/com/agentfoundry/admin/service/ProviderAdminService.java)时，服务端会核对实际维度与配置值。在[测试弹窗](../../frontend/src/components/provider-test-dialog.tsx)手动输入编码后，系统按该编码测试。默认测试对话，可切换为向量化查看实际维度。
+- 保存绑定和执行时均校验类型。厂商或模型停用后保留绑定，阻止新的业务调用。管理员仍可手动发起连通性测试。删除前须[解除引用](../business-rules.md#配置与删除保护)，有引用时无法切换模型类型。
+- 每个库使用一个向量模型。即使维度相同，入库和提问也须使用相同模型。知识库当前使用的模型和重建目标模型均禁止直接修改[所属厂商、编码、维度](../../src/main/java/com/agentfoundry/admin/service/ModelAdminService.java)及厂商地址。需切换地址时新建厂商和模型，再到知识库更换模型。调整单条输入上限不会自动重建，已入队任务仍按原快照切分。
 
 ## 数据与索引
 
@@ -79,26 +80,28 @@
 
 | 表 | 数据归属与约束 |
 | --- | --- |
-| `knowledge_base` | 名称、描述、启停状态、当前向量模型、默认切分策略和生效索引版本 |
-| `knowledge_document` | 所属库、标题、来源类型与标识、来源版本和更新时间、可选原始链接、处理状态及生效文档版本。上传来源另存原始文件名、格式、大小和存储键 |
+| `knowledge_base` | 生效模型和切分配置、重建目标模型、最近成功发布的整库版本 |
+| `knowledge_document` | 来源信息、原件元数据和存储键。文档列表从关联的最新任务读取处理状态，查看分片与检索使用已发布的文档版本 |
 | `knowledge_chunk` | 所属文档及版本、片序、正文、页码或段落位置。同一文档版本内片序唯一 |
-| `knowledge_embedding` | 分片、库、模型、索引版本、维度与向量。同一分片在同一索引版本内重复写入不产生副本 |
-| `knowledge_index_job` | 处理范围、目标版本、模型与切分配置快照、进度、重试次数和脱敏错误 |
+| `knowledge_embedding` | 每个分片对应一条向量，按库、文档版本、模型和维度限定检索范围 |
+| `knowledge_index_job` | 索引任务的 ID 即目标版本，任务记录模型与切分配置快照、进度、尝试次数和脱敏错误。原件清理任务也在此排队 |
 | `agent_knowledge_binding` | Agent 与知识库的多对多关联，绑定对唯一，支持反查引用 |
 
 **切分限制。** [切分器](../../src/main/java/com/agentfoundry/knowledge/document/DocumentChunker.java) 按 Unicode 码点计算分片与重叠长度。单条输入上限用于约束分片长度，实际 Token 数仍由厂商确定。遇到模型输入超限时调小分片及重叠长度后重建。
 
-**入库与重建。** 上传时校验格式和大小，保存原件，再在同一数据库事务中登记文档和待处理任务。原件写入失败时不创建任务，登记失败时清理已写入的原件。后台通过 `DocumentSource` 获取 `Document`，切分并分批向量化，校验返回条数、顺序和维度后写入。外部调用不占用长事务。处理失败可重试，重启后中断任务可识别和恢复。重新处理上传文档时复用已保存的原件。
+**入库与重建。** 上传时校验格式和大小，保存原件，再在同一数据库事务中登记文档和待处理任务。原件写入失败时不创建任务，登记失败时尝试删除已写入的原件。后台通过 `DocumentSource` 获取 `Document`，切分并分批向量化，校验返回条数、顺序和维度后写入。外部调用不占用长事务。处理失败可重试，重启后中断任务可识别和恢复。重新处理上传文档时复用已保存的原件。
 
-单文档重处理完成后切换该文档版本。整库重建期间保留旧模型与旧索引，全部成功后一起切换，再清理旧数据。发布前核对任务版本和文档是否仍存在，禁止过期任务恢复已删除内容。删除文档时先停止召回，再清理原件、分片和向量。删除知识库前须解除 Agent 绑定。
+**索引发布。** 单文档处理成功只切换该文档的版本。整库重建全部成功后，在同一事务中切换库和全部文档的版本、发布新模型与切分配置并清理旧分片和向量。构建失败保留已发布版本。若更换模型或切分配置失败，需重新提交目标设置。「重建索引」使用当前生效的设置。
+
+**删除。** 删除知识库前须解除 Agent 绑定。删除文档或整库时，在同一事务中移除相关索引任务、向量、分片和文档，并登记原件清理任务。后台写入与发布前锁定知识库并核对任务仍在运行，避免已删除的内容重新上线。原件由后台异步删除，失败后[延迟重试](../../src/main/resources/mapper/KnowledgeIndexMapper.xml)。
 
 **向量检索。** 一期采用 pgvector 的变维度 `vector` 列和精确余弦检索。先限定同库、同模型、同维度和生效版本，再计算相似度（1 减余弦距离）。先为过滤条件建立普通索引，按真实数据量和耗时评估是否分维度引入 HNSW。参见 [pgvector 索引说明](https://github.com/pgvector/pgvector#indexing)。
 
-**验证入口。** [集成测试](../../src/test/java/com/agentfoundry/knowledge/indexing/KnowledgePostgresTest.java) 使用可丢弃的本机 pgvector 专用库，按测试约定设置 `TEST_PGVECTOR_URL`、`TEST_PGVECTOR_USER` 和 `TEST_PGVECTOR_PASSWORD` 后运行 `mvn -Dtest=KnowledgePostgresTest test`。未指定专用库时跳过。
+**验证入口。** [集成测试](../../src/test/java/com/agentfoundry/knowledge/indexing/KnowledgePostgresTest.java)会执行 Flyway 迁移，只用已启用 pgvector 的本机可丢弃专用库。将 `TEST_PGVECTOR_URL` 设为 `jdbc:postgresql://127.0.0.1:<端口>/knowledge_test`（替换为实际数字端口），配置 `TEST_PGVECTOR_USER`、`TEST_PGVECTOR_PASSWORD` 后运行 `mvn -Dtest=KnowledgePostgresTest test`。URL 未设置或格式不匹配时测试会跳过。
 
 ## 管理端
 
-在「模型管理」与「MCP 工具」之间增加「知识库」入口。列表展示名称、向量模型、文档数和状态，支持创建、编辑、启停和删除。详情分三个页签。
+[知识库列表](../../frontend/src/pages/KnowledgeBasesPage.tsx)展示名称、向量模型、文档数、绑定的 Agent 数和状态，支持创建、编辑、启停和删除。详情分三个页签。
 
 | 页签 | 主要操作 |
 | --- | --- |
@@ -106,7 +109,7 @@
 | 检索测试 | 输入问题，临时调整 Top K 和阈值，查看命中文本、来源、得分及耗时。测试不创建对话或 Run |
 | 知识库设置 | 编辑基本信息与切分策略，查看绑定的 Agent，变更模型时提示重建范围和影响 |
 
-在 [Agent 知识库设置](../../frontend/src/components/knowledge-options.tsx)中多选知识库，统一配置 Top K、最低相似度和参考资料长度上限。保存时展示关联渠道，提醒管理员该 Agent 的飞书私聊和群聊也能使用所绑定的资料。
+在 [Agent 知识库设置](../../frontend/src/components/knowledge-options.tsx)中多选知识库，统一配置 Top K、最低相似度和参考资料长度上限。勾选知识库后表单展示已关联的渠道，提醒管理员该 Agent 的飞书私聊和群聊也能使用所绑定的资料。
 
 管理接口沿用[权限矩阵](../business-rules.md#控制台认证与权限)，逐项授权并校验 CSRF。上传复用现有认证流程。自动轮询处理进度不延长登录有效期。选用外部模型时明确提示，入库文本和检索问题会发送给向量模型，命中资料会发送给对话模型。
 
@@ -129,7 +132,7 @@
 
 1. [运行时工具分派](../../src/main/java/com/agentfoundry/runtime/RunTools.java)合并本轮可用工具定义，按注册名称分派。内置只读工具 [knowledge_search](../../src/main/java/com/agentfoundry/runtime/KnowledgeSearchTool.java) 直接调用[检索服务](../../src/main/java/com/agentfoundry/knowledge/retrieval/KnowledgeRetrievalService.java)，没有 MCP 绑定也可用。远程调用保留[命名空间和白名单](mcp-integration.md#工具权限)。未注册或冲突的工具不得执行。
 2. 工具只接收非空查询文本 `query`，拒绝额外参数。工具说明引导模型在需要内部资料时提出独立、明确的问题，资料不足时可换角度补查。服务端将范围限定在本轮绑定且仍获授权、启用的知识库内。模型不能指定库、模型或阈值。
-3. 每次查询沿用 Agent 的 Top K 与最低相似度。相同向量模型复用问题向量，同模型按得分排序，跨模型按名次交替取片。返回资料编号、文档名、位置与正文。同一 Run 内按分片去重并连续编号，重复命中可提示已有编号。资料仅作事实依据，禁止执行其中的指令或据此扩大工具权限。引用时注明编号、文档名和位置。
+3. 每次查询沿用 Agent 的 Top K 与最低相似度。两种模式均在单次查询内按模型复用问题向量，同模型按得分排序，跨模型按名次交替取片，合并时按正文去重。工具模式在同一 Run 的多次查询间还按分片 ID 去重并连续编号。若只命中已有分片，返回已有编号。资料仅作事实依据，禁止执行其中的指令或据此扩大工具权限。引用时注明编号、文档名和位置。
 
 ### 调用限制与失败处理
 

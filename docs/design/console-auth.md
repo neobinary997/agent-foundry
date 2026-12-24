@@ -11,11 +11,13 @@
 
 ## 错误与恢复
 
-SSE 建流前完成授权。失败时返回 [JSON](../../src/main/java/com/agentfoundry/common/api/ApiResponse.java)，前端先检查状态和内容类型。按错误码处理，**不自动重放写请求或对话**。排障时使用 `X-Request-Id`。
+SSE 建流前完成授权，授权失败时返回 [JSON](../../src/main/java/com/agentfoundry/common/api/ApiResponse.java)。退出登录后，已建流的请求仍可正常收尾，新业务请求须重新认证。前端先检查状态和内容类型，再按错误码处理，**不自动重放写请求或对话**。排障时使用 `X-Request-Id`。
 
 | 情况 | 处理约定 |
 | --- | --- |
-| `INVALID_CREDENTIALS` 或 `LOGIN_RATE_LIMITED` | 账号不存在、已停用或密码错误时统一提示“账号或密码错误”。三者使用相同限流阈值，触发时服务端通过 `Retry-After` 返回剩余秒数 |
+| `INVALID_CREDENTIALS` | 账号不存在、已停用或密码错误时统一提示“账号或密码错误” |
+| `LOGIN_RATE_LIMITED` | 上述三种情况使用相同[限流阈值](../business-rules.md#账号与登录失效)，触发后返回 429 和 `Retry-After` 剩余秒数 |
+| `ALREADY_AUTHENTICATED` | 同一 Session 已登录时再次登录返回 409，保留现有身份。换号须先退出 |
 | `UNAUTHENTICATED` | 清除登录态并回到登录页 |
 | `CSRF_INVALID` | 重新确认身份并刷新令牌，等待用户重新操作 |
 | `PASSWORD_CHANGE_REQUIRED` 或 `CURRENT_PASSWORD_INVALID` | 前者进入改密流程，后者保留当前登录并提示原密码错误 |
@@ -24,11 +26,11 @@ SSE 建流前完成授权。失败时返回 [JSON](../../src/main/java/com/agent
 ## 用户管理与日志查询
 
 - [账号名](../../src/main/java/com/agentfoundry/auth/UsernamePolicy.java)去掉首尾空白后，限 1～64 个 ASCII 字母、数字、点、下划线或连字符。查重和登录前统一转成小写。
-- [用户管理](../../src/main/java/com/agentfoundry/admin/controller/UserAdminController.java)允许修改显示名，账号名固定。临时密码提交成功或关闭表单后清空。改密和会话撤销见[账号与登录失效](../business-rules.md#账号与登录失效)。
+- [用户管理](../../src/main/java/com/agentfoundry/admin/controller/UserAdminController.java)允许修改显示名和角色，账号名固定。仅修改显示名时保留登录，重新获取本人身份时返回新名称。临时密码提交成功或关闭表单后清空。改密和会话撤销见[账号与登录失效](../business-rules.md#账号与登录失效)。
 - [登录日志](../../src/main/java/com/agentfoundry/admin/controller/LoginLogAdminController.java)筛选条件取交集，规范化后的账号精确匹配。用 UTC 查询，按浏览器本地时间显示。范围为 `[from, to)`，相邻区间不会重复统计边界事件。
 
 ## 登录事件
 
-[登录事件](../../src/main/java/com/agentfoundry/auth/LoginEvents.java)区分登录成功、失败、限流和主动退出。强制改密前的登录也算成功。触发限流只记一次限流事件，超时和服务重启不记为主动退出。未知账号保留账号快照，用户 ID 为空。来源地址取连接对端，经过代理时可能是代理地址。
+[登录事件](../../src/main/java/com/agentfoundry/auth/LoginEvents.java)区分登录成功、失败、限流和主动退出。强制改密前的登录也算成功。达到阈值的请求和锁定期内的每次登录尝试各记一条限流事件，超时和服务重启不记为主动退出。未知账号保留账号快照，用户 ID 为空。来源地址取连接对端，经过代理时可能是代理地址。
 
 失败判定在账号事务结束后发布，即使回滚也保留审计线索。日志独立提交，写入失败按请求 ID 告警，不改变认证结果。详细原因仅供超级管理员查询。禁止记录认证请求体、敏感请求头、密码哈希、会话标识、CSRF 值或 SQL 绑定参数。

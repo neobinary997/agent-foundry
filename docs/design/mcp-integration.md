@@ -4,8 +4,9 @@
 
 支持远程 `STREAMABLE_HTTP` 和 `SSE`。本地 `stdio` 涉及宿主机子进程和权限管理，当前不支持。
 
-- 管理端的**测试连接并同步工具**使用独立客户端。达到分页上限后返回已取得的工具，同步成功不保证列表完整。
-- 正式调用[复用连接](../../src/main/java/com/agentfoundry/mcp/McpClientManager.java)。配置变更、停用、删除或停机时关闭旧客户端，避免沿用过期授权。
+- **端点 URL（含查询参数）明文保存，服务列表会显示完整地址。** 请将凭据填入[请求头](../../frontend/src/pages/McpServersPage.tsx)，保存后加密存储，编辑时同名请求头留空保留原值。新建时顶部 JSON 会显示新填的值，分享配置前先移除凭据。
+- 管理端的**测试连接并同步工具**使用独立客户端。[同步成功](../../src/main/java/com/agentfoundry/admin/service/McpServerAdminService.java)后用已取得的工具覆盖缓存，达到分页上限时列表可能不完整。同步失败或仅编辑服务配置都会保留原列表。更换端点或授权后，应重新同步并核对白名单。
+- 正式调用[复用连接](../../src/main/java/com/agentfoundry/mcp/McpClientManager.java)。配置变更、同步成功、停用、删除或停机时关闭旧客户端。运行中的 Run 已持有本轮工具配置，关闭连接不能保证立即撤销其调用权限。
 
 ## 工具权限
 
@@ -17,7 +18,7 @@
 | 有效名称列表 | 仅列表中已同步的工具 |
 | 空数组或无效数据 | 保留绑定，禁用全部工具 |
 
-管理端回显和运行时必须使用同一解析规则，避免编辑后扩大权限。多个服务可能暴露同名工具，模型使用[带服务标识的名称](../../src/main/java/com/agentfoundry/mcp/ToolNamespaceCodec.java)，调用由本轮注册表反查。展示名不能用于路由。
+管理端回显和运行时必须使用同一解析规则，避免编辑后扩大权限。模型使用[带服务标识的名称](../../src/main/java/com/agentfoundry/mcp/ToolNamespaceCodec.java)，调用由[本轮注册表](../../src/main/java/com/agentfoundry/mcp/ToolRegistry.java)反查。若多个工具编码后仍然同名，全部排除。展示名不能用于路由。[内置知识库检索](knowledge-base.md#内置检索工具)独立授权，不受 MCP 白名单控制。
 
 ## 失败与截断
 

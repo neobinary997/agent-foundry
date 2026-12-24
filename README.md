@@ -6,8 +6,8 @@
 
 ## 当前状态
 
-- 在控制台配置 OpenAI 兼容或 Anthropic 模型，为 Agent 绑定远程 MCP 服务并限制可用工具。
-- 在[知识库](docs/design/knowledge-base.md)上传 TXT、Markdown、PDF 或 DOCX，向量化前可[预览分片效果](docs/design/knowledge-base.md#分片策略与预览)。绑定 Agent 时选择[自动检索或工具检索](docs/design/knowledge-base.md#agent-检索模式)，在运行记录中查看每次检索的来源。
+- 在控制台配置 OpenAI 兼容或 Anthropic 对话模型，为 Agent 绑定[远程 MCP 服务](docs/design/mcp-integration.md)并限制可用工具。
+- 使用 [OpenAI 兼容向量模型](docs/design/knowledge-base.md#模型管理)建立知识库。支持 TXT、Markdown、可提取文字的 PDF 和 DOCX，向量化前可[预览分片](docs/design/knowledge-base.md#分片策略与预览)。绑定 Agent 时选择[自动检索或工具检索](docs/design/knowledge-base.md#agent-检索模式)，在运行详情中查看检索状态与命中来源。
 - 在 Playground 调试多轮对话、查看工具调用并请求停止生成。运行记录可按 Agent、来源、渠道和状态筛选。
 - 管理员使用个人账号登录，Playground 对话及运行记录按用户隔离。超级管理员可管理账号和查询登录日志。
 - 接入飞书私聊和群聊 @ 消息，通过流式卡片回复，在收件箱处理积压并核对送达结果。换绑后的上下文隔离见[飞书历史会话规则](docs/business-rules.md#飞书换绑后的历史会话)。
@@ -28,10 +28,11 @@
 
 ## 本地运行
 
-需要 macOS 或 Linux、Bash、Make、JDK 25、Maven 3.9+、Node.js 24+、npm。数据库可使用下面的 Docker 开发库，或按[外接数据库要求](docs/deployment.md#选择数据库)准备 PostgreSQL 17 专用库和普通应用账号。
+需要 macOS 或 Linux、Bash、Make、JDK 25、Maven 3.9+、Node.js 24+、npm、curl 和 ps。数据库可使用下面的 Docker 开发库，或按[外接数据库要求](docs/deployment.md#选择数据库)准备 PostgreSQL 17 专用库和普通应用账号。
+
+`make setup` 会先运行 [`make doctor`](scripts/doctor.sh) 检查开发工具，再按[前端锁文件](frontend/package-lock.json)安装依赖并编译后端。请确保 Java、javac 和 Maven 都使用 JDK 25。
 
 ```sh
-make doctor
 make setup
 ```
 
@@ -58,7 +59,7 @@ chmod 600 src/main/resources/application-local.yml
 
 1. 在 `spring.datasource` 下填写开发库的 `url`、`username`、`password`，分别对应 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD`。若数据库在 Docker 中运行，使用映射到本机的端口。若某项由系统环境变量提供，删除本地 YAML 中的对应字段，让 [application.yml](src/main/resources/application.yml) 中的占位符生效。
 2. 在启动终端或 IDE 的运行环境中设置 [`CRYPTO_KEY`](docs/deployment.md#连接与密钥配置)，已有数据库必须沿用原密钥。仅当账号表为空时，取消模板末尾两项的注释并填写[首位管理员凭据](docs/deployment.md#首位管理员初始化)，或设置同名环境变量。
-3. 确认指向开发库且没有其他实例使用它。启动会连接机器人并处理积压。数据库初始化或升级须先获得授权，已有数据先确认备份可恢复。
+3. 确认指向开发库且没有其他实例使用它。按[启动前检查](docs/deployment.md#启动前检查)核对迁移授权和外部连接。使用数据库副本时，另备[原件目录](docs/deployment.md#知识库原件与备份)，避免后台清理任务删除其他环境的文件。
 
 下面两种方式任选其一。后端默认使用 8080，前端使用 5173，Vite 将 `/api` 转发到后端。启动后打开[本地控制台](http://127.0.0.1:5173)。若刚初始化了首位管理员，移除初始化凭据并重启后端，首次登录后按提示改密并重新登录。
 

@@ -6,16 +6,14 @@
 
 1. **升级先停旧实例。** 暂停新请求，等待在途任务结束，记录版本、渠道状态和未处理消息。保留旧配置、前后端产物和[数据库与原件的一致备份](#知识库原件与备份)。同一数据库或机器人只允许[一个实例](architecture.md#为什么只运行一个实例)运行。
 2. **核对目标库。** 新部署使用[独立的 PostgreSQL 空库](database-schema.md#postgresql-基线与兼容性)。升级已有 PostgreSQL 库时，对照 `flyway_schema_history` 和[迁移脚本](../src/main/resources/db/postgresql/)。建表或升级前取得迁移授权，已有数据先验证备份可恢复。校验失败时暂停，勿直接执行 `clean`、`repair` 或手改业务表。
-3. **核对外部连接。** 检查模型、MCP 和[飞书配置](design/channel-feishu.md#应用配置)。容器内的 `127.0.0.1` 指容器自身。即使关闭迁移，启动也会处理收件箱、连接已启用渠道并[补跑积压](business-rules.md#积压与补跑)。用副本演练前先隔离真实服务。
+3. **核对外部连接和原件目录。** 检查模型、MCP 和[飞书配置](design/channel-feishu.md#应用配置)。容器内的 `127.0.0.1` 指容器自身。关闭 Flyway 只跳过表结构迁移。启动后仍会连接已启用渠道、[处理积压](business-rules.md#积压与补跑)，并[恢复知识库后台任务](architecture.md#为什么只运行一个实例)，可能再次调用向量模型或删除待清理的原件。用副本演练前先隔离真实服务和原件目录。
 
 ### 连接与密钥配置
 
-旧版升级时去掉环境变量开头的项目名和下划线，按目标库重新核对连接参数。同步更新 Compose 的 `.env`、服务管理器和启动参数。自定义 YAML 中将 `auth`、`crypto`、`http`、`channel` 移到顶层，例如 `crypto.master-key`。新版本只读取新键名。
-
-`.env` 仅供 Docker Compose 使用，按[模板](../.env.example)填写并将权限设为 `600`。手动部署时通过服务管理器注入环境变量。本地开发使用 `src/main/resources/application-local.yml` 和系统环境变量，详见[本地运行](../README.md#本地运行)。凭据不得出现在命令行、前端构建变量或发布记录里。
+`.env` 仅供 Docker Compose 使用，按[模板](../.env.example)填写并将权限设为 `600`。应用容器接收的变量以 [Compose 配置](../compose.yaml)中 `backend.environment` 为准。手动部署时通过服务管理器注入环境变量。本地开发见[本地运行](../README.md#本地运行)。凭据不得出现在命令行、前端构建变量或发布记录里。
 
 - `DB_URL` 指向已创建的 PostgreSQL 17 专用库。`DB_USERNAME`、`DB_PASSWORD` 使用[普通应用账号](#选择数据库)及独立密码。
-- `CRYPTO_KEY` 使用 32 字节随机密钥的 Base64 编码，独立备份并记录版本。**同一数据库必须沿用原密钥**，否则历史模型、MCP 和渠道凭据无法解密。
+- `CRYPTO_KEY` 使用 32 字节随机密钥的 Base64 编码，独立备份并记录版本。**同一数据库必须沿用原密钥**，否则历史厂商、MCP 和渠道凭据无法解密。[就绪探针](#开放入口前的检查)不验证密钥，恢复后需用已保存的凭据测试连接。
 
 ### 首位管理员初始化
 
@@ -67,7 +65,7 @@ chmod 600 .env
 
 - [Compose](../compose.yaml) 使用独立的 `uploads` 卷挂载到 `/app/data/uploads`，两种数据库模式均需保留。直接运行 JAR 时默认目录为工作目录下的 `data/uploads`，可通过 `STORAGE_DIRECTORY` 指定固定绝对路径。升级更换发布目录时保持原路径。仅应用账号应能读写，不能放在 `public/` 中。
 - 暂停写入并停止应用，配套备份数据库、原件目录和主密钥，主密钥单独保管。记录对应的应用和迁移版本。仅恢复数据库会丢失重新解析所需的原件。
-- 恢复到隔离环境时先禁用真实渠道和外部连接，核对目录权限和密钥。启动后检查文档及分片，使用允许的测试模型重新处理样例并验证召回。进程中断时在途索引任务会重新执行，可能再次调用模型。
+- 恢复演练时挂载原件副本，核对目录权限和密钥。[应用镜像](../Dockerfile)以 `10001:10001` 运行。启动后检查文档及分片，使用允许的测试模型重新处理样例并验证召回。
 
 ### 启动与升级
 
@@ -87,10 +85,6 @@ docker compose ps
 ```
 
 打开[控制台](http://127.0.0.1:8080/channels)并完成[入口检查](#开放入口前的检查)。停止服务用 `docker compose stop`。源码目录的 `make deploy` 和 `make upgrade` 会按当前配置[拉取镜像并启动](../scripts/deploy.sh)。
-
-### 从双镜像版本升级
-
-入口由 8081 改为 8080，需同步调整反向代理和监控。先使用旧版 Compose 文件执行 `docker compose stop`，再用旧版文件执行 `docker compose rm -f frontend` 移除旧前端容器。不要使用 `-v`，保留数据库卷。旧版使用 MySQL 时，先确认接受[空库启动](database-schema.md#postgresql-基线与兼容性)。随后换用新版配套文件，固定新版镜像标签，按上述步骤启动。旧版镜像包应保留供回滚使用。
 
 ## 手动部署
 
@@ -122,7 +116,7 @@ exec java -jar backend-*.jar --server.address=127.0.0.1 --server.port=8080
 
 ### 托管静态页面与流式接口
 
-Spring Boot 从运行工作目录的 `public/` 提供页面，并在同一端口提供 `/api/`。启动前将工作目录设为包含 `public/` 的发布目录，确保页面与 JAR 版本一致。
+[静态页面配置](../src/main/java/com/agentfoundry/config/ConsoleWebConfig.java)仅在启动时检测到工作目录下的 `public/index.html` 才生效。Spring Boot 在同一端口提供控制台、`/assets/` 和 `/api/`。发布时确保页面与 JAR 版本一致。
 
 生产入口可在应用前终止 TLS。代理须保留浏览器的 `Host`（含端口）、`Origin` 和 `/api/` 前缀，关闭 SSE 缓冲，超时覆盖最长无输出时段。后端不采信客户端转发头。
 
@@ -139,20 +133,21 @@ curl -fsS --max-time 10 -o /dev/null -w '%{http_code} %{content_type}\n' \
   http://127.0.0.1:8080/channels
 ```
 
-子路由应返回 200 和 HTML。探针不查业务表，仍须从实际入口登录并确认运行记录可读。核对 Cookie 的 `HttpOnly`、`SameSite=Lax` 及 HTTPS 下的 `Secure`，不要记录 Cookie 内容。
+子路由应返回 200 和 HTML。[就绪探针](../src/main/java/com/agentfoundry/health/ReadinessController.java)检查应用状态和数据库连接，不查业务表。[镜像健康检查](../deploy/healthcheck.sh)还检查首页是否包含前端挂载节点。仍须从实际入口登录并确认运行记录可读。核对 Cookie 的 `HttpOnly`、`SameSite=Lax` 及 HTTPS 下的 `Secure`，不要记录 Cookie 内容。
 
 | 检查 | 通过条件与异常处理 |
 | --- | --- |
 | 访问控制 | 配置 TLS 和入口限制。匿名请求不能访问业务 API，不能绕过代理直连后端 |
 | 账号与隔离 | 验证首次改密、失败限流与恢复、跨端撤销。对照[权限矩阵](business-rules.md#控制台认证与权限)验证两种角色，两个账号应看不到彼此的 Playground 对话和运行，无法相互取消任务 |
 | 模型与 Playground | 使用授权测试模型完成一次对话。确认长回答逐段出现、停止后可查终态。解密失败先核对密钥，一次性输出先查代理缓冲 |
-| 知识库 | 使用无敏感信息的样例验证上传、分片和检索。确认受众后绑定测试 Agent，在 Playground 与飞书核对引用和运行记录。检查代理上传大小限制 |
+| 知识库入库 | 使用无敏感信息的样例完成分片预览、上传和检索测试。检查代理是否允许[应用支持的文件和请求大小](../src/main/resources/application.yml)，为表单字段留出空间 |
+| Agent 检索 | 确认受众后绑定测试 Agent，按[检索模式](design/knowledge-base.md#agent-检索模式)在 Playground 与飞书核对回答、引用和[运行详情](../frontend/src/components/run-detail-dialog.tsx)。自动模式核对首次推理前的检索。工具模式用需要查资料的问题验证实际调用和命中来源，模型直接回答时应显示「未调用检索工具」 |
 | MCP | 同步工具并执行一次只读调用。断连后先核对远端结果，避免重复执行 |
 | 飞书 | 专用测试渠道应为 `CONNECTED`。核对私聊、群聊 @、[换绑隔离](business-rules.md#飞书换绑后的历史会话)和实际送达。仅在无其他待办的测试渠道验证补跑。[运行成功但发送失败](design/channel-feishu.md#发送失败与排查)时勿直接重跑 |
 
 ## 回滚
 
 1. 关闭入口并停止新进程。记录版本、时间、请求 ID、Run ID 和收件箱状态，排除凭据、消息正文和完整请求头。
-2. **切换应用不会回退数据库。** 核对[旧版兼容性](database-schema.md#postgresql-基线与兼容性)。旧版缺少认证时保持入口关闭。若不兼容，先评估新增数据和已发生的外部操作，经授权后按备份恢复方案处理，勿直接覆盖现库。
+2. **切换应用不会回退数据库或原件目录。** 核对[表结构和数据兼容性](database-schema.md#postgresql-基线与兼容性)。若不兼容，先评估新增数据和已发生的外部操作，经授权后按[一致备份](#知识库原件与备份)恢复，勿直接覆盖现库或原件。
 3. 恢复原密钥、配套配置并关闭迁移。Compose 跨版本回滚使用旧版配套文件和镜像标签，在 `.env` 固定旧版 `VERSION` 和 `MIGRATE=false`，按对应版本的启动步骤执行。源码目录也可用 `make rollback VERSION=v1.0.0`，命令行覆盖只对当次有效。手动部署切回同一版本的静态文件和 [JAR](#启动后端)。
 4. 确认仅旧实例运行，重复[入口检查](#开放入口前的检查)。核对中断任务的外部结果与积压处理情况，确认无重复操作后再开放入口。
