@@ -5,14 +5,13 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Empty, EmptyTitle } from '@/components/ui/empty'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { ChunkPreviewDialog } from './ChunkPreviewDialog'
 import { ConfirmDialog } from '../components/saas-ui/confirm-dialog'
-import { DialogFrame, FieldGroup, FormDialog } from '../components/saas-ui/form-dialog'
+import { DialogFrame } from '../components/saas-ui/form-dialog'
 import { Pagination } from '../components/saas-ui/list-controls'
 import { useListResult } from '../hooks/use-collection'
 import {
-  deleteDocument, listChunks, retryDocument, uploadDocument, type KnowledgeBase, type KnowledgeDocument,
+  deleteDocument, listChunks, retryDocument, type KnowledgeBase, type KnowledgeDocument,
 } from '../api/knowledge'
 
 type Props = { base: KnowledgeBase; docs: KnowledgeDocument[]; reload: () => void }
@@ -80,7 +79,7 @@ export function KnowledgeDocuments({ base, docs, reload }: Props) {
         </li>
       })}
     </ul>}
-    {upload && <UploadDialog base={base} onClose={() => setUpload(false)} reload={reload} />}
+    {upload && <ChunkPreviewDialog base={base} onClose={() => setUpload(false)} reload={reload} />}
     {preview && <ChunkPreview baseId={base.id} doc={preview} onClose={() => setPreview(null)} />}
     <ConfirmDialog open={!!remove} title={`删除文档「${remove?.name}」？`}
       description='文档将停止参与检索，原件、分片和向量将被清理。此操作不可恢复。'
@@ -88,48 +87,12 @@ export function KnowledgeDocuments({ base, docs, reload }: Props) {
   </>
 }
 
-function UploadDialog({ base, onClose, reload }: { base: KnowledgeBase; onClose: () => void; reload: () => void }) {
-  const [file, setFile] = useState<File | null>(null)
-  const [error, setError] = useState('')
-  const [saving, setSaving] = useState(false)
-
-  async function save() {
-    if (!file) return
-    if (!file.size || file.size > 10 * 1024 * 1024) return setError('请选择非空且不超过 10 MB 的文件')
-    if (!/\.(txt|md|pdf|docx)$/i.test(file.name)) return setError('仅支持 TXT、Markdown（.md）、PDF 和 DOCX')
-    setSaving(true)
-    setError('')
-    try {
-      await uploadDocument(base.id, file)
-      onClose()
-      reload()
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '上传文档失败')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  return <FormDialog open title={'上传文档 · ' + base.name} saving={saving} saveDisabled={!file || !!base.pendingModelId}
-    dirty={!!file} error={error} onClose={onClose} onSave={() => void save()}
-    labels={{ cancel: '取消', save: '上传并处理', saving: '上传中…' }}>
-    <FieldGroup title='手动上传'>
-      <Label><span>选择文件 *</span>
-        <Input required type='file' accept='.txt,.md,.pdf,.docx'
-          onChange={(e) => { setFile(e.target.files?.[0] ?? null); setError('') }} />
-        <small>支持 TXT、Markdown、含文本的 PDF 和 DOCX，最大 10 MB。</small>
-      </Label>
-      <div className='af-muted'>原件保存在服务器本地磁盘，文档内容会发送给向量模型「{base.embeddingModelName}」处理。</div>
-    </FieldGroup>
-  </FormDialog>
-}
-
 function ChunkPreview({ baseId, doc, onClose }: { baseId: number; doc: KnowledgeDocument; onClose: () => void }) {
   const [page, setPage] = useState(1)
   const { data, error, loading, reload } = useListResult(useCallback(
     (signal) => listChunks(baseId, doc.id, page, signal), [baseId, doc.id, page],
   ))
-  return <DialogFrame open size='large' title={'分片预览 · ' + doc.name}
+  return <DialogFrame open size='large' title={'查看分片 · ' + doc.name}
     description={`文档 #${doc.id} · 当前生效版本`} saving={false} saveDisabled error={error}
     labels={{ cancel: '关闭', save: '', saving: '' }} onSave={onClose} onClose={onClose}>
     {loading && <div role='status'>正在加载…</div>}

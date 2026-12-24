@@ -96,6 +96,7 @@ public class AuthSecurityConfig {
                                 pathPattern(GET, CONFIG), pathPattern(POST, CONFIG),
                                 pathPattern(GET, ITEM), pathPattern(PUT, ITEM), pathPattern(DELETE, ITEM),
                                 pathPattern(PATCH, ITEM + "/enabled"),
+                                pathPattern(POST, KNOWLEDGE + "/preview"),
                                 pathPattern(POST, KNOWLEDGE + "/search"), pathPattern(POST, KNOWLEDGE + "/rebuild"),
                                 pathPattern(GET, DOCUMENTS), pathPattern(POST, DOCUMENTS),
                                 pathPattern(DELETE, DOCUMENT), pathPattern(GET, DOCUMENT + "/chunks"),

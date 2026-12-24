@@ -19,6 +19,8 @@
 
 已有 V1 数据库升级到知识库版本前先完成[数据库与文件准备](deployment.md#选择数据库)。[V2](../src/main/resources/db/postgresql/V2__model_types.sql) 将存量模型归入对话类型，[V3](../src/main/resources/db/postgresql/V3__knowledge.sql) 建立知识库和绑定关系，[V4](../src/main/resources/db/postgresql/V4__agent_knowledge.sql) 保存 Agent 检索参数和 Run 来源摘要。既有 Agent 默认不绑定知识库。旧版本不能识别向量模型，回滚须先核对模型绑定和数据兼容性。
 
+[V5](../src/main/resources/db/postgresql/V5__chunking_strategy.sql) 为知识库和索引任务补充分片策略及专属配置，为未完成的索引任务补齐模型输入上限。升级保留原切法，不触发重建。后续变更见[配置与重建](design/knowledge-base.md#配置与重建)。
+
 知识库、厂商、Agent、MCP 服务和渠道名称以及同一厂商下的模型编码按小写值判重。外部消息 ID 与会话键按原值匹配，区分大小写。
 
 旧 MySQL 脚本仅保留历史，Flyway 只加载 PostgreSQL 脚本。切换数据库需新建专用库，不能复用旧数据卷或迁移记录，也不会导入旧数据。[回滚](deployment.md#回滚)到 MySQL 版本时需恢复对应的应用、配置和旧库，切换后在 PostgreSQL 中产生的数据不会同步回旧库。

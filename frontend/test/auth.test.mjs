@@ -362,3 +362,65 @@ test('each marker change invalidates an earlier identity restore while loading',
     else globalThis.window = previousWindow
   }
 })
+
+test('知识库编辑和应用试切参数提交原始版本和文档数，新建无需版本', async () => {
+  const fields = {
+    name: '知识库', description: null, enabled: true, embeddingModelId: 4,
+    chunkStrategy: 'FIXED', chunkConfig: {}, chunkSize: 180, chunkOverlap: 10,
+  }
+  const original = { ...fields, id: 2, documentCount: 0, updatedAt: '2026-12-24T00:00:00.123Z' }
+  await withFetch((path) => {
+    if (path === '/api/auth/csrf') return token('update')
+    if (path === '/api/auth/me') return ok(user)
+    return ok(original)
+  }, async (calls) => {
+    store.setCurrentUser(user)
+    await knowledge.saveKnowledgeBase(null, fields)
+    assert.deepEqual(JSON.parse(calls.at(-1).options.body), fields)
+    await knowledge.saveKnowledgeBase(original, { ...fields, chunkSize: 240 })
+    const { path, options } = calls.at(-1)
+    assert.equal(path, '/api/admin/knowledge-bases/2')
+    assert.equal(options.method, 'PUT')
+    assert.deepEqual(JSON.parse(options.body), {
+      ...fields, chunkSize: 240, expectedUpdatedAt: original.updatedAt, expectedDocumentCount: 0,
+    })
+  })
+})
+
+test('试切按文件或样例发送临时设置，正式上传只提交文件和预览令牌', async () => {
+  const file = new File(['试切'], 'sample.md')
+  const config = {
+    chunkStrategy: 'MARKDOWN', chunkConfig: { headingLevel: 3 },
+    chunkSize: 180, chunkOverlap: 10, embeddingModelId: 4,
+  }
+  await withFetch((path) => {
+    if (path === '/api/auth/csrf') return token('preview')
+    if (path === '/api/auth/me') return ok(user)
+    return ok({ previewToken: 'verified' })
+  }, async (calls) => {
+    store.setCurrentUser(user)
+    const { signal } = new AbortController()
+    const result = await knowledge.previewChunks(1, file, config, 2, signal)
+    const { path, options } = calls.at(-1)
+    assert.equal(path, '/api/admin/knowledge-bases/1/preview')
+    assert.equal(options.method, 'POST')
+    assert.equal(options.headers['X-CSRF-TOKEN'], 'preview')
+    assert.equal(options.headers['Content-Type'], undefined)
+    assert.equal(options.signal, signal)
+    assert.deepEqual(JSON.parse(options.body.get('config')), config)
+    assert.equal(options.body.get('file').name, 'sample.md')
+    assert.equal(options.body.has('documentId'), false)
+    assert.equal(options.body.get('page'), '2')
+    assert.equal(options.body.get('pageSize'), '10')
+    await knowledge.previewChunks(1, 123, config, 1, signal)
+    const saved = calls.at(-1).options.body
+    assert.equal(saved.get('documentId'), '123')
+    assert.equal(saved.has('file'), false)
+    assert.equal(calls.filter((call) => call.path.includes('/documents')).length, 0)
+    await knowledge.uploadDocument(1, file, result.previewToken)
+    const upload = calls.at(-1)
+    assert.equal(upload.path, '/api/admin/knowledge-bases/1/documents')
+    assert.deepEqual([...upload.options.body.keys()], ['file', 'previewToken'])
+    assert.equal(upload.options.body.get('previewToken'), 'verified')
+  })
+})

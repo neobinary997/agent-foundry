@@ -1,6 +1,7 @@
 package com.agentfoundry.knowledge;
 
 import com.agentfoundry.common.exception.BizException;
+import com.agentfoundry.knowledge.document.ChunkingConfig;
 import com.agentfoundry.knowledge.document.Document;
 import com.agentfoundry.knowledge.document.DocumentSource;
 import com.agentfoundry.knowledge.document.DocumentChunk;
@@ -53,6 +54,7 @@ class DocumentProcessingTest {
         var doc = source.load(new DocumentSource.Input("source", "v1", null, one, "demo.MD"));
         assertThat(doc.sourceId()).isEqualTo("source");
         assertThat(doc.sections().getFirst().text()).isEqualTo("# 标题\n内容");
+        assertThat(fixed(doc.sections())).containsExactly(new DocumentChunk("# 标题\n内容", "第 1 段"));
         second.delete(one);
         second.delete(one);
         assertThatThrownBy(() -> second.read(one)).isInstanceOf(BizException.class);
@@ -67,7 +69,9 @@ class DocumentProcessingTest {
 
     @Test
     void parseTextAndRejectInvalidInputs() {
-        assertThat(parser.parse("a.txt", "\uFEFF演示".getBytes(UTF_8)).getFirst().text()).isEqualTo("演示");
+        var sections = parser.parse("a.txt", "\uFEFF演示".getBytes(UTF_8));
+        assertThat(sections.getFirst().text()).isEqualTo("演示");
+        assertThat(fixed(sections)).containsExactly(new DocumentChunk("演示", "第 1 段"));
         assertThatThrownBy(() -> parser.parse("a.txt", new byte[]{-1})).isInstanceOf(BizException.class);
         assertThatThrownBy(() -> parser.parse("a.pdf", new byte[0])).isInstanceOf(BizException.class);
         assertThatThrownBy(() -> parser.parse("a.md", "  ".getBytes(UTF_8))).isInstanceOf(BizException.class);
@@ -76,7 +80,9 @@ class DocumentProcessingTest {
     @Test
     void extractDocxTextWithoutExternalEntities() throws IOException {
         String body = "<w:document xmlns:w='urn:test'><w:p><w:r><w:t>说明</w:t></w:r></w:p></w:document>";
-        assertThat(parser.parse("a.docx", zip(body)).getFirst().text()).isEqualTo("说明\n");
+        var sections = parser.parse("a.docx", zip(body));
+        assertThat(sections.getFirst().text()).isEqualTo("说明\n");
+        assertThat(fixed(sections)).containsExactly(new DocumentChunk("说明", "第 1 段"));
         byte[] unsafe = zip("<!DOCTYPE document [<!ENTITY secret SYSTEM 'file:///missing'>]>"
                 + body.replace("说明", "&secret;"));
         assertThatThrownBy(() -> parser.parse("a.docx", unsafe)).isInstanceOf(BizException.class);
@@ -99,8 +105,16 @@ class DocumentProcessingTest {
             }
             pdf.save(output);
         }
-        assertThat(parser.parse("a.pdf", output.toByteArray())).containsExactly(
+        var pages = parser.parse("a.pdf", output.toByteArray());
+        assertThat(pages).containsExactly(
                 new Document.Section("Page 1", "第 1 页"), new Document.Section("Page 2", "第 2 页"));
+        assertThat(fixed(pages)).containsExactly(
+                new DocumentChunk("Page 1", "第 1 页"), new DocumentChunk("Page 2", "第 2 页"));
+    }
+
+    private List<DocumentChunk> fixed(List<Document.Section> sections) {
+        var doc = new Document("sample", "memory", "id", "v1", null, null, sections, Map.of());
+        return chunker.split(doc, new ChunkingConfig("FIXED", 800, 100, null), 8192);
     }
 
     private static byte[] zip(String xml) throws IOException {

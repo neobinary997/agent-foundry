@@ -1,18 +1,31 @@
 import { apiRequest, buildQuery } from './client'
 import type { PageResult } from './runs'
 
-export type SaveKnowledgeBase = {
-  name: string
-  description: string | null
+export type ChunkStrategy = 'FIXED' | 'RECURSIVE' | 'MARKDOWN'
+
+export type ChunkSettings = {
   embeddingModelId: number
   chunkSize: number
   chunkOverlap: number
+  chunkStrategy: ChunkStrategy
+  chunkConfig: { separatorPreset?: 'DEFAULT' | 'PARAGRAPH'; headingLevel?: number }
+}
+
+type KnowledgeBaseFields = ChunkSettings & {
+  name: string
+  description: string | null
   enabled: boolean
 }
 
-export type KnowledgeBase = SaveKnowledgeBase & {
+export type SaveKnowledgeBase = KnowledgeBaseFields & {
+  expectedUpdatedAt?: string
+  expectedDocumentCount?: number
+}
+
+export type KnowledgeBase = KnowledgeBaseFields & {
   id: number
   embeddingModelName: string | null
+  embeddingMaxInputTokens: number | null
   pendingModelId: number | null
   documentCount: number
   agentNames: string[]
@@ -39,6 +52,15 @@ export type Chunk = {
   location: string | null
 }
 
+export type ChunkPreview = PageResult<Omit<Chunk, 'id'> & { charCount: number }> & {
+  minLength: number
+  maxLength: number
+  averageLength: number
+  distribution: { label: string; count: number }[]
+  effectiveSize: number
+  previewToken: string | null
+}
+
 export type SearchResult = {
   durationMs: number
   hits: (Omit<Chunk, 'id'> & {
@@ -62,8 +84,14 @@ export function getKnowledgeBase(id: number, signal: AbortSignal) {
   return apiRequest<KnowledgeBase>(base + '/' + id, { signal })
 }
 
-export function saveKnowledgeBase(id: number | null, body: SaveKnowledgeBase) {
-  return apiRequest<KnowledgeBase>(id === null ? base : base + '/' + id, { method: id === null ? 'POST' : 'PUT', body })
+export function saveKnowledgeBase(original: KnowledgeBase | null, fields: KnowledgeBaseFields) {
+  if (!original) return apiRequest<KnowledgeBase>(base, { method: 'POST', body: fields })
+  const body: SaveKnowledgeBase = {
+    ...fields,
+    expectedUpdatedAt: original.updatedAt,
+    expectedDocumentCount: original.documentCount,
+  }
+  return apiRequest<KnowledgeBase>(base + '/' + original.id, { method: 'PUT', body })
 }
 
 export function setKnowledgeEnabled(id: number, enabled: boolean) {
@@ -82,9 +110,20 @@ export function listDocuments(id: number, signal: AbortSignal) {
   return apiRequest<KnowledgeDocument[]>(documents(id), { signal })
 }
 
-export function uploadDocument(id: number, file: File) {
+export function previewChunks(id: number, source: File | number, config: ChunkSettings, page: number, signal: AbortSignal) {
+  const body = new FormData()
+  if (typeof source === 'number') body.append('documentId', String(source))
+  else body.append('file', source)
+  body.append('config', JSON.stringify(config))
+  body.append('page', String(page))
+  body.append('pageSize', '10')
+  return apiRequest<ChunkPreview>(base + '/' + id + '/preview', { method: 'POST', body, signal })
+}
+
+export function uploadDocument(id: number, file: File, previewToken?: string) {
   const body = new FormData()
   body.append('file', file)
+  if (previewToken) body.append('previewToken', previewToken)
   return apiRequest<KnowledgeDocument>(documents(id), { method: 'POST', body })
 }
 

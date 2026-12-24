@@ -1,7 +1,8 @@
 package com.agentfoundry.persistence.mapper;
 
-import com.agentfoundry.persistence.entity.KnowledgeIndexJob;
 import com.agentfoundry.knowledge.document.DocumentChunk;
+import com.agentfoundry.persistence.entity.ChunkingSnapshot;
+import com.agentfoundry.persistence.entity.KnowledgeIndexJob;
 import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
@@ -13,7 +14,7 @@ public interface KnowledgeIndexMapper {
 
     boolean hasWork(@Param("baseId") long baseId);
     long enqueue(@Param("baseId") long baseId, @Param("docId") Long docId, @Param("model") long model,
-                 @Param("size") int size, @Param("overlap") int overlap);
+                 @Param("chunk") ChunkingSnapshot chunk, @Param("limit") int maxInputTokens);
     void linkJob(@Param("baseId") long baseId, @Param("docId") long docId, @Param("id") long id);
     void recover();
     KnowledgeIndexJob claim();

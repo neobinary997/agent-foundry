@@ -12,10 +12,12 @@ import { useCollection, useListResult } from '../hooks/use-collection'
 import { useListQuery } from '../hooks/use-list-query'
 import {
   deleteKnowledgeBase, getKnowledgeBase, listDocuments, listKnowledgeBases,
-  rebuildKnowledgeBase, setKnowledgeEnabled, type KnowledgeBase,
+  rebuildKnowledgeBase, setKnowledgeEnabled, type KnowledgeBase, type KnowledgeDocument,
 } from '../api/knowledge'
 import { KnowledgeBaseDialog, useBaseEditor } from './KnowledgeBaseDialog'
 import { KnowledgeDocuments } from './KnowledgeDocuments'
+import { ChunkPreviewDialog } from './ChunkPreviewDialog'
+import { chunkSummary } from '../utils/chunking'
 import { KnowledgeSearch } from './KnowledgeSearch'
 
 export function KnowledgeBasesPage() {
@@ -70,10 +72,11 @@ const tabs = [
 function KnowledgeDetail({ id, tab }: { id: number; tab: string | null }) {
   const active = tabs.find((item) => item.key === tab) ?? tabs[0]
   const showDocuments = active.key === 'documents'
+  const loadDocs = active.key !== 'search'
   const { data, error, loading, reload } = useListResult(useCallback(async (signal: AbortSignal) => {
-    const [base, docs] = await Promise.all([getKnowledgeBase(id, signal), showDocuments ? listDocuments(id, signal) : []])
+    const [base, docs] = await Promise.all([getKnowledgeBase(id, signal), loadDocs ? listDocuments(id, signal) : []])
     return { base, docs }
-  }, [id, showDocuments]))
+  }, [id, loadDocs]))
   const base = data?.base
   const busy = !!base?.pendingModelId || base?.status === 'PROCESSING'
     || data?.docs.some((doc) => doc.status === 'PENDING' || doc.status === 'PROCESSING')
@@ -108,12 +111,13 @@ function KnowledgeDetail({ id, tab }: { id: number; tab: string | null }) {
         ? <KnowledgeDocuments base={data.base} docs={data.docs} reload={reload} />
         : active.key === 'search'
           ? <KnowledgeSearch base={data.base} />
-          : <KnowledgeSettings base={data.base} reload={reload} />)}
+          : <KnowledgeSettings base={data.base} samples={data.docs} reload={reload} />)}
     </div>
   </SectionPage>
 }
 
-function KnowledgeSettings({ base, reload }: { base: KnowledgeBase; reload: () => void }) {
+function KnowledgeSettings({ base, samples, reload }: { base: KnowledgeBase; samples: KnowledgeDocument[]; reload: () => void }) {
+  const [preview, setPreview] = useState(false)
   const editor = useBaseEditor(reload)
   const [confirm, setConfirm] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -146,7 +150,11 @@ function KnowledgeSettings({ base, reload }: { base: KnowledgeBase; reload: () =
       <dt>向量模型</dt><dd>{base.embeddingModelName ?? '#' + base.embeddingModelId}</dd>
       <dt>文档来源</dt><dd>手动上传 · 本地磁盘</dd>
       <dt>文档数量</dt><dd>{base.documentCount}</dd>
-      <dt>分片策略</dt><dd>每片 {base.chunkSize} 字符，相邻重叠 {base.chunkOverlap} 字符</dd>
+      <dt>分片策略</dt><dd className='flex flex-wrap items-center gap-2'>
+        {chunkSummary(base)}
+        <Button type='button' variant='link' className='af-link-btn' disabled={!samples.length || !!base.pendingModelId || saving}
+          onClick={() => setPreview(true)}>分片预览</Button>
+      </dd>
       <dt>绑定 Agent</dt><dd>{base.agentNames.join('、') || '未绑定'}</dd>
     </dl>
     <div className='flex flex-wrap items-center justify-between gap-3 border-t pt-4'>
@@ -154,6 +162,7 @@ function KnowledgeSettings({ base, reload }: { base: KnowledgeBase; reload: () =
       <Button type='button' variant='outline' onClick={() => setConfirm(true)}
         disabled={!base.documentCount || base.status === 'PROCESSING' || !!base.pendingModelId || saving}>重建索引</Button>
     </div>
+    {preview && <ChunkPreviewDialog base={base} samples={samples} reload={reload} onClose={() => setPreview(false)} />}
     {error && <Alert variant='destructive'>{error}</Alert>}
     {editor.notice && <span role='status'>{editor.notice}</span>}
     <ConfirmDialog open={confirm} title='重建全部文档索引？'

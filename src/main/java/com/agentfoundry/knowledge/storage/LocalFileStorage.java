@@ -15,7 +15,6 @@ import java.util.UUID;
 
 @Component
 public class LocalFileStorage implements FileStorage {
-    static final int MAX_BYTES = 10 * 1024 * 1024;
     private final Path root;
 
     public LocalFileStorage(@Value("${storage.directory:./data/uploads}") Path directory) throws IOException {
@@ -29,13 +28,7 @@ public class LocalFileStorage implements FileStorage {
 
     @Override
     public String save(MultipartFile file) {
-        String name = file.getOriginalFilename();
-        if (name == null || !name.matches("(?i)[^/\\\\\\p{Cntrl}]{1,250}\\.(txt|md|pdf|docx)")) {
-            throw new BizException(ErrorCode.BAD_REQUEST, "请上传文件名有效的 TXT、MD、PDF 或 DOCX 文件");
-        }
-        if (file.isEmpty() || file.getSize() > MAX_BYTES) {
-            throw new BizException(ErrorCode.BAD_REQUEST, "原件不能为空或超过 10 MB");
-        }
+        DocumentUpload.validate(file);
         String key = UUID.randomUUID().toString();
         Path target = resolve(key);
         try (var input = file.getInputStream()) {
@@ -58,8 +51,8 @@ public class LocalFileStorage implements FileStorage {
     @Override
     public byte[] read(String key) {
         try (var input = Files.newInputStream(resolve(key), LinkOption.NOFOLLOW_LINKS)) {
-            byte[] bytes = input.readNBytes(MAX_BYTES + 1);
-            if (bytes.length == 0 || bytes.length > MAX_BYTES) {
+            byte[] bytes = input.readNBytes(DocumentUpload.MAX_BYTES + 1);
+            if (bytes.length == 0 || bytes.length > DocumentUpload.MAX_BYTES) {
                 throw new BizException(ErrorCode.BAD_REQUEST, "原件大小无效");
             }
             return bytes;

@@ -1,9 +1,11 @@
 package com.agentfoundry.admin.controller;
 
+import com.agentfoundry.admin.dto.ChunkPreview;
 import com.agentfoundry.admin.dto.KnowledgeBaseView;
 import com.agentfoundry.admin.dto.PageResult;
 import com.agentfoundry.admin.dto.SaveKnowledgeBaseRequest;
 import com.agentfoundry.admin.dto.ToggleEnabledRequest;
+import com.agentfoundry.admin.service.ChunkPreviewService;
 import com.agentfoundry.admin.service.KnowledgeAdminService;
 import com.agentfoundry.common.api.ApiResponse;
 import com.agentfoundry.knowledge.retrieval.KnowledgeHit;
@@ -39,8 +41,10 @@ public class KnowledgeAdminController {
     public record SearchResult(List<KnowledgeHit> hits, long durationMs) {}
 
     private final KnowledgeAdminService service;
+    private final ChunkPreviewService previews;
 
-    public KnowledgeAdminController(KnowledgeAdminService service) {
+    public KnowledgeAdminController(KnowledgeAdminService service, ChunkPreviewService previews) {
+        this.previews = previews;
         this.service = service;
     }
 
@@ -86,9 +90,21 @@ public class KnowledgeAdminController {
         return ApiResponse.ok(service.documents(id));
     }
 
+    @PostMapping("/{id}/preview")
+    public ApiResponse<ChunkPreview> preview(@PathVariable long id,
+                                            @RequestParam(required = false) MultipartFile file,
+                                            @RequestParam(required = false) Long documentId,
+                                            @RequestParam String config,
+                                            @RequestParam(defaultValue = "1") int page,
+                                            @RequestParam(defaultValue = "10") int pageSize) {
+        return ApiResponse.ok(previews.preview(id, documentId, file, config, page, pageSize));
+    }
+
     @PostMapping("/{id}/documents")
-    public ApiResponse<KnowledgeDocument> upload(@PathVariable long id, @RequestParam("file") MultipartFile file) {
-        return ApiResponse.ok(service.upload(id, file));
+    public ApiResponse<KnowledgeDocument> upload(@PathVariable long id, @RequestParam("file") MultipartFile file,
+                                                @RequestParam(required = false) String previewToken) {
+        return ApiResponse.ok(previewToken == null ? service.upload(id, file)
+                : service.upload(id, file, previews.verifyUpload(file, previewToken)));
     }
 
     @PostMapping("/{id}/documents/{docId}/retry")

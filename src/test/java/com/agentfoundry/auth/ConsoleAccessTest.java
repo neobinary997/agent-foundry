@@ -142,6 +142,10 @@ class ConsoleAccessTest {
         String docs = "/api/admin/knowledge-bases/12/documents";
         mvc.perform(get(docs)).andExpect(status().isUnauthorized());
         var admin = signedIn(20, "ADMIN");
+        String preview = "/api/admin/knowledge-bases/12/preview";
+        mvc.perform(multipart(preview).file("file", new byte[]{1}).session(admin))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CSRF_INVALID"));
+        mvc.perform(get(preview).session(admin)).andExpect(status().isForbidden());
         mvc.perform(multipart(docs).file("file", new byte[]{1}).session(admin))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CSRF_INVALID"));
         mvc.perform(write(admin, post(docs + "/1/unknown"))).andExpect(status().isForbidden());

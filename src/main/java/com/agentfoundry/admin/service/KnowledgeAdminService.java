@@ -6,10 +6,12 @@ import com.agentfoundry.admin.dto.SaveKnowledgeBaseRequest;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
 import com.agentfoundry.gateway.CancellationToken;
+import com.agentfoundry.knowledge.document.ChunkingConfig;
 import com.agentfoundry.knowledge.retrieval.KnowledgeHit;
 import com.agentfoundry.knowledge.retrieval.KnowledgeRetrievalService;
 import com.agentfoundry.knowledge.storage.FileStorage;
 import com.agentfoundry.knowledge.store.VectorStore;
+import com.agentfoundry.persistence.entity.ChunkingSnapshot;
 import com.agentfoundry.persistence.entity.KnowledgeBase;
 import com.agentfoundry.persistence.entity.KnowledgeChunk;
 import com.agentfoundry.persistence.entity.KnowledgeDocument;
@@ -25,6 +27,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 
 @Service
@@ -62,18 +65,25 @@ public class KnowledgeAdminService {
 
     @Transactional
     public KnowledgeBaseView save(Long id, SaveKnowledgeBaseRequest req) {
-        if (req.chunkOverlap() >= req.chunkSize()) {
-            throw new BizException(ErrorCode.BAD_REQUEST, "重叠长度必须小于分片长度");
-        }
         if (id == null) {
-            requireModel(req.embeddingModelId());
+            var config = new ChunkingConfig(req.chunkStrategy(), req.chunkSize(), req.chunkOverlap(), req.chunkConfig());
+            config.effectiveSize(requireModelLimit(req.embeddingModelId()));
             return get(mapper.insert(req.name().strip(), req.description(), req.embeddingModelId(),
-                    req.chunkSize(), req.chunkOverlap(), !Boolean.FALSE.equals(req.enabled())));
+                    ChunkingSnapshot.from(config), !Boolean.FALSE.equals(req.enabled())));
         }
         var base = requireBase(id, true);
-        if (base.embeddingModelId() != req.embeddingModelId() || base.chunkSize() != req.chunkSize()
-                || base.chunkOverlap() != req.chunkOverlap()) {
-            rebuild(base, req.embeddingModelId(), req.chunkSize(), req.chunkOverlap());
+        // Read the count after taking the base lock: uploads need not change the base timestamp.
+        if ((req.expectedUpdatedAt() != null && !req.expectedUpdatedAt().equals(base.updatedAt()))
+                || (req.expectedDocumentCount() != null && req.expectedDocumentCount() != mapper.countDocuments(id))) {
+            throw new BizException(ErrorCode.CONFLICT, "知识库配置或文档数量已变化，请刷新后重新确认");
+        }
+        var current = base.chunkingConfig();
+        // 兼容只传长度、重叠量的旧客户端，避免编辑名称时切换策略或重置专属参数。
+        String strategy = req.chunkStrategy() == null ? current.strategy() : req.chunkStrategy();
+        var options = req.chunkStrategy() == null && req.chunkConfig() == null ? current.options() : req.chunkConfig();
+        var config = new ChunkingConfig(strategy, req.chunkSize(), req.chunkOverlap(), options);
+        if (base.embeddingModelId() != req.embeddingModelId() || !config.equals(current)) {
+            rebuild(base, req.embeddingModelId(), config);
         }
         mapper.update(id, req.name().strip(), req.description(), req.enabled() == null ? base.enabled() : req.enabled());
         return get(id);
@@ -89,15 +99,19 @@ public class KnowledgeAdminService {
     @Transactional
     public KnowledgeBaseView rebuild(long id) {
         var base = requireBase(id, true);
-        rebuild(base, base.embeddingModelId(), base.chunkSize(), base.chunkOverlap());
+        rebuild(base, base.embeddingModelId(), base.chunkingConfig());
         return get(id);
     }
 
-    private void rebuild(KnowledgeBase base, long modelId, int size, int overlap) {
+    private void rebuild(KnowledgeBase base, long modelId, ChunkingConfig config) {
         if (jobs.hasWork(base.id())) throw new BizException(ErrorCode.CONFLICT, "请等待当前文档任务完成后再重建");
-        requireModel(modelId);
+        int limit = requireModelLimit(modelId);
+        config.effectiveSize(limit);
+        var snapshot = ChunkingSnapshot.from(config);
+        // 锁等待期间文档数量可能变化，在更新语句中重新确认空库条件。
+        if (mapper.configureEmpty(base.id(), modelId, snapshot) > 0) return;
         mapper.startRebuild(base.id(), modelId);
-        jobs.enqueue(base.id(), null, modelId, size, overlap);
+        jobs.enqueue(base.id(), null, modelId, snapshot, limit);
     }
 
     @Transactional
@@ -114,15 +128,21 @@ public class KnowledgeAdminService {
     }
 
     public KnowledgeDocument upload(long id, MultipartFile file) {
+        return upload(id, file, (base, limit) -> {});
+    }
+
+    public KnowledgeDocument upload(long id, MultipartFile file, BiConsumer<KnowledgeBase, Integer> validatePreview) {
         requireBase(id, false);
         String key = storage.save(file);
         try {
             return transactions.execute(tx -> {
                 KnowledgeBase base = writable(id);
+                int limit = requireModelLimit(base.embeddingModelId());
+                validatePreview.accept(base, limit);
                 String name = file.getOriginalFilename();
                 String format = name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
                 long docId = mapper.insertDocument(id, name, format, file.getSize(), key, UUID.randomUUID().toString());
-                return enqueue(base, docId);
+                return enqueue(base, docId, limit);
             });
         } catch (RuntimeException failure) {
             try {
@@ -141,12 +161,13 @@ public class KnowledgeAdminService {
         if ("PENDING".equals(doc.status()) || "PROCESSING".equals(doc.status())) {
             throw new BizException(ErrorCode.CONFLICT, "文档正在处理中");
         }
-        return enqueue(base, docId);
+        return enqueue(base, docId, requireModelLimit(base.embeddingModelId()));
     }
 
-    private KnowledgeDocument enqueue(KnowledgeBase base, long docId) {
-        requireModel(base.embeddingModelId());
-        long jobId = jobs.enqueue(base.id(), docId, base.embeddingModelId(), base.chunkSize(), base.chunkOverlap());
+    private KnowledgeDocument enqueue(KnowledgeBase base, long docId, int limit) {
+        var config = base.chunkingConfig();
+        config.effectiveSize(limit);
+        long jobId = jobs.enqueue(base.id(), docId, base.embeddingModelId(), ChunkingSnapshot.from(config), limit);
         jobs.linkJob(base.id(), docId, jobId);
         return requireDocument(base.id(), docId);
     }
@@ -196,11 +217,12 @@ public class KnowledgeAdminService {
                 .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "文档不存在"));
     }
 
-    private void requireModel(long id) {
+    private int requireModelLimit(long id) {
         var model = models.findByIdForUpdate(id);
         if (model == null || !"EMBEDDING".equals(model.getModelType()) || !Boolean.TRUE.equals(model.getEnabled())
-                || !Boolean.TRUE.equals(model.getProviderEnabled())) {
+                || !Boolean.TRUE.equals(model.getProviderEnabled()) || model.getMaxInputTokens() == null) {
             throw new BizException(ErrorCode.BAD_REQUEST, "请选择已启用且厂商可用的向量模型");
         }
+        return model.getMaxInputTokens();
     }
 }

@@ -6,8 +6,10 @@
             AND storage_key IS NULL AND status IN ('PENDING', 'PROCESSING'))
     </select>
     <select id="enqueue" resultType="long" affectData="true" flushCache="true">
-        INSERT INTO knowledge_index_job (knowledge_base_id, document_id, model_id, chunk_size, chunk_overlap)
-        VALUES (#{baseId}, #{docId}, #{model}, #{size}, #{overlap}) RETURNING id
+        INSERT INTO knowledge_index_job (knowledge_base_id, document_id, model_id, chunk_size, chunk_overlap,
+                                         chunk_strategy, chunk_config_json, max_input_tokens)
+        VALUES (#{baseId}, #{docId}, #{model}, #{chunk.size}, #{chunk.overlap},
+                #{chunk.strategy}, CAST(#{chunk.optionsJson} AS jsonb), #{limit}) RETURNING id
     </select>
     <update id="linkJob">
         UPDATE knowledge_document SET latest_job_id = #{id}
@@ -21,7 +23,8 @@
         WHERE id = (SELECT id FROM knowledge_index_job WHERE status = 'PENDING'
             AND available_at &lt;= (statement_timestamp() AT TIME ZONE 'UTC')
             ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
-        RETURNING id, knowledge_base_id, document_id, model_id, chunk_size, chunk_overlap, storage_key
+        RETURNING id, knowledge_base_id, document_id, model_id, chunk_size, chunk_overlap, storage_key,
+                  chunk_strategy, chunk_config_json::text, max_input_tokens
     </select>
     <select id="sources" resultType="com.agentfoundry.persistence.mapper.KnowledgeIndexMapper$Source">
         SELECT id, source_id, source_version, source_updated_at, storage_key, file_name FROM knowledge_document
@@ -60,7 +63,8 @@
         UPDATE knowledge_base SET pending_model_id = NULL, last_error = #{error}
         <if test="error == null">
             , embedding_model_id = #{job.modelId}, chunk_size = #{job.chunkSize},
-              chunk_overlap = #{job.chunkOverlap}, active_version = #{job.id}
+              chunk_overlap = #{job.chunkOverlap}, chunk_strategy = #{job.chunkStrategy},
+              chunk_config_json = CAST(#{job.chunkConfigJson} AS jsonb), active_version = #{job.id}
         </if>
         WHERE id = #{job.knowledgeBaseId}
     </update>

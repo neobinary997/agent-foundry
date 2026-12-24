@@ -18,7 +18,11 @@ public class UploadDocumentSource implements DocumentSource {
 
     @Override
     public Document load(Input input) {
-        var sections = parser.parse(input.title(), storage.read(input.storageKey()));
+        return parse(input, storage.read(input.storageKey()));
+    }
+
+    public Document parse(Input input, byte[] bytes) {
+        var sections = parser.parse(input.title(), bytes);
         return new Document(input.title(), "UPLOAD", input.sourceId(), input.version(),
                 input.updatedAt() == null ? null : input.updatedAt().toInstant(ZoneOffset.UTC), null, sections, Map.of());
     }

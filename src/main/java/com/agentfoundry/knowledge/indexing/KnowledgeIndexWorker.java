@@ -112,13 +112,13 @@ public class KnowledgeIndexWorker {
                     || model.getMaxInputTokens() == null) {
                 throw new BizException(ErrorCode.CONFIGURATION_ERROR, "向量模型不可用");
             }
-            // 不同厂商的 tokenizer 不同，先以码点限制分片，超出实际模型限制时整批失败，绝不静默截断。
-            int size = Math.min(job.chunkSize(), model.getMaxInputTokens());
+            // 任务排队后模型的输入限制可能变更，切分边界以提交时的快照为准。
+            var config = job.chunkingConfig();
             for (int i = 0; i < sources.size(); i++) {
                 var item = sources.get(i);
                 var document = source.load(new DocumentSource.Input(item.sourceId(), item.sourceVersion(),
                         item.sourceUpdatedAt(), item.storageKey(), item.fileName()));
-                var chunks = chunker.split(document, size, job.chunkOverlap());
+                var chunks = chunker.split(document, config, job.maxInputTokens());
                 for (int start = 0; start < chunks.size(); start += BATCH_SIZE) {
                     if (Thread.currentThread().isInterrupted() || !jobs.running(job.id())) return;
                     int end = Math.min(start + BATCH_SIZE, chunks.size());

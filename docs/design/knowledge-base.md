@@ -6,13 +6,13 @@
 
 沿用[单实例架构](../architecture.md#模块边界)。[`knowledge`](../../src/main/java/com/agentfoundry/knowledge/) 与 `runtime`、`gateway` 同级。管理接口放在 `admin`，实体和 Mapper 沿用 `persistence`。渠道和 Playground 仍只通过会话层投递消息。
 
-| 入口 | 职责 | 一期实现 |
+| 入口 | 职责 | 当前实现 |
 | --- | --- | --- |
 | `gateway.EmbeddingClient` | 接收已解析的模型配置、文本批次、超时与取消信号，按输入顺序返回向量及可用的用量信息 | OpenAI 兼容 Embeddings 协议，复用[网关](model-gateway.md)的 HTTP 客户端、地址处理与错误脱敏 |
 | `DocumentSource` | 按来源标识取得内容，统一输出 [Document](#文档来源与原件存储) | `UploadDocumentSource` 读取手动上传的原件，调用解析器 |
 | `FileStorage` | 按存储键保存、读取和删除原件 | `LocalFileStorage` 使用本地磁盘 |
 | `knowledge.document.DocumentParser` | 从文件中提取文本及页码或段落位置 | TXT、Markdown、可提取文字的 PDF 和 Word（DOCX） |
-| `knowledge.document` 与 `knowledge.indexing` | 切分标准化文档，调度批量向量化并发布可检索版本 | [现有切分器](../../src/main/java/com/agentfoundry/knowledge/document/DocumentChunker.java)与持久化任务，扩展方案见[分片策略与预览](#分片策略与预览) |
+| `knowledge.document` 与 `knowledge.indexing` | 切分标准化文档，调度批量向量化并发布可检索版本 | [可选分片策略](#分片策略与预览)与持久化索引任务 |
 | `knowledge.store.VectorStore` | 按稳定的分片标识批量写入或覆盖，按文档、版本或库删除，按限定范围检索 | `PgVectorStore`，SQL 集中在 Mapper XML |
 | `knowledge.retrieval` | 解析允许检索的库，生成问题向量，合并命中项并按预算组装资料 | 检索测试与 Agent 共用 |
 
@@ -28,7 +28,7 @@
 
 ## 分片策略与预览
 
-本节为[当前迭代](../iterations/current.md)的设计目标。现有「查看分片」读取已发布版本。新增的「分片预览」用于正式向量化前比较不同切法。
+在上传文档或知识库设置中打开[分片预览](../../frontend/src/pages/ChunkPreviewDialog.tsx)，可在向量化前比较不同切法。文档列表的「查看分片」始终读取已发布版本。
 
 ### 策略选择
 
@@ -40,22 +40,25 @@
 | 递归 `RECURSIVE` | 默认依次尝试空行、换行、中英文句末标点、逗号、空白。只对超长段落继续细分，最终按字符切分。相邻小段在长度上限内合并 | 制度、手册和普通长文本 |
 | Markdown 结构 `MARKDOWN` | 按一至六级标题维护章节路径，忽略围栏代码块中的伪标题。保留首个标题前的正文，章节内部超长时递归切分。无标题或非 Markdown 文档按递归处理 | Markdown 技术文档、产品说明及混合格式知识库 |
 
-递归策略可选择分隔符预设，Markdown 策略可选择切分到的标题层级，默认识别全部六级。各策略保留来源位置，Markdown 分片同时展示章节路径。重叠不跨原始文档区段、PDF 页或独立章节。空白片段不入库。语义切分和父子分片留待后续评估。
+递归策略也可选择段落预设，仅按空行和换行拆分，超长时按字符切。Markdown 策略识别以 `#` 开头的标题，可指定最深层级，默认六级。各策略保留来源位置，Markdown 分片同时展示章节路径。
+
+递归切分以设定的重叠量为上限，必要时缩短重叠以保留完整句段。重叠不跨原始文档区段、PDF 页或独立章节。空白片段不入库。
 
 ### 配置与重建
 
-在 `knowledge.document` 中定义 `ChunkingStrategy`。统一入口按策略标识选择实现，接收标准化 `Document` 和校验后的配置，按原文顺序返回分片。策略不读取原件、不访问数据库、不调用模型。预览与[索引任务](../../src/main/java/com/agentfoundry/knowledge/indexing/KnowledgeIndexWorker.java)共用该入口及[切分限制](#数据与索引)，有效长度受模型输入上限约束。重叠量必须小于有效长度。
+[切分器](../../src/main/java/com/agentfoundry/knowledge/document/DocumentChunker.java)按配置选择 [ChunkingStrategy](../../src/main/java/com/agentfoundry/knowledge/document/ChunkingStrategy.java) 实现，接收标准化文档，按原文顺序返回分片。策略不读取原件、不访问数据库、不调用模型。预览与[索引任务](../../src/main/java/com/agentfoundry/knowledge/indexing/KnowledgeIndexWorker.java)共用该入口及[切分限制](#数据与索引)，有效长度受模型输入上限约束。重叠量必须小于有效长度。
 
-- 追加 Flyway 迁移，在 `knowledge_base` 和 `knowledge_index_job` 增加 `chunk_strategy`、`chunk_config_json`。长度与重叠量沿用现有列。策略专属配置按白名单校验并补齐默认值，切换策略时清除无关选项。
-- 存量库及已排队、执行中或待恢复的旧任务按 `FIXED` 回填，升级本身不触发重建。旧客户端创建时省略策略采用新库默认值，编辑时省略则保留原配置。未知策略或错误参数应明确拒绝。
+- [配置校验](../../src/main/java/com/agentfoundry/knowledge/document/ChunkingConfig.java)按策略限定可用选项并补齐默认值。旧客户端创建时省略策略采用新库默认值，编辑时省略策略及专属选项则保留原配置。
+- [V5 迁移](../../src/main/resources/db/postgresql/V5__chunking_strategy.sql)将存量库与旧任务回填为 `FIXED`。任务入队时记录策略、参数和模型输入上限，执行和中断恢复时使用该快照。
 - 比较规范化后的生效配置，避免仅因 JSON 顺序或显式默认值而重建。空库直接保存。非空库变更策略或切分参数时展示受影响文档数和模型调用提示，确认后按任务快照整库重建。成功后原子切换配置和索引，失败时旧配置和索引继续服务。
 
 ### 向量化前预览
 
 1. 在上传弹窗选择文件，或在知识库设置中选择库内已有文档作样例。预览从当前配置开始，允许临时切换策略和参数。新文件随预览请求提交，已有文档由服务端校验归属后读取原件。
 2. 参数调整后短暂防抖，自动刷新预览。只展示最后一次请求的结果。分页查看分片序号、正文、字符数、页码或章节路径，并展示全部分片的总数、最短、平均、最长长度及长度分布。
-3. 预览只执行校验、解析、切分与统计。沿用管理员权限、CSRF、上传大小和解析限制。请求结束清理临时文件，不持久化新原件、文档、任务或分片，不调用模型，不写向量。取消、失败和关闭弹窗均不改变知识库。
-4. 沿用生效配置时，确认上传才进入[入库流程](#数据与索引)。试调配置只存在于预览中。若要采用，须明确应用到知识库，非空库按上述规则确认重建，待新配置生效后再入库。提交时重新核对文件和生效配置，发生变化则提示重新预览，避免实际分片与预览不一致。
+3. [预览服务](../../src/main/java/com/agentfoundry/admin/service/ChunkPreviewService.java)只执行校验、解析、切分与统计，沿用管理员权限、CSRF、上传大小和解析限制。翻页时重新提交文件或样例标识。请求结束清理临时文件，不持久化新原件、文档、任务或分片，不调用模型，不写向量。
+4. 试调参数仅用于预览。选择「应用到知识库」后，非空库需确认重建。保存时若库的更新时间或文档数已变化，须刷新后重新确认。应用设置不会上传已选文件。
+5. 待设置生效后，点击「确认上传并处理」进入[入库流程](#数据与索引)。管理端随文件提交预览校验值，服务端重新核对文件名、内容、知识库、模型、输入上限与分片配置，不一致时要求重新预览。旧客户端仍可直接上传。
 
 ## 模型管理
 

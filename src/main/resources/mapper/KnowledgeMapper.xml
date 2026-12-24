@@ -7,12 +7,16 @@
                (SELECT count(*) FROM knowledge_document d WHERE d.knowledge_base_id = b.id),
                CASE WHEN b.pending_model_id IS NOT NULL THEN 'PROCESSING'
                     WHEN b.last_error IS NOT NULL THEN 'FAILED'
-                    ELSE 'READY' END AS status, b.last_error, b.updated_at
+                    ELSE 'READY' END AS status, b.last_error, b.updated_at,
+               b.chunk_strategy, b.chunk_config_json::text, m.context_window
         FROM knowledge_base b LEFT JOIN llm_model m ON m.id = b.embedding_model_id
     </sql>
     <select id="base" resultType="com.agentfoundry.persistence.entity.KnowledgeBase">
         <include refid="baseQuery"/> WHERE b.id = #{id}
         <if test="lock">FOR UPDATE OF b</if>
+    </select>
+    <select id="countDocuments" resultType="long">
+        SELECT count(*) FROM knowledge_document WHERE knowledge_base_id = #{id}
     </select>
     <select id="list" resultType="com.agentfoundry.persistence.entity.KnowledgeBase">
         <include refid="baseQuery"/>
@@ -29,9 +33,17 @@
         ORDER BY k.id
     </select>
     <select id="insert" resultType="long" affectData="true" flushCache="true">
-        INSERT INTO knowledge_base(name, description, embedding_model_id, chunk_size, chunk_overlap, enabled)
-        VALUES (#{name}, #{description}, #{model}, #{size}, #{overlap}, #{enabled}) RETURNING id
+        INSERT INTO knowledge_base(name, description, embedding_model_id, chunk_size, chunk_overlap,
+                                   chunk_strategy, chunk_config_json, enabled)
+        VALUES (#{name}, #{description}, #{model}, #{chunk.size}, #{chunk.overlap},
+                #{chunk.strategy}, CAST(#{chunk.optionsJson} AS jsonb), #{enabled}) RETURNING id
     </select>
+    <update id="configureEmpty">
+        UPDATE knowledge_base SET embedding_model_id = #{model}, chunk_size = #{chunk.size},
+               chunk_overlap = #{chunk.overlap}, chunk_strategy = #{chunk.strategy},
+               chunk_config_json = CAST(#{chunk.optionsJson} AS jsonb), last_error = NULL
+        WHERE id = #{id} AND NOT EXISTS (SELECT 1 FROM knowledge_document WHERE knowledge_base_id = #{id})
+    </update>
     <update id="update">
         UPDATE knowledge_base SET name = #{name}, description = #{description}, enabled = #{enabled}
         WHERE id = #{id}
@@ -55,6 +67,10 @@
         knowledge_base_id = #{baseId}
         <if test="docId != null">AND id = #{docId}</if>
     </sql>
+    <select id="previewSource" resultType="com.agentfoundry.persistence.mapper.KnowledgeIndexMapper$Source">
+        SELECT id, source_id, source_version, source_updated_at, storage_key, file_name
+        FROM knowledge_document WHERE knowledge_base_id = #{baseId} AND id = #{docId}
+    </select>
     <select id="documents" resultType="com.agentfoundry.persistence.entity.KnowledgeDocument">
         SELECT d.id, d.name, d.size_bytes, j.status, j.progress, j.last_error,
             (SELECT count(*) FROM knowledge_chunk c WHERE c.document_id = d.id AND c.version = d.active_version),
