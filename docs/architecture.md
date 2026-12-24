@@ -32,13 +32,14 @@ flowchart LR
 
 ### 规划中的知识库
 
-[知识库与 RAG 一期设计](design/knowledge-base.md)在现有进程内增加 `knowledge` 模块。管理端负责导入和测试，执行器在首次推理前调用检索。知识库通过网关调用向量模型，通过 `VectorStore` 访问 pgvector。上图保留当前已实现的依赖。
+[知识库与 RAG 一期设计](design/knowledge-base.md)在现有进程内增加 `knowledge` 模块。管理端负责手动上传和测试，执行器在首次推理前调用检索。知识库通过[来源接口](design/knowledge-base.md#文档来源与原件存储)获取标准化文档，通过网关调用向量模型，通过 `VectorStore` 访问 pgvector。上传原件由 `FileStorage` 保存在本地磁盘。
 
 ## 后续规划
 
 以下方向待评估，排期以[当前迭代](iterations/current.md)为准。
 
 - **接入与执行**　企微、钉钉、Slack、外部 CLI 执行器、上下文压缩、大结果处理和高风险工具人工确认。
+- **文档连接器**　后续独立接入飞书知识库等外部来源，复用现有的文档处理流程。
 - **调度与权限**　按规则分发消息、多 Agent 协作、集群调度与细粒度 RBAC。
 
 多租户、本地 `stdio` MCP 和群聊静默旁听均不在 MVP 范围内。
