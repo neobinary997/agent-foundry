@@ -6,6 +6,8 @@
 
 [历史窗口](../../src/main/java/com/agentfoundry/session/SessionContextLoader.java)可能截断工具调用。从首条用户消息开始回放，排除[内置检索调用及其结果](knowledge-base.md#历史与运行记录)。同一步的 MCP 结果齐全时保留整组，缺失时只保留非空的助手正文。跳过孤立的工具结果。
 
+单次 Run 内通过[上下文预算管理](../../src/main/java/com/agentfoundry/runtime/ContextBudgetManager.java)按模型 `contextWindow`（未配置时默认 `65536`）控制发往模型的请求视图（不改写落库历史）：在预算软阈值内保持前缀不变以利于缓存命中；超阈值后依次折叠较早步骤的工具输出、按完整轮次淘汰最早历史、必要时对超长当步输出做紧急收缩，并结合上一步真实 `promptTokens` 校准估算。每步完成发出 `StepFinished` 事件记录耗时、Token 与压缩状态。
+
 ## 步数与超时
 
 每轮推理计一步，包括最终回答。模型重试和同轮串行处理的工具调用不额外计步。到达最后一步时不再向模型提供工具，并提示其基于已有信息直接总结收尾；若模型仍返回工具调用，不再执行工具，直接以 `MAX_STEPS_EXCEEDED` 结束。单次 Run 内对同参数重复调用和单工具连续失败启用[循环护栏](../../src/main/java/com/agentfoundry/runtime/ToolLoopGuard.java)，跳过无效重调并回填纠偏提示。

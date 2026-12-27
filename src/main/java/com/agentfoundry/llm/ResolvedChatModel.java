@@ -12,6 +12,7 @@ public record ResolvedChatModel(
         String apiKey,
         Map<String, String> extraHeaders,
         String modelCode,
+        Integer contextWindow,
         Integer maxOutputTokens,
         int timeoutSeconds,
         boolean supportTools

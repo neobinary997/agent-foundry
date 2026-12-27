@@ -14,6 +14,7 @@
 
 | 日期 | 变更主题 | 已确立的新事实与查阅入口 |
 | --- | --- | --- |
+| 2026-12-27 | Agent Loop 上下文预算、结构化工具裁剪与步骤可观测性 | 透传模型 `contextWindow`（默认 `65536`），新增 [ContextBudgetManager](../../src/main/java/com/agentfoundry/runtime/ContextBudgetManager.java) 实现观测折叠与按轮次预算裁剪，升级 [ToolResultTruncator](../../src/main/java/com/agentfoundry/mcp/ToolResultTruncator.java) 支持 JSON 列表保结构与首尾截断，新增 `StepFinished` 事件；详见[会话与上下文](../design/agent-runtime.md#会话与上下文) |
 | 2026-12-27 | Agent Loop 可靠性与稳定性加固 | 修复工具执行期取消/超时误判与脏落库、收紧单步剩余超时预算并清理 `CancellationToken` 监听；新增末步无工具优雅收尾、流式提前中断与 `max_tokens` 截断检测、[ToolLoopGuard](../../src/main/java/com/agentfoundry/runtime/ToolLoopGuard.java) 循环护栏及 [ToolArgumentValidator](../../src/main/java/com/agentfoundry/mcp/ToolArgumentValidator.java) 参数 Schema 前置校验，详见[运行时设计](../design/agent-runtime.md#步数与超时) |
 | 2026-12-27 | 后端按限界上下文竖切重构（`refactor/channel-session-decoupling`） | 完成全后端按业务域竖切、包级私有 `@Mapper`、单域 SQL、SPI/事件解耦及 `runtime`/`playground` 脱离持久化；详见[架构决策 0003](../decisions/0003-bounded-context-modular-monolith.md)、[代码地图](../code-map.md)与[架构边界测试](../../src/test/java/com/agentfoundry/ArchitectureBoundaryTest.java) |
 | 2026-12-27 | Agent 协作与知识沉淀规范（`refactor/channel-session-decoupling`） | 建立四层上下文模型、[CLAUDE.md](../../CLAUDE.md) 入口与 `session-handoff` 技能；新增[代码地图](../code-map.md)、[协作规范](../workflow/agent-context.md)与[文档完整性测试](../../src/test/java/com/agentfoundry/DocumentationIntegrityTest.java) |

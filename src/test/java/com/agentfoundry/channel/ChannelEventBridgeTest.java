@@ -27,6 +27,7 @@ class ChannelEventBridgeTest {
         bridge.onEvent(new AgentEvent.ToolCallStarted("c1", "dbx_list_tables", "DBX Desktop / dbx_list_tables", "{\"secret\":1}"));
         bridge.onEvent(new AgentEvent.ToolCallStarted("c2", "bad name / with spaces", "bad name", "{\"secret\":2}"));
         bridge.onEvent(new AgentEvent.ToolCallFinished("c1", "DBX Desktop / dbx_list_tables", false, 5, "private preview"));
+        bridge.onEvent(new AgentEvent.StepFinished(1, "tool_calls", 100, 20, 120L, 1, true));
         bridge.onEvent(new AgentEvent.TextDelta("hello"));
         bridge.onEvent(new AgentEvent.RunCompleted(42L, "final answer", 1, 10, 5));
 

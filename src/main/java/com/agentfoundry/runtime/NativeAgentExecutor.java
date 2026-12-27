@@ -130,10 +130,12 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                 return finishFailed(recorder, context.runId(), RunFailureCode.KNOWLEDGE_ERROR, reason, reason,
                         0, 0, 0, 0, startNanos, effectiveListener);
             }
+            int currentTurnStartIndex = workingMessages.size();
             workingMessages.add(LlmMessage.user(prompt.user()));
             var tools = new RunTools(allowTools ? context.toolRegistry() : ToolRegistry.empty(), mcpToolRouter,
                     prompt.search(), trace -> knowledge.record(recorder, context.runId(), trace));
             var loopGuard = new ToolLoopGuard(objectMapper);
+            var contextBudget = new ContextBudgetManager(model.effectiveContextWindow(), effectiveMaxTokens, objectMapper);
 
             for (int step = 1; step <= maxSteps; step++) {
                 if (token.isCancelled()) {
@@ -153,6 +155,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                     );
                 }
 
+                long stepStartNanos = System.nanoTime();
                 stepsExecuted = step;
                 safeEmit(effectiveListener, new AgentEvent.StepStarted(step));
 
@@ -164,6 +167,15 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                         ? prompt.system() + FINAL_STEP_SYSTEM_HINT
                         : prompt.system();
 
+                ContextBudgetManager.PreparedContext prepared = contextBudget.prepare(
+                        stepSystemPrompt, stepTools, workingMessages, currentTurnStartIndex
+                );
+                if (prepared.compacted()) {
+                    log.info("Context budget compacted working view: runId={}, step={}, estimatedTokens={}, maskedTools={}, droppedHistoryTurns={}",
+                            context.runId(), step, prepared.estimatedPromptTokens(),
+                            prepared.maskedToolResults(), prepared.droppedHistoryTurns());
+                }
+
                 LlmResponse response = invokeLlmWithRetry(
                         llmClient,
                         timeoutSec -> new LlmRequest(
@@ -172,7 +184,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                                 model.extraHeaders(),
                                 model.modelCode(),
                                 stepSystemPrompt,
-                                workingMessages,
+                                prepared.messages(),
                                 stepTools,
                                 agent.temperature(),
                                 effectiveMaxTokens,
@@ -185,8 +197,11 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                         token
                 );
 
-                totalPromptTokens += response.tokenUsage().promptTokens();
-                totalCompletionTokens += response.tokenUsage().completionTokens();
+                int stepPromptTokens = response.tokenUsage().promptTokens();
+                int stepCompletionTokens = response.tokenUsage().completionTokens();
+                totalPromptTokens += stepPromptTokens;
+                totalCompletionTokens += stepCompletionTokens;
+                contextBudget.observeActualPromptTokens(prepared.estimatedPromptTokens(), stepPromptTokens);
 
                 if (token.isCancelled()) {
                     return finishCancelledOrTimedOut(
@@ -225,6 +240,15 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                             LocalDateTime.now(ZoneOffset.UTC),
                             durationMs
                     );
+                    safeEmit(effectiveListener, new AgentEvent.StepFinished(
+                            step,
+                            response.finishReason(),
+                            stepPromptTokens,
+                            stepCompletionTokens,
+                            nanosToMs(System.nanoTime() - stepStartNanos),
+                            0,
+                            prepared.compacted()
+                    ));
                     safeEmit(effectiveListener, new AgentEvent.RunCompleted(
                             context.runId(),
                             finalText,
@@ -276,6 +300,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                         response.toolCalls()
                 ));
 
+                int stepToolCalls = 0;
                 for (ToolCall toolCall : response.toolCalls()) {
                     if (token.isCancelled()) {
                         return finishCancelledOrTimedOut(
@@ -310,6 +335,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                             );
                         }
                         toolCallsExecuted++;
+                        stepToolCalls++;
                         loopGuard.recordResult(toolCall, outcome.result().isError());
                     }
                     var toolResult = outcome.result();
@@ -337,6 +363,16 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                             buildPreview(outcome.historyContent())
                     ));
                 }
+
+                safeEmit(effectiveListener, new AgentEvent.StepFinished(
+                        step,
+                        response.finishReason(),
+                        stepPromptTokens,
+                        stepCompletionTokens,
+                        nanosToMs(System.nanoTime() - stepStartNanos),
+                        stepToolCalls,
+                        prepared.compacted()
+                ));
             }
 
             if (token.isCancelled()) {

@@ -277,6 +277,7 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
                 resolvedModel.apiKey(),
                 resolvedModel.extraHeaders(),
                 resolvedModel.modelCode(),
+                resolvedModel.contextWindow(),
                 resolvedModel.maxOutputTokens(),
                 resolvedModel.timeoutSeconds(),
                 resolvedModel.supportTools()

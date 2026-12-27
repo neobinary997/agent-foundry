@@ -117,6 +117,44 @@ class McpSupportTest {
     }
 
     @Test
+    void toolResultTruncatorPreservesValidJsonArraysAndDominantListFields() {
+        StringBuilder arr = new StringBuilder("[");
+        for (int i = 1; i <= 30; i++) {
+            if (i > 1) arr.append(',');
+            arr.append("{\"id\":").append(i).append(",\"name\":\"order-item-").append(i).append("\"}");
+        }
+        arr.append(']');
+
+        String truncatedArr = ToolResultTruncator.truncate(arr.toString(), 320);
+        assertThat(truncatedArr.length()).isLessThanOrEqualTo(320);
+        JsonNode arrNode = objectMapper.readTree(truncatedArr);
+        assertThat(arrNode.path("_truncated").asBoolean()).isTrue();
+        assertThat(arrNode.path("_totalItems").asInt()).isEqualTo(30);
+        assertThat(arrNode.path("_shownItems").asInt()).isGreaterThan(0).isLessThan(30);
+        assertThat(arrNode.path("items").size()).isEqualTo(arrNode.path("_shownItems").asInt());
+
+        String wrapped = "{\"code\":0,\"total\":30,\"data\":" + arr + "}";
+        String truncatedObj = ToolResultTruncator.truncate(wrapped, 360);
+        assertThat(truncatedObj.length()).isLessThanOrEqualTo(360);
+        JsonNode objNode = objectMapper.readTree(truncatedObj);
+        assertThat(objNode.path("code").asInt()).isZero();
+        assertThat(objNode.path("total").asInt()).isEqualTo(30);
+        assertThat(objNode.path("_truncated").asBoolean()).isTrue();
+        assertThat(objNode.path("_truncatedField").asString()).isEqualTo("data");
+        assertThat(objNode.path("data").size()).isEqualTo(objNode.path("_shownItems").asInt());
+    }
+
+    @Test
+    void toolResultTruncatorUsesHeadAndTailForLongPlainText() {
+        String logText = "START_HEADER_" + "L".repeat(800) + "_FINAL_ERROR_LINE";
+        String truncated = ToolResultTruncator.truncate(logText, 240);
+        assertThat(truncated)
+                .startsWith("START_HEADER_")
+                .contains("保留首尾内容")
+                .endsWith("_FINAL_ERROR_LINE");
+    }
+
+    @Test
     void mcpClientManagerSyncsPaginatedToolsAndCallsToolOverStreamableHttp() throws Exception {
         List<String> observedAuthHeaders = new CopyOnWriteArrayList<>();
         List<String> observedMethods = new CopyOnWriteArrayList<>();

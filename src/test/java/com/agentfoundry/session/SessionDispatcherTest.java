@@ -89,7 +89,7 @@ class SessionDispatcherTest {
                 throw new BizException(ErrorCode.CONFIGURATION_ERROR, "知识库工具检索需要支持工具调用的对话模型");
             }
             return new ResolvedChatModel(2L, 3L, LlmProtocol.OPENAI, "https://example.invalid", "sk", Map.of(),
-                    "gpt", null, 30, modelSupportsTools.get());
+                    "gpt", 65536, null, 30, modelSupportsTools.get());
         });
         session.setId(4L);
         session.setSessionKey("PLAYGROUND:1:sample");

@@ -1,0 +1,119 @@
+package com.agentfoundry.runtime;
+
+import com.agentfoundry.gateway.LlmMessage;
+import com.agentfoundry.gateway.LlmRole;
+import com.agentfoundry.gateway.ToolCall;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.ObjectMapper;
+
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class ContextBudgetManagerTest {
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Test
+    void leavesMessagesUntouchedWhenWithinSoftBudget() {
+        var manager = new ContextBudgetManager(65_536, 4096, objectMapper);
+        List<LlmMessage> messages = List.of(
+                LlmMessage.user("查一下订单"),
+                LlmMessage.assistant("", null, List.of(new ToolCall("c1", "mcp_1__get_order", "{}"))),
+                LlmMessage.toolResult("c1", "mcp_1__get_order", "a".repeat(2000), false)
+        );
+
+        var prepared = manager.prepare("You are helpful.", List.of(), messages, 0);
+
+        assertThat(prepared.compacted()).isFalse();
+        assertThat(prepared.maskedToolResults()).isZero();
+        assertThat(prepared.droppedHistoryTurns()).isZero();
+        assertThat(prepared.messages()).isEqualTo(messages);
+    }
+
+    @Test
+    void masksOlderToolResultsWhileKeepingLatestToolStepRaw() {
+        var manager = new ContextBudgetManager(1600, 256, objectMapper);
+        String oldPayload = "OLD_PAYLOAD_" + "x".repeat(3200);
+        String latestPayload = "LATEST_PAYLOAD_" + "y".repeat(1000);
+
+        List<LlmMessage> messages = List.of(
+                LlmMessage.user("查订单和库存"),
+                LlmMessage.assistant("", null, List.of(new ToolCall("c1", "mcp_1__get_order", "{}"))),
+                LlmMessage.toolResult("c1", "mcp_1__get_order", oldPayload, false),
+                LlmMessage.assistant("", null, List.of(new ToolCall("c2", "mcp_1__get_stock", "{}"))),
+                LlmMessage.toolResult("c2", "mcp_1__get_stock", latestPayload, false)
+        );
+
+        var prepared = manager.prepare("sys", List.of(), messages, 0);
+
+        assertThat(prepared.compacted()).isTrue();
+        assertThat(prepared.maskedToolResults()).isEqualTo(1);
+        assertThat(prepared.droppedHistoryTurns()).isZero();
+        // Old tool output is masked while keeping toolCallId pairing
+        assertThat(prepared.messages().get(2).role()).isEqualTo(LlmRole.TOOL);
+        assertThat(prepared.messages().get(2).toolCallId()).isEqualTo("c1");
+        assertThat(prepared.messages().get(2).content()).contains("已折叠较早的工具输出").contains("OLD_PAYLOAD_");
+        // Latest tool step stays raw
+        assertThat(prepared.messages().get(4).content()).isEqualTo(latestPayload);
+    }
+
+    @Test
+    void dropsOldestCompleteHistoryTurnsWithoutTouchingCurrentTurn() {
+        var manager = new ContextBudgetManager(1200, 200, objectMapper);
+        List<LlmMessage> messages = List.of(
+                LlmMessage.user("第一轮问题 " + "甲".repeat(350)),
+                LlmMessage.assistant("第一轮回答 " + "乙".repeat(350), null, List.of()),
+                LlmMessage.user("第二轮问题 " + "丙".repeat(350)),
+                LlmMessage.assistant("第二轮回答 " + "丁".repeat(350), null, List.of()),
+                LlmMessage.user("当前问题")
+        );
+
+        var prepared = manager.prepare("sys", List.of(), messages, 4);
+
+        assertThat(prepared.compacted()).isTrue();
+        assertThat(prepared.droppedHistoryTurns()).isGreaterThanOrEqualTo(1);
+        assertThat(prepared.messages().getFirst().role()).isEqualTo(LlmRole.USER);
+        assertThat(prepared.messages().getLast().content()).isEqualTo("当前问题");
+    }
+
+    @Test
+    void emergencyShrinksOversizedCurrentStepToolWhenStillOverHardBudget() {
+        var manager = new ContextBudgetManager(1000, 200, objectMapper);
+        String hugePayload = "HEAD_MARKER_" + "z".repeat(6000) + "_TAIL_MARKER";
+        List<LlmMessage> messages = List.of(
+                LlmMessage.user("查日志"),
+                LlmMessage.assistant("", null, List.of(new ToolCall("c1", "mcp_1__logs", "{}"))),
+                LlmMessage.toolResult("c1", "mcp_1__logs", hugePayload, false)
+        );
+
+        var prepared = manager.prepare("sys", List.of(), messages, 0);
+
+        assertThat(prepared.compacted()).isTrue();
+        String shrunk = prepared.messages().get(2).content();
+        assertThat(shrunk.length()).isLessThan(hugePayload.length());
+        assertThat(shrunk).contains("HEAD_MARKER_").contains("_TAIL_MARKER").contains("上下文接近上限");
+    }
+
+    @Test
+    void calibratesEstimateFromActualUpstreamPromptTokens() {
+        var manager = new ContextBudgetManager(2000, 400, objectMapper);
+        List<LlmMessage> messages = List.of(
+                LlmMessage.user("测试"),
+                LlmMessage.assistant("", null, List.of(new ToolCall("c1", "mcp_1__t", "{}"))),
+                LlmMessage.toolResult("c1", "mcp_1__t", "a".repeat(1600), false),
+                LlmMessage.assistant("", null, List.of(new ToolCall("c2", "mcp_1__t", "{}"))),
+                LlmMessage.toolResult("c2", "mcp_1__t", "ok", false)
+        );
+
+        var before = manager.prepare("sys", List.of(), messages, 0);
+        assertThat(before.compacted()).isFalse();
+
+        // Simulate upstream tokenizer counting 2.5x more tokens than our raw heuristic
+        manager.observeActualPromptTokens(before.estimatedPromptTokens(), (int) (before.estimatedPromptTokens() * 2.5));
+
+        var after = manager.prepare("sys", List.of(), messages, 0);
+        assertThat(after.compacted()).isTrue();
+        assertThat(after.maskedToolResults()).isEqualTo(1);
+    }
+}

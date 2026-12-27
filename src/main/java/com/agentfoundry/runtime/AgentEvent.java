@@ -18,6 +18,21 @@ public sealed interface AgentEvent {
         }
     }
 
+    record StepFinished(
+            int step,
+            String finishReason,
+            int promptTokens,
+            int completionTokens,
+            long durationMs,
+            int toolCallsCount,
+            boolean contextCompacted
+    ) implements AgentEvent {
+        @Override
+        public String eventType() {
+            return "step_finished";
+        }
+    }
+
     record ReasoningDelta(String delta) implements AgentEvent {
         @Override
         public String eventType() {

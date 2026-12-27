@@ -146,6 +146,7 @@ class DefaultLlmModelDirectory implements LlmModelDirectory {
                 cryptoService.decrypt(provider.getApiKeyEncrypted()),
                 decryptHeaders(provider.getExtraHeadersEnc(), "模型厂商额外请求头配置无效"),
                 model.getModelCode(),
+                model.getContextWindow(),
                 model.getMaxOutputTokens(),
                 timeout,
                 Boolean.TRUE.equals(model.getSupportTools())

@@ -24,6 +24,6 @@
 
 断连时远端可能已执行操作。淘汰失效连接，禁止自动重发同一次调用。超时、参数错误和远端失败通过 `ToolExecutionResult` 的 `isError` 回填。模型仍可能发起新调用，写入工具需自行保证幂等。
 
-[结果截断](../../src/main/java/com/agentfoundry/mcp/ToolResultTruncator.java)按文本长度限制上下文，不能保证 Token 用量。截断后的 JSON 可能无法解析。
+[结果截断](../../src/main/java/com/agentfoundry/mcp/ToolResultTruncator.java)按文本长度限制上下文，不能保证 Token 用量。对顶层 JSON 数组或含主导列表字段的对象优先保留合法 JSON 与条数元信息，长文本与日志采用首尾保留截断；超过单次预算的结构化对象仍可能回退到文本截断。
 
 验证入口见 [MCP 测试](../../src/test/java/com/agentfoundry/mcp/)。

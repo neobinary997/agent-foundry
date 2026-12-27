@@ -146,10 +146,23 @@ class NativeAgentExecutorTest {
                 "reasoning_delta",
                 "tool_call_started",
                 "tool_call_finished",
+                "step_finished",
                 "step_started",
                 "text_delta",
+                "step_finished",
                 "run_completed"
         );
+        AgentEvent.StepFinished firstStep = (AgentEvent.StepFinished) events.get(4);
+        assertThat(firstStep.step()).isEqualTo(1);
+        assertThat(firstStep.finishReason()).isEqualTo("tool_calls");
+        assertThat(firstStep.promptTokens()).isEqualTo(100);
+        assertThat(firstStep.completionTokens()).isEqualTo(20);
+        assertThat(firstStep.toolCallsCount()).isEqualTo(1);
+        assertThat(firstStep.contextCompacted()).isFalse();
+        AgentEvent.StepFinished secondStep = (AgentEvent.StepFinished) events.get(7);
+        assertThat(secondStep.step()).isEqualTo(2);
+        assertThat(secondStep.finishReason()).isEqualTo("stop");
+        assertThat(secondStep.toolCallsCount()).isZero();
         AgentEvent.ToolCallStarted startedTool = (AgentEvent.ToolCallStarted) events.get(2);
         assertThat(startedTool.toolName()).isEqualTo("get_order");
         assertThat(startedTool.displayName()).isEqualTo("erp / get_order");
@@ -468,6 +481,43 @@ class NativeAgentExecutorTest {
         assertThat(result.stepsCount()).isEqualTo(5);
         assertThat(result.toolCallsCount()).isEqualTo(3);
         verify(mcpToolRouter, times(3)).execute(any(), any(), anyInt(), any());
+    }
+
+    @Test
+    void compactsOlderToolOutputsWhenApproachingModelContextWindow() {
+        model = new ModelEndpoint(
+                LlmProtocol.OPENAI,
+                "https://api.example.com",
+                "sk-test-1234",
+                Map.of(),
+                "gpt-4.1",
+                1600,
+                256,
+                30,
+                true
+        );
+        AtomicInteger step = new AtomicInteger();
+        useClient((req, handler, token) -> switch (step.incrementAndGet()) {
+            case 1 -> response(new ToolCall("tc_1", "mcp_1__get_order", "{\"id\":\"1\"}"));
+            case 2 -> response(new ToolCall("tc_2", "mcp_1__get_order", "{\"id\":\"2\"}"));
+            default -> {
+                // Step 1's large tool result should be masked in step 3's request view, while step 2 stays raw
+                assertThat(req.messages().get(2).content()).contains("已折叠较早的工具输出");
+                assertThat(req.messages().get(4).content()).contains("SECOND_TOOL_RAW");
+                yield response();
+            }
+        });
+        when(mcpToolRouter.execute(any(), any(), anyInt(), any()))
+                .thenReturn(new ToolExecutionResult(false, "FIRST_TOOL_" + "a".repeat(3200), 5L, "erp / get_order"))
+                .thenReturn(new ToolExecutionResult(false, "SECOND_TOOL_RAW_" + "b".repeat(1000), 5L, "erp / get_order"));
+
+        List<AgentEvent> events = new ArrayList<>();
+        AgentRunResult result = executor.execute(buildContext(5, 30), events::add, CancellationToken.none());
+
+        assertThat(result.status()).isEqualTo(AgentRunStatus.COMPLETED);
+        assertThat(events).filteredOn(AgentEvent.StepFinished.class::isInstance)
+                .map(AgentEvent.StepFinished.class::cast)
+                .anyMatch(sf -> sf.step() == 3 && sf.contextCompacted());
     }
 
     @Test
