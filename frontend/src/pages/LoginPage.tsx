@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Bot, Eye, EyeOff, Moon, Sun } from 'lucide-react'
+import { Bot, Eye, EyeOff, Moon, ShieldCheck, Sun } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -29,77 +29,108 @@ export function LoginPage() {
       await login(username.trim(), password)
       setPassword('')
     } catch (err) {
-      setError(err instanceof ApiError && err.code === 'INVALID_CREDENTIALS'
-        ? '账号或密码错误'
-        : err instanceof ApiError && err.code === 'CSRF_INVALID'
-          ? '认证令牌已刷新，请重新登录'
-          : err instanceof Error ? err.message : '登录失败')
+      setError(
+        err instanceof ApiError && err.code === 'INVALID_CREDENTIALS'
+          ? '账号或密码错误'
+          : err instanceof ApiError && err.code === 'CSRF_INVALID'
+            ? '认证令牌已刷新，请重新登录'
+            : err instanceof Error
+              ? err.message
+              : '登录失败',
+      )
     } finally {
       setBusy(false)
     }
   }
 
-  function handleToggleTheme() {
-    setTheme(toggleTheme())
-  }
-
   return (
     <div className='af-login-page'>
-      <Card className='af-login-card'>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '0.5rem',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Bot size={20} aria-hidden='true' />
-            <strong style={{ fontSize: '1.0625rem', letterSpacing: '-0.02em' }}>
-              AgentFoundry
-            </strong>
+      <div className='fixed top-4 right-4 z-10'>
+        <Hint text={themeLabel}>
+          <Button
+            variant='outline'
+            size='icon'
+            type='button'
+            aria-label={themeLabel}
+            onClick={() => setTheme(toggleTheme())}
+          >
+            {theme === 'dark' ? <Sun className='size-4' aria-hidden='true' /> : <Moon className='size-4' aria-hidden='true' />}
+          </Button>
+        </Hint>
+      </div>
+
+      <Card className='af-login-card saas-ui-enter'>
+        <div className='flex flex-col gap-3'>
+          <div className='flex items-center gap-2.5'>
+            <span className='su-brand-mark size-8 rounded-lg'>
+              <Bot size={18} aria-hidden='true' />
+            </span>
+            <div className='flex flex-col'>
+              <strong className='text-[0.95rem] font-semibold tracking-tight text-foreground'>AgentFoundry</strong>
+              <span className='text-[0.72rem] text-muted-foreground'>AI Agent 编排与运行控制台</span>
+            </div>
           </div>
-          <Hint text={themeLabel}>
-            <Button variant='ghost' size='icon'
-              type='button'
-              aria-label={themeLabel}
-              onClick={handleToggleTheme}
-            >
-              {theme === 'dark' ? (
-                <Sun size={15} aria-hidden='true' />
-              ) : (
-                <Moon size={15} aria-hidden='true' />
-              )}
-            </Button>
-          </Hint>
+          <div className='pt-1'>
+            <h1 className='text-lg font-semibold tracking-tight text-foreground'>登录控制台</h1>
+            <p className='mt-0.5 text-xs text-muted-foreground'>使用管理员账号登录以管理模型、知识库与智能体。</p>
+          </div>
         </div>
 
-        <h1 style={{ fontSize: '1.125rem', fontWeight: 600 }}>登录控制台</h1>
-
-        <form onSubmit={handleSubmit} style={{ display: 'grid', gap: '0.875rem' }}>
-          <Label style={{ display: 'grid', gap: '0.375rem' }}>
+        <form onSubmit={handleSubmit} className='grid gap-4'>
+          <Label className='grid gap-1.5 text-xs font-medium'>
             <span>账号</span>
-            <Input type='text' value={username} onChange={(event) => setUsername(event.target.value)}
-              autoComplete='username' required autoFocus />
+            <Input
+              type='text'
+              value={username}
+              placeholder='输入管理员账号'
+              onChange={(event) => setUsername(event.target.value)}
+              autoComplete='username'
+              required
+              autoFocus
+              className='h-9'
+            />
           </Label>
-          <div style={{ display: 'grid', gap: '0.375rem' }}>
-            <Label htmlFor='login-password'>密码</Label>
-            <span style={{ display: 'flex', gap: '0.375rem' }}>
-              <Input id='login-password' type={visible ? 'text' : 'password'} value={password}
-                onChange={(event) => setPassword(event.target.value)} autoComplete='current-password' required
-                style={{ flex: 1, minWidth: 0 }} />
-              <Button variant='ghost' size='icon' type='button' aria-label={visible ? '隐藏密码' : '显示密码'}
-                onClick={() => setVisible(!visible)}>
-                {visible ? <EyeOff size={16} /> : <Eye size={16} />}
+          <div className='grid gap-1.5'>
+            <Label htmlFor='login-password' className='text-xs font-medium'>
+              密码
+            </Label>
+            <div className='relative flex items-center'>
+              <Input
+                id='login-password'
+                type={visible ? 'text' : 'password'}
+                value={password}
+                placeholder='输入密码'
+                onChange={(event) => setPassword(event.target.value)}
+                autoComplete='current-password'
+                required
+                className='h-9 pr-9'
+              />
+              <Button
+                variant='ghost'
+                size='icon-sm'
+                type='button'
+                aria-label={visible ? '隐藏密码' : '显示密码'}
+                onClick={() => setVisible(!visible)}
+                className='absolute right-1 text-muted-foreground hover:text-foreground'
+              >
+                {visible ? <EyeOff className='size-4' /> : <Eye className='size-4' />}
               </Button>
-            </span>
+            </div>
           </div>
-          {error && <Alert variant='destructive'>{error}</Alert>}
-          <Button type='submit' disabled={busy} style={{ width: '100%' }}>
-            {busy ? '登录中…' : '登录'}
+          {error && (
+            <Alert variant='destructive' className='af-alert-box'>
+              {error}
+            </Alert>
+          )}
+          <Button type='submit' disabled={busy} className='h-9 w-full font-medium'>
+            {busy ? '正在验证登录…' : '登录'}
           </Button>
         </form>
+
+        <div className='flex items-center justify-center gap-1.5 border-t border-border pt-3 text-[0.72rem] text-muted-foreground'>
+          <ShieldCheck className='size-3.5' aria-hidden='true' />
+          <span>服务端会话隔离与凭据加密保护</span>
+        </div>
       </Card>
     </div>
   )

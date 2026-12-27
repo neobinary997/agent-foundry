@@ -1,6 +1,7 @@
-import { Fragment, lazy, memo, Suspense, useDeferredValue } from 'react'
-import { Bot, ChevronRight, Wrench } from 'lucide-react'
+import { Fragment, lazy, memo, Suspense, useDeferredValue, useState } from 'react'
+import { Bot, Check, ChevronRight, Copy, Sparkles, Wrench } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Spinner } from '@/components/ui/spinner'
 import type { AgentMcpBindingView } from '../api/agents'
@@ -15,7 +16,11 @@ const toolStatuses = {
   incomplete: ['未完成', 'warning'],
 }
 
-function ToolCall({ tool, bindings, streaming }: {
+function ToolCall({
+  tool,
+  bindings,
+  streaming,
+}: {
   tool: ReplyTool
   bindings: AgentMcpBindingView[]
   streaming: boolean
@@ -26,38 +31,56 @@ function ToolCall({ tool, bindings, streaming }: {
   return (
     <Collapsible className='af-pg-call'>
       <CollapsibleTrigger>
-        {status === 'running'
-          ? <Spinner className='size-3.5' aria-hidden='true' />
-          : <Wrench size={14} aria-hidden='true' />}
-        <span className='af-pg-call-name'>{toolLabel(tool.displayName, bindings)}</span>
-        {tool.durationMs != null && <span className='af-field-hint'>{tool.durationMs} ms</span>}
-        <Badge variant='secondary' className={`af-badge af-badge-${color}`}>{label}</Badge>
-        <ChevronRight className='af-pg-chevron' size={14} aria-hidden='true' />
-      </CollapsibleTrigger>
-      <CollapsibleContent>{isKnowledgeTool(tool.displayName) ? (
-        <div className='af-field-hint'>已隐藏查询内容和分片正文。可在运行详情查看检索摘要。</div>
-      ) : <>
-        <div className='af-field-hint'>入参</div>
-        <pre className='af-pg-code'>{tool.argumentsJson}</pre>
-        {result != null && (
-          <>
-            <div className='af-field-hint'>{tool.result != null ? '返回结果' : '结果预览'}</div>
-            <pre className='af-pg-code'>{result}</pre>
-          </>
+        {status === 'running' ? (
+          <Spinner className='size-3.5 text-(--warning)' aria-hidden='true' />
+        ) : (
+          <Wrench size={14} className='text-muted-foreground' aria-hidden='true' />
         )}
-      </>}</CollapsibleContent>
+        <span className='af-pg-call-name'>{toolLabel(tool.displayName, bindings)}</span>
+        {tool.durationMs != null && <span className='af-mono af-field-hint'>{tool.durationMs} ms</span>}
+        <Badge variant='secondary' className={`af-badge af-badge-${color}`}>
+          {label}
+        </Badge>
+        <ChevronRight className='af-pg-chevron text-muted-foreground' size={14} aria-hidden='true' />
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        {isKnowledgeTool(tool.displayName) ? (
+          <div className='af-field-hint'>已隐藏查询内容和分片正文。可在运行详情查看检索摘要。</div>
+        ) : (
+          <div className='grid gap-2'>
+            <div>
+              <div className='af-field-hint'>入参</div>
+              <pre className='af-pg-code'>{tool.argumentsJson}</pre>
+            </div>
+            {result != null && (
+              <div>
+                <div className='af-field-hint'>{tool.result != null ? '返回结果' : '结果预览'}</div>
+                <pre className='af-pg-code'>{result}</pre>
+              </div>
+            )}
+          </div>
+        )}
+      </CollapsibleContent>
     </Collapsible>
   )
 }
 
 export function UserMessage({ text }: { text: string }) {
-  return <div className='af-pg-bubble af-pg-bubble-user' aria-label='你'>
-    <div className='af-pg-content'>{text}</div>
-  </div>
+  return (
+    <div className='af-pg-bubble af-pg-bubble-user' aria-label='你'>
+      <div className='af-pg-content'>{text}</div>
+    </div>
+  )
 }
 
 export const PlaygroundReply = memo(function PlaygroundReply({
-  agentName, bindings, runId, steps, streaming = false, error,
+  agentName,
+  bindings,
+  runId,
+  steps,
+  streaming = false,
+  error,
+  onInspectRun,
 }: {
   agentName: string
   bindings: AgentMcpBindingView[]
@@ -65,31 +88,80 @@ export const PlaygroundReply = memo(function PlaygroundReply({
   steps: ReplyStep[]
   streaming?: boolean
   error?: string | null
+  onInspectRun?: (runId: number) => void
 }) {
   const rendered = useDeferredValue(steps)
   const thinking = rendered.some((step) => step.reasoning)
   const last = rendered.at(-1)
   const showThinking = streaming && !last?.text && !last?.tools.length
+  const [copied, setCopied] = useState(false)
+
+  const copyableText = rendered
+    .map((s) => s.text)
+    .filter(Boolean)
+    .join('\n\n')
+
+  function handleCopyReply() {
+    if (!copyableText) return
+    navigator.clipboard
+      ?.writeText(copyableText)
+      .then(() => {
+        setCopied(true)
+        window.setTimeout(() => setCopied(false), 1800)
+      })
+      .catch(() => {})
+  }
+
   return (
-    <article className='af-pg-bubble af-pg-bubble-assistant'>
+    <article className='group af-pg-bubble af-pg-bubble-assistant'>
       <header className='af-pg-role-head'>
-        <span className='af-pg-bot'><Bot size={16} aria-hidden='true' /></span>
+        <span className='af-pg-bot'>
+          <Bot size={14} aria-hidden='true' />
+        </span>
         <strong>{agentName}</strong>
-        {runId != null && <span className='af-mono'>Run #{runId}</span>}
+        {runId != null &&
+          (onInspectRun ? (
+            <button
+              type='button'
+              onClick={() => onInspectRun(runId)}
+              className='af-mono rounded px-1.5 py-0.5 text-[0.72rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+              title='查看本次运行轨迹'
+            >
+              Run #{runId}
+            </button>
+          ) : (
+            <span className='af-mono'>Run #{runId}</span>
+          ))}
+        {!streaming && copyableText && (
+          <Button
+            variant='ghost'
+            size='icon-xs'
+            type='button'
+            aria-label='复制回答'
+            onClick={handleCopyReply}
+            className='ml-auto text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100'
+          >
+            {copied ? <Check className='size-3.5 text-(--success)' aria-hidden='true' /> : <Copy className='size-3.5' aria-hidden='true' />}
+          </Button>
+        )}
       </header>
       {thinking && (
         <Collapsible className='af-pg-thought' key={String(showThinking)} defaultOpen={showThinking}>
           <CollapsibleTrigger>
             <ChevronRight className='af-pg-chevron' size={14} aria-hidden='true' />
-            {showThinking ? '思考中…' : '思考过程'}
+            <Sparkles size={13} className={showThinking ? 'text-(--brand)' : ''} aria-hidden='true' />
+            <span>{showThinking ? '思考中…' : '查看思考过程'}</span>
           </CollapsibleTrigger>
           <CollapsibleContent>
-            {rendered.map((step, index) => step.reasoning && (
-              <div key={index}>
-                {rendered.length > 1 && <strong>第 {index + 1} 步</strong>}
-                <div>{step.reasoning}</div>
-              </div>
-            ))}
+            {rendered.map(
+              (step, index) =>
+                step.reasoning && (
+                  <div key={index}>
+                    {rendered.length > 1 && <strong className='text-xs text-foreground'>第 {index + 1} 步</strong>}
+                    <div>{step.reasoning}</div>
+                  </div>
+                ),
+            )}
           </CollapsibleContent>
         </Collapsible>
       )}
@@ -110,9 +182,16 @@ export const PlaygroundReply = memo(function PlaygroundReply({
         </Fragment>
       ))}
       {streaming && !last?.reasoning && !last?.text && !last?.tools.length && (
-        <span className='af-muted' role='status'>正在等待模型响应…</span>
+        <div className='flex items-center gap-2 text-xs text-muted-foreground' role='status'>
+          <Spinner className='size-3.5' aria-hidden='true' />
+          <span>正在等待模型响应…</span>
+        </div>
       )}
-      {error && error !== last?.text && <div className='af-field-error' role='status'>{error}</div>}
+      {error && error !== last?.text && (
+        <div className='af-field-error' role='status'>
+          {error}
+        </div>
+      )}
     </article>
   )
 })

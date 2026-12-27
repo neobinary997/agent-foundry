@@ -4,74 +4,145 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.su-section, .su-stack {
+
+.su-section,
+.su-stack {
   min-height: 0;
   display: flex;
   flex-direction: column;
   gap: var(--su-gap);
 }
+
 .su-section {
-  --gutter: 1rem;
-  padding: 1.0625rem var(--gutter) 0;
+  --gutter: 1.5rem;
+  padding: 1.25rem var(--gutter) 0;
   height: 100%;
   overflow: auto;
   container-type: inline-size;
 }
-.su-stack, .su-scroll {
+
+.su-stack,
+.su-scroll {
   min-height: 0;
   min-width: 0;
   flex: 1 1 auto;
   overflow: auto;
   overscroll-behavior: contain;
 }
-.su-heading, .su-footer, .su-actions {
+
+.su-heading,
+.su-footer,
+.su-actions {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.625rem;
   flex: none;
 }
-.su-heading { margin-bottom: 0.25rem; flex-wrap: wrap; }
-.su-heading h1 { font-size: 1.125rem; font-weight: 650; letter-spacing: -0.025em; }
-.su-actions { margin-inline-start: auto; }
-.su-actions button { padding-inline: 0.625rem; gap: 0.25rem; }
-.su-heading [role='status'] {
-  position: fixed;
-  top: 0.5rem;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 6;
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  max-width: 90vw;
-  padding: 0.4rem 0.75rem;
-  color: var(--success);
-  background: var(--popover);
-  border: 1px solid var(--border);
-  border-radius: 0.875rem;
-  box-shadow: 0 3px 12px #0001;
-  font-size: 0.8125rem;
-  pointer-events: none;
+
+.su-heading {
+  min-height: 2rem;
+  flex-wrap: wrap;
 }
-.su-footer { border-top: 1px solid var(--border); justify-content: flex-end; }
+
+.su-heading-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.su-heading h1 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.3;
+  color: var(--foreground);
+}
+
+.su-heading-subtitle {
+  font-size: 0.8125rem;
+  color: var(--muted-foreground);
+}
+
+.su-actions {
+  margin-inline-start: auto;
+}
+
+.su-actions button {
+  padding-inline: 0.75rem;
+  gap: 0.35rem;
+}
+
+/* Keep screen-reader status live region subtle when Toast handles visual notice */
+.su-heading [role="status"] {
+  position: fixed;
+  bottom: 1.25rem;
+  right: 1.25rem;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: min(24rem, 90vw);
+  padding: 0.625rem 0.9375rem;
+  color: var(--foreground);
+  background: var(--popover);
+  border: 1px solid var(--border-strong);
+  border-radius: 0.625rem;
+  box-shadow: var(--shadow-md);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  pointer-events: none;
+  animation: saas-ui-rise 200ms var(--su-ease) both;
+}
+.su-heading [role="status"] svg {
+  color: var(--success);
+  flex: none;
+}
+
+.su-footer {
+  border-top: 1px solid var(--border);
+  justify-content: flex-end;
+  background: var(--card);
+}
+
 .su-section > .su-footer {
   margin-inline: calc(-1 * var(--gutter));
   padding: 0.625rem var(--gutter) max(0.625rem, env(safe-area-inset-bottom));
 }
+
 @media (pointer: fine) {
-  .su-actions button { min-height: 1.75rem; padding-block: 0; }
+  .su-actions button {
+    min-height: 1.9375rem;
+  }
 }
+
 @media (width < 48rem) {
-  .su-section { --gutter: 0.75rem; padding-top: 0.75rem; }
-  :where(input, textarea) { font-size: 1rem; }
+  .su-section {
+    --gutter: 0.875rem;
+    padding-top: 0.875rem;
+  }
+  :where(input, textarea) {
+    font-size: 1rem;
+  }
 }
+
 @container (width <= 40rem) {
-  .su-heading h1 { font-size: 1rem; }
+  .su-heading h1 {
+    font-size: 1.0625rem;
+  }
 }
+
 @media (prefers-reduced-motion: no-preference) {
-  .su-nav a { transition: background-color 150ms var(--su-ease); }
-  .su-spin { animation: su-spin 1s linear infinite; }
+  .su-nav a {
+    transition: background-color 140ms var(--su-ease), color 140ms var(--su-ease);
+  }
+  .su-spin {
+    animation: su-spin 0.9s linear infinite;
+  }
 }
+
 @keyframes su-spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }

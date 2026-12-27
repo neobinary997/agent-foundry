@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { CircleCheck, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -16,6 +16,7 @@ import { ConfirmDialog } from '../components/saas-ui/confirm-dialog'
 import { FieldGroup, FormDialog } from '../components/saas-ui/form-dialog'
 import { ListFilter } from '../components/saas-ui/list-controls'
 import { DataListPage } from '../components/saas-ui/data-list-page'
+import { toast } from '../components/saas-ui/toast'
 import { useListResult } from '../hooks/use-collection'
 import { discardCsrf } from '../api/client'
 import { useAuth } from '../hooks/use-auth'
@@ -63,8 +64,8 @@ export function UsersPage() {
 
   useEffect(() => {
     if (!notice) return
-    const timer = window.setTimeout(() => setNotice(''), 3500)
-    return () => window.clearTimeout(timer)
+    toast.success(notice)
+    setNotice('')
   }, [notice])
 
   function show(mode: Editor['mode'], user?: UserView) {
@@ -181,9 +182,8 @@ export function UsersPage() {
   const draft = editor?.draft
   return <>
     <DataListPage<UserView>
-      title='用户管理' query={query} searchLabel='搜索账号或显示名'
-      status={notice && <span role='status'><CircleCheck size={15} />{notice}</span>}
-      actions={<Button type='button' onClick={() => show('create')}><Plus size={16} />新建用户</Button>}
+      title='用户管理' subtitle='管理控制台管理员账号、角色权限与会话状态。' query={query} searchLabel='搜索账号或显示名'
+      actions={<Button type='button' size='sm' onClick={() => show('create')}><Plus className='size-4' />新建用户</Button>}
       data={{ rows: data?.items ?? [], loading, error: loadError }} serverTotal={data?.total ?? 0}
       onRefresh={refresh} refreshing={loading}
       filters={<ListFilter label='角色' value={role} options={[...roles]}

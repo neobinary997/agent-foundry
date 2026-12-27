@@ -9,7 +9,10 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        manualChunks: { 'react-runtime': ['react', 'react-dom/client', 'react-router'] },
+        manualChunks: {
+          'react-runtime': ['react', 'react-dom/client', 'react-router'],
+          'ui-primitives': ['@base-ui/react'],
+        },
       },
     },
   },

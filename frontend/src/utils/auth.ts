@@ -88,13 +88,13 @@ export function clearCurrentUser() {
 
 export function safeReturnPath(value: unknown): string {
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') ||
-      /[\\\u0000-\u001f]/.test(value)) return '/providers'
+      /[\\\u0000-\u001f]/.test(value)) return '/'
   try {
     const url = new URL(value, 'https://console.invalid')
-    const routes = ['/providers', '/models', '/knowledge-bases', '/mcp-servers', '/channels', '/agents', '/playground', '/runs', '/users', '/login-logs']
-    if (url.origin !== 'https://console.invalid' || !routes.includes(url.pathname)) return '/providers'
+    const routes = ['/', '/providers', '/models', '/knowledge-bases', '/mcp-servers', '/channels', '/agents', '/playground', '/runs', '/users', '/login-logs']
+    if (url.origin !== 'https://console.invalid' || !routes.includes(url.pathname)) return '/'
     return url.pathname + url.search + url.hash
   } catch {
-    return '/providers'
+    return '/'
   }
 }

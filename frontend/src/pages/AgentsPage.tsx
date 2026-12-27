@@ -1,6 +1,6 @@
-import { useCallback } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { Wrench } from 'lucide-react'
+import { Bot, Wrench } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -13,7 +13,7 @@ import { Hint } from '@/components/saas-ui/hint'
 import { Identity, ManagementList } from '../components/management-list'
 import { KnowledgeOptions, retrievalDefaults, type KnowledgeDraft } from '../components/knowledge-options'
 import { Select } from '../components/saas-ui/select'
-import { FieldGroup, FormDialog, SwitchField } from '../components/saas-ui/form-dialog'
+import { DialogTabPanel, FieldGroup, FormDialog, SwitchField } from '../components/saas-ui/form-dialog'
 import { useCollection } from '../hooks/use-collection'
 import { useListQuery } from '../hooks/use-list-query'
 import { useEditor } from '../hooks/use-editor'
@@ -101,18 +101,23 @@ export function AgentsPage() {
   const navigate = useNavigate()
   const query = useListQuery()
   const { keyword, enabled } = query.filters
-  const data = useCollection(useCallback(
-    (signal: AbortSignal) => listAgents({ keyword, enabled }, signal),
-    [keyword, enabled],
-  ))
+  const data = useCollection(
+    useCallback((signal: AbortSignal) => listAgents({ keyword, enabled }, signal), [keyword, enabled]),
+  )
   const models = useCollection(loadModels)
   const mcpServers = useCollection(loadMcpServers)
   const editor = useEditor(createEmptyDraft(''), toDraft, data.reload)
   const { draft, setDraft, editing } = editor
-  const preferred = models.rows.find((model) => model.enabled && model.providerEnabled) ?? models.rows[0]
+  const [activeTab, setActiveTab] = useState('basic')
 
+  useEffect(() => {
+    if (editor.dialog.open) setActiveTab('basic')
+  }, [editor.dialog.open, editing?.id])
+
+  const preferred = models.rows.find((model) => model.enabled && model.providerEnabled) ?? models.rows[0]
   const boundModel = models.rows.find((model) => String(model.id) === draft.modelId)
   const incompatible = draft.knowledgeBaseIds.length > 0 && draft.knowledgeMode === 'TOOL' && !boundModel?.supportTools
+  const capabilityCount = draft.knowledgeBaseIds.length + draft.mcpBindings.length
 
   function toggleMcpServer(serverId: number) {
     const exists = draft.mcpBindings.some((b) => b.mcpServerId === serverId)
@@ -126,68 +131,54 @@ export function AgentsPage() {
     const nextBindings = draft.mcpBindings.map((binding) => {
       if (binding.mcpServerId !== serverId) return binding
       const current = binding.allowedTools ?? allToolNames
-      const next = current.includes(toolName)
-        ? current.filter((t) => t !== toolName)
-        : [...current, toolName]
-      // When all tools are selected, store null to represent "allow all tools from this MCP"
+      const next = current.includes(toolName) ? current.filter((t) => t !== toolName) : [...current, toolName]
       const normalized = next.length === allToolNames.length ? null : next
       return { ...binding, allowedTools: normalized }
     })
     setDraft({ ...draft, mcpBindings: nextBindings })
   }
 
+  function failOn(tab: string, message: string) {
+    setActiveTab(tab)
+    editor.setError(message)
+  }
+
   function handleSave() {
     editor.setError(null)
-    if (!draft.name.trim()) {
-      editor.setError('请填写 Agent 名称')
-      return
-    }
+    if (!draft.name.trim()) return failOn('basic', '请填写 Agent 名称')
     const modelId = Number(draft.modelId)
     if (!Number.isInteger(modelId) || modelId <= 0 || boundModel?.modelType !== 'CHAT') {
-      editor.setError('请选择一个对话模型')
-      return
+      return failOn('basic', '请选择一个对话模型')
     }
-    if (!draft.systemPrompt.trim()) {
-      editor.setError('请填写系统提示词 (System Prompt)')
-      return
-    }
+    if (!draft.systemPrompt.trim()) return failOn('basic', '请填写系统提示词 (System Prompt)')
+
     let temperature: number | null = null
     if (draft.temperature.trim()) {
       const parsed = Number(draft.temperature)
-      if (Number.isNaN(parsed) || parsed < 0 || parsed > 2) {
-        editor.setError('采样温度需在 0 ~ 2 之间')
-        return
-      }
+      if (Number.isNaN(parsed) || parsed < 0 || parsed > 2) return failOn('guardrails', '采样温度需在 0 ~ 2 之间')
       temperature = parsed
     }
     let maxTokens: number | null = null
     if (draft.maxTokens.trim()) {
       const parsed = Number(draft.maxTokens)
-      if (!Number.isInteger(parsed) || parsed < 1) {
-        editor.setError('单次最大输出 Token 必须为正整数')
-        return
-      }
+      if (!Number.isInteger(parsed) || parsed < 1) return failOn('guardrails', '单次最大输出 Token 必须为正整数')
       maxTokens = parsed
     }
     const maxSteps = Number(draft.maxSteps)
     if (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 30) {
-      editor.setError('最大循环步数 (max_steps) 必须在 1 ~ 30 之间')
-      return
+      return failOn('guardrails', '最大循环步数 (max_steps) 必须在 1 ~ 30 之间')
     }
     const runTimeoutSeconds = Number(draft.runTimeoutSeconds)
     if (!Number.isInteger(runTimeoutSeconds) || runTimeoutSeconds < 10 || runTimeoutSeconds > 3600) {
-      editor.setError('单次总超时需在 10 ~ 3600 秒之间')
-      return
+      return failOn('guardrails', '单次总超时需在 10 ~ 3600 秒之间')
     }
     const toolResultMaxChars = Number(draft.toolResultMaxChars)
     if (!Number.isInteger(toolResultMaxChars) || toolResultMaxChars < 500 || toolResultMaxChars > 200000) {
-      editor.setError('工具结果截断字符数需在 500 ~ 200000 之间')
-      return
+      return failOn('guardrails', '工具结果截断字符数需在 500 ~ 200000 之间')
     }
     const historyWindowSize = Number(draft.historyWindowSize)
     if (!Number.isInteger(historyWindowSize) || historyWindowSize < 1 || historyWindowSize > 200) {
-      editor.setError('历史消息窗口需在 1 ~ 200 条之间')
-      return
+      return failOn('guardrails', '历史消息窗口需在 1 ~ 200 条之间')
     }
 
     const knowledge = draft.knowledgeBaseIds.length ? draft : editing ? toDraft(editing) : createEmptyDraft('')
@@ -212,296 +203,393 @@ export function AgentsPage() {
       knowledgeMaxChars: Number(knowledge.knowledgeMaxChars),
     }
     void editor.save(
-      () => editing ? updateAgent(editing.id, payload) : createAgent(payload),
+      () => (editing ? updateAgent(editing.id, payload) : createAgent(payload)),
       `已${editing ? '更新' : '创建'} Agent「${payload.name}」`,
     )
   }
 
-  return <>
-    <ManagementList
-      title='Agent 管理'
-      noun='Agent'
-      name={(item) => item.name}
-      data={data}
-      options={models}
-      query={query}
-      searchLabel='搜索 Agent 名称、描述或模型'
-      prerequisite={!models.loading && !models.error && !preferred ? <span>请先<Link className='af-link-btn' to='/providers'>配置可用模型</Link>。</span> : undefined}
-      emptyHint='创建 Agent，绑定对话模型、知识库和 MCP 工具，并设置系统提示词与运行限制。'
-      create={() => editor.create(createEmptyDraft(preferred ? String(preferred.id) : ''))}
-      edit={editor.edit}
-      toggle={toggleAgentEnabled}
-      remove={deleteAgent}
-      notice={editor.notice}
-      setNotice={editor.setNotice}
-      deleteHint='此操作不可恢复，确认删除该 Agent 配置吗？'
-      extraAction={(item) => (
-        <Button variant='link'
-          type='button'
-          className='af-link-btn'
-          onClick={() => navigate(`/playground?agentId=${item.id}`)}
-        >
-          调试
-        </Button>
-      )}
-      columns={[
-        { id: 'name', label: 'Agent 名称', mobile: 'title', cell: (item) => <Identity name={item.name} detail={item.description}
-          note={item.knowledgeBaseIds.length
-            ? `${item.knowledgeBaseIds.length} 个知识库 · ${knowledgeModeLabels[item.knowledgeMode ?? 'AUTO']}` : null} /> },
-        {
-          id: 'model',
-          label: '绑定模型',
-          width: '22%',
-          cell: (item) => <div>
-            <Hint text={`${item.providerName ?? ''} / ${item.modelDisplayName ?? item.modelId ?? '-'}`}>
-              <div className='af-truncate'>
-                {item.providerName ? `${item.providerName} / ` : ''}{item.modelDisplayName ?? `#${item.modelId ?? '-'}`}
-              </div>
-            </Hint>
-            {item.modelCode && <Hint text={item.modelCode}><div className='af-mono af-muted af-truncate'>{item.modelCode}</div></Hint>}
-            {!item.modelAvailable && <Badge variant='secondary' className='af-badge af-badge-warning'>模型或厂商已停用</Badge>}
-          </div>,
-        },
-        {
-          id: 'mcp',
-          label: 'MCP 工具',
-          width: '18%',
-          cell: (item) => {
-            const bindings = item.mcpBindings ?? []
-            if (bindings.length === 0) {
-              return <span className='af-muted'>未绑定</span>
-            }
-            return (
-              <div className='af-capabilities'>
-                {bindings.map((b) => (
-                  <Hint key={b.mcpServerId} text={b.allowedTools ? `仅允许 ${b.allowedTools.length} 个工具` : '允许全部工具'}>
-                    <Badge variant='secondary'
-                      className={`af-badge ${b.mcpServerEnabled ? '' : 'af-badge-warning'}`}
-                    >
-                      <Wrench size={11} aria-hidden='true' />
-                      {b.mcpServerName ?? `#${b.mcpServerId}`}
-                    </Badge>
-                  </Hint>
-                ))}
-              </div>
-            )
-          },
-        },
-        {
-          id: 'guardrails',
-          label: '运行限制',
-          width: '18%',
-          cell: (item) => <span className='af-muted'>
-            最多 {item.maxSteps} 步 · {item.runTimeoutSeconds} 秒<br />历史窗口 {item.historyWindowSize} 条
-          </span>,
-        },
-      ]}
-    />
-    <FormDialog size='large'
-      {...editor.dialog}
-      saveDisabled={incompatible}
-      title={editing ? `编辑 Agent · ${editing.name}` : '新建 Agent'}
-      labels={{ cancel: '取消', save: editing ? '保存修改' : '创建 Agent', saving: '保存中...' }}
-      onSave={handleSave}
-    >
-      <FieldGroup paired title={<>基本信息<Badge variant='secondary' className='af-badge'>{draft.runtimeType}</Badge></>}>
-        <Label>
-          <span>Agent 名称 *</span>
-          <Input
-            type='text'
-            required
-            maxLength={64}
-            placeholder='例如，研发支持助手'
-            value={draft.name}
-            onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-          />
-        </Label>
-
-        <Label>
-          <span>职责说明 <small>选填</small></span>
-          <Input
-            type='text'
-            maxLength={255}
-            placeholder='谁会在什么场景下使用它'
-            value={draft.description}
-            onChange={(event) => setDraft({ ...draft, description: event.target.value })}
-          />
-        </Label>
-      </FieldGroup>
-
-      <FieldGroup title='模型与提示词'>
-        <Label>
-          <span>对话模型 * {boundModel && <small className='af-mono'>{boundModel.modelCode}</small>}</span>
-          <Select required value={draft.modelId} placeholder='请选择模型'
-            onValueChange={(modelId) => setDraft({ ...draft, modelId })}
-            options={models.rows.map((m) => ({
-              value: String(m.id),
-              label: (m.providerName ?? '#' + m.providerId) + ' / ' + m.displayName
-                + (m.id !== boundModel?.id ? ' (' + m.modelCode + ')' : '')
-                + (!m.enabled || !m.providerEnabled ? ' [已停用]' : ''),
-            }))} />
-          {boundModel && (!boundModel.enabled || !boundModel.providerEnabled) && (
-            <Badge variant='secondary' className='af-badge af-badge-warning'>所选模型或厂商已停用</Badge>
-          )}
-          {incompatible && <span className='af-field-error' role='alert'>
-            请更换支持工具调用的模型，或在「绑定知识库」中改用自动检索。
-          </span>}
-        </Label>
-
-        <Label>
-          <span>系统提示词 *</span>
-          <Textarea
-            rows={4}
-            required
-            placeholder='定义 Agent 角色、回答风格与业务约束...'
-            value={draft.systemPrompt}
-            onChange={(event) => setDraft({ ...draft, systemPrompt: event.target.value })}
-          />
-        </Label>
-      </FieldGroup>
-
-      {editor.dialog.open && <KnowledgeOptions agentId={editing?.id} draft={draft} supportTools={!!boundModel?.supportTools}
-        update={(changes) => setDraft({ ...draft, ...changes })} />}
-
-      <FieldGroup
-        title='绑定 MCP 工具'
-        summary={draft.mcpBindings.length === 0 ? '未绑定' : `已选 ${draft.mcpBindings.length} 个 MCP 服务`}
-      >
-        {mcpServers.rows.length === 0 ? (
-          <div className='af-muted'>
-            暂无可用的 MCP 服务，可先前往 <Link className='af-link-btn' to='/mcp-servers'>MCP 工具服务</Link> 配置并同步工具。
-          </div>
-        ) : (
-          <div style={{ display: 'grid', gap: '0.5rem' }}>
-            {mcpServers.rows.map((server) => {
-              const binding = draft.mcpBindings.find((b) => b.mcpServerId === server.id)
-              const selected = !!binding
-              const allToolNames = server.cachedTools.map((t) => t.name)
-              const activeToolNames = binding?.allowedTools ?? allToolNames
-              return (
-                <Card key={server.id} className='af-binding-card'>
-                  <div className='af-binding-head'>
-                    <Label>
-                      <Checkbox
-                        checked={selected}
-                        onCheckedChange={() => toggleMcpServer(server.id)}
-                      />
-                      <span style={{ fontWeight: 500 }}>{server.name}</span>
-                      {!server.enabled && <Badge variant='secondary' className='af-badge af-badge-warning'>已停用</Badge>}
-                    </Label>
-                    <span className='af-muted'>{server.toolsCount} 个工具</span>
-                  </div>
-                  {selected && allToolNames.length > 0 && (
-                    <div className='af-binding-tools'>
-                      {allToolNames.map((toolName) => {
-                        const checked = activeToolNames.includes(toolName)
-                        return (
-                          <Toggle
-                            key={toolName}
-                            type='button'
-                            pressed={checked}
-                            className='af-tool-chip'
-                            onPressedChange={() => toggleAllowedTool(server.id, toolName, allToolNames)}
-                          >
-                            {toolName}
-                          </Toggle>
-                        )
-                      })}
-                    </div>
-                  )}
-                  {selected && allToolNames.length === 0 && (
-                    <small>该 MCP 尚未同步工具，请先在 MCP 工具服务页执行同步。</small>
-                  )}
-                </Card>
-              )
-            })}
-          </div>
+  return (
+    <>
+      <ManagementList
+        title='Agent 管理'
+        subtitle='编排智能体的对话模型、系统提示词、知识库检索策略与 MCP 工具权限。'
+        noun='Agent'
+        name={(item) => item.name}
+        data={data}
+        options={models}
+        query={query}
+        searchLabel='搜索 Agent 名称、描述或模型'
+        prerequisite={
+          !models.loading && !models.error && !preferred ? (
+            <span>
+              请先
+              <Link className='af-link-btn' to='/providers'>
+                配置可用模型
+              </Link>
+              。
+            </span>
+          ) : undefined
+        }
+        emptyHint='创建 Agent，绑定对话模型、知识库和 MCP 工具，并设置系统提示词与运行限制。'
+        create={() => editor.create(createEmptyDraft(preferred ? String(preferred.id) : ''))}
+        edit={editor.edit}
+        toggle={toggleAgentEnabled}
+        remove={deleteAgent}
+        notice={editor.notice}
+        setNotice={editor.setNotice}
+        deleteHint='此操作不可恢复，确认删除该 Agent 配置吗？'
+        extraAction={(item) => (
+          <Button
+            variant='link'
+            type='button'
+            className='af-link-btn'
+            onClick={() => navigate(`/playground?agentId=${item.id}`)}
+          >
+            调试
+          </Button>
         )}
-      </FieldGroup>
-
-      <FieldGroup paired title='生成参数' summary={!draft.temperature && !draft.maxTokens ? '使用模型默认值' : `温度 ${draft.temperature || '模型默认'} · Token ${draft.maxTokens || '模型默认'}`}>
-        <Label>
-          <span>采样温度（0 ~ 2，可选）</span>
-          <Input
-            type='number'
-            min={0}
-            max={2}
-            step='any'
-            placeholder='留空使用模型默认'
-            value={draft.temperature}
-            onChange={(event) => setDraft({ ...draft, temperature: event.target.value })}
-          />
-        </Label>
-
-        <Label>
-          <span>最大输出 Token（可选）</span>
-          <Input
-            type='number'
-            min={1}
-            placeholder='留空跟随模型默认'
-            value={draft.maxTokens}
-            onChange={(event) => setDraft({ ...draft, maxTokens: event.target.value })}
-          />
-        </Label>
-      </FieldGroup>
-
-      <FieldGroup paired title='运行限制' summary={`最多 ${draft.maxSteps} 步 · 超时 ${draft.runTimeoutSeconds} 秒`}>
-        <Label>
-          <span>最大循环步数 (1 ~ 30) *</span>
-          <Input
-            type='number'
-            min={1}
-            max={30}
-            required
-            value={draft.maxSteps}
-            onChange={(event) => setDraft({ ...draft, maxSteps: event.target.value })}
-          />
-        </Label>
-
-        <Label>
-          <span>单次任务总超时（秒） *</span>
-          <Input
-            type='number'
-            min={10}
-            max={3600}
-            required
-            value={draft.runTimeoutSeconds}
-            onChange={(event) => setDraft({ ...draft, runTimeoutSeconds: event.target.value })}
-          />
-        </Label>
-
-        <Label>
-          <span>工具返回值截断字符数 *</span>
-          <Input
-            type='number'
-            min={500}
-            max={200000}
-            step={1}
-            required
-            value={draft.toolResultMaxChars}
-            onChange={(event) => setDraft({ ...draft, toolResultMaxChars: event.target.value })}
-          />
-        </Label>
-
-        <Label>
-          <span>历史消息窗口条数 *</span>
-          <Input
-            type='number'
-            min={1}
-            max={200}
-            required
-            value={draft.historyWindowSize}
-            onChange={(event) => setDraft({ ...draft, historyWindowSize: event.target.value })}
-          />
-        </Label>
-      </FieldGroup>
-
-      <SwitchField
-        label='启用 Agent'
-        hint='保存后从下一次任务开始生效。'
-        checked={draft.enabled}
-        onChange={(enabled) => setDraft({ ...draft, enabled })}
+        columns={[
+          {
+            id: 'name',
+            label: 'Agent 名称',
+            mobile: 'title',
+            cell: (item) => (
+              <Identity
+                icon={<Bot className='size-4' />}
+                name={item.name}
+                detail={item.description}
+                note={
+                  item.knowledgeBaseIds.length
+                    ? `${item.knowledgeBaseIds.length} 个知识库 · ${knowledgeModeLabels[item.knowledgeMode ?? 'AUTO']}`
+                    : null
+                }
+              />
+            ),
+          },
+          {
+            id: 'model',
+            label: '绑定模型',
+            width: '22%',
+            cell: (item) => (
+              <div>
+                <Hint text={`${item.providerName ?? ''} / ${item.modelDisplayName ?? item.modelId ?? '-'}`}>
+                  <div className='af-truncate font-medium'>
+                    {item.providerName ? `${item.providerName} / ` : ''}
+                    {item.modelDisplayName ?? `#${item.modelId ?? '-'}`}
+                  </div>
+                </Hint>
+                {item.modelCode && (
+                  <Hint text={item.modelCode}>
+                    <div className='af-mono af-muted af-truncate'>{item.modelCode}</div>
+                  </Hint>
+                )}
+                {!item.modelAvailable && (
+                  <Badge variant='secondary' className='af-badge af-badge-warning mt-1'>
+                    模型或厂商已停用
+                  </Badge>
+                )}
+              </div>
+            ),
+          },
+          {
+            id: 'mcp',
+            label: 'MCP 工具',
+            width: '19%',
+            cell: (item) => {
+              const bindings = item.mcpBindings ?? []
+              if (bindings.length === 0) {
+                return <span className='af-muted'>未绑定</span>
+              }
+              return (
+                <div className='af-capabilities'>
+                  {bindings.map((b) => (
+                    <Hint
+                      key={b.mcpServerId}
+                      text={b.allowedTools ? `仅允许 ${b.allowedTools.length} 个工具` : '允许全部工具'}
+                    >
+                      <Badge variant='secondary' className={`af-badge ${b.mcpServerEnabled ? '' : 'af-badge-warning'}`}>
+                        <Wrench size={11} aria-hidden='true' />
+                        {b.mcpServerName ?? `#${b.mcpServerId}`}
+                      </Badge>
+                    </Hint>
+                  ))}
+                </div>
+              )
+            },
+          },
+          {
+            id: 'guardrails',
+            label: '运行限制',
+            width: '17%',
+            cell: (item) => (
+              <div className='af-mono af-muted text-xs leading-relaxed'>
+                <div>
+                  {item.maxSteps} 步 · {item.runTimeoutSeconds}s
+                </div>
+                <div>窗口 {item.historyWindowSize} 条</div>
+              </div>
+            ),
+          },
+        ]}
       />
-    </FormDialog>
-  </>
+
+      <FormDialog
+        size='large'
+        {...editor.dialog}
+        saveDisabled={incompatible}
+        title={editing ? `编辑 Agent · ${editing.name}` : '新建 Agent'}
+        description={`运行时：${draft.runtimeType}`}
+        tabs={[
+          { id: 'basic', label: '基础与提示词' },
+          { id: 'capabilities', label: '知识库与 MCP', count: capabilityCount },
+          { id: 'guardrails', label: '参数与护栏' },
+        ]}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        labels={{ cancel: '取消', save: editing ? '保存修改' : '创建 Agent', saving: '保存中…' }}
+        onSave={handleSave}
+      >
+        <DialogTabPanel id='basic' activeTab={activeTab} onReveal={setActiveTab}>
+          <FieldGroup
+            paired
+            title={
+              <span className='inline-flex items-center gap-2'>
+                <span>基本信息</span>
+                <Badge variant='secondary' className='af-badge'>
+                  {draft.runtimeType}
+                </Badge>
+              </span>
+            }
+          >
+            <Label>
+              <span>Agent 名称 *</span>
+              <Input
+                type='text'
+                required
+                maxLength={64}
+                placeholder='例如，研发支持助手'
+                value={draft.name}
+                onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+              />
+            </Label>
+
+            <Label>
+              <span>
+                职责说明 <small>选填</small>
+              </span>
+              <Input
+                type='text'
+                maxLength={255}
+                placeholder='谁会在什么场景下使用它'
+                value={draft.description}
+                onChange={(event) => setDraft({ ...draft, description: event.target.value })}
+              />
+            </Label>
+          </FieldGroup>
+
+          <FieldGroup title='模型与提示词'>
+            <Label>
+              <span>
+                对话模型 * {boundModel && <small className='af-mono'>{boundModel.modelCode}</small>}
+              </span>
+              <Select
+                required
+                value={draft.modelId}
+                placeholder='请选择模型'
+                onValueChange={(modelId) => setDraft({ ...draft, modelId })}
+                options={models.rows.map((m) => ({
+                  value: String(m.id),
+                  label:
+                    (m.providerName ?? '#' + m.providerId) +
+                    ' / ' +
+                    m.displayName +
+                    (m.id !== boundModel?.id ? ' (' + m.modelCode + ')' : '') +
+                    (!m.enabled || !m.providerEnabled ? ' [已停用]' : ''),
+                }))}
+              />
+              {boundModel && (!boundModel.enabled || !boundModel.providerEnabled) && (
+                <Badge variant='secondary' className='af-badge af-badge-warning'>
+                  所选模型或厂商已停用
+                </Badge>
+              )}
+              {incompatible && (
+                <span className='af-field-error' role='alert'>
+                  请更换支持工具调用的模型，或在「知识库与 MCP」中改用自动检索。
+                </span>
+              )}
+            </Label>
+
+            <Label>
+              <span>系统提示词 *</span>
+              <Textarea
+                rows={6}
+                required
+                placeholder='定义 Agent 角色、回答风格与业务约束…'
+                value={draft.systemPrompt}
+                onChange={(event) => setDraft({ ...draft, systemPrompt: event.target.value })}
+              />
+            </Label>
+          </FieldGroup>
+
+          <SwitchField
+            label='启用 Agent'
+            hint='保存后从下一次任务开始生效。'
+            checked={draft.enabled}
+            onChange={(enabled) => setDraft({ ...draft, enabled })}
+          />
+        </DialogTabPanel>
+
+        <DialogTabPanel id='capabilities' activeTab={activeTab} onReveal={setActiveTab}>
+          {editor.dialog.open && (
+            <KnowledgeOptions
+              agentId={editing?.id}
+              draft={draft}
+              supportTools={!!boundModel?.supportTools}
+              update={(changes) => setDraft({ ...draft, ...changes })}
+            />
+          )}
+
+          <FieldGroup
+            title='绑定 MCP 工具'
+            summary={draft.mcpBindings.length === 0 ? '未绑定' : `已选 ${draft.mcpBindings.length} 个 MCP 服务`}
+          >
+            {mcpServers.rows.length === 0 ? (
+              <div className='af-muted'>
+                暂无可用的 MCP 服务，可先前往{' '}
+                <Link className='af-link-btn' to='/mcp-servers'>
+                  MCP 工具服务
+                </Link>{' '}
+                配置并同步工具。
+              </div>
+            ) : (
+              <div className='grid gap-2'>
+                {mcpServers.rows.map((server) => {
+                  const binding = draft.mcpBindings.find((b) => b.mcpServerId === server.id)
+                  const selected = !!binding
+                  const allToolNames = server.cachedTools.map((t) => t.name)
+                  const activeToolNames = binding?.allowedTools ?? allToolNames
+                  return (
+                    <Card key={server.id} className='af-binding-card'>
+                      <div className='af-binding-head'>
+                        <Label>
+                          <Checkbox checked={selected} onCheckedChange={() => toggleMcpServer(server.id)} />
+                          <span className='font-medium'>{server.name}</span>
+                          {!server.enabled && (
+                            <Badge variant='secondary' className='af-badge af-badge-warning'>
+                              已停用
+                            </Badge>
+                          )}
+                        </Label>
+                        <span className='af-muted text-xs'>{server.toolsCount} 个工具</span>
+                      </div>
+                      {selected && allToolNames.length > 0 && (
+                        <div className='af-binding-tools'>
+                          {allToolNames.map((toolName) => {
+                            const checked = activeToolNames.includes(toolName)
+                            return (
+                              <Toggle
+                                key={toolName}
+                                type='button'
+                                pressed={checked}
+                                className='af-tool-chip'
+                                onPressedChange={() => toggleAllowedTool(server.id, toolName, allToolNames)}
+                              >
+                                {toolName}
+                              </Toggle>
+                            )
+                          })}
+                        </div>
+                      )}
+                      {selected && allToolNames.length === 0 && (
+                        <small>该 MCP 尚未同步工具，请先在 MCP 工具服务页执行同步。</small>
+                      )}
+                    </Card>
+                  )
+                })}
+              </div>
+            )}
+          </FieldGroup>
+        </DialogTabPanel>
+
+        <DialogTabPanel id='guardrails' activeTab={activeTab} onReveal={setActiveTab}>
+          <FieldGroup paired title='生成参数'>
+            <Label>
+              <span>采样温度（0 ~ 2，可选）</span>
+              <Input
+                type='number'
+                min={0}
+                max={2}
+                step='any'
+                placeholder='留空使用模型默认'
+                value={draft.temperature}
+                onChange={(event) => setDraft({ ...draft, temperature: event.target.value })}
+              />
+            </Label>
+
+            <Label>
+              <span>最大输出 Token（可选）</span>
+              <Input
+                type='number'
+                min={1}
+                placeholder='留空跟随模型默认'
+                value={draft.maxTokens}
+                onChange={(event) => setDraft({ ...draft, maxTokens: event.target.value })}
+              />
+            </Label>
+          </FieldGroup>
+
+          <FieldGroup paired title='安全与运行护栏'>
+            <Label>
+              <span>最大循环步数 (1 ~ 30) *</span>
+              <Input
+                type='number'
+                min={1}
+                max={30}
+                required
+                value={draft.maxSteps}
+                onChange={(event) => setDraft({ ...draft, maxSteps: event.target.value })}
+              />
+            </Label>
+
+            <Label>
+              <span>单次任务总超时（秒） *</span>
+              <Input
+                type='number'
+                min={10}
+                max={3600}
+                required
+                value={draft.runTimeoutSeconds}
+                onChange={(event) => setDraft({ ...draft, runTimeoutSeconds: event.target.value })}
+              />
+            </Label>
+
+            <Label>
+              <span>工具返回值截断字符数 *</span>
+              <Input
+                type='number'
+                min={500}
+                max={200000}
+                step={1}
+                required
+                value={draft.toolResultMaxChars}
+                onChange={(event) => setDraft({ ...draft, toolResultMaxChars: event.target.value })}
+              />
+            </Label>
+
+            <Label>
+              <span>历史消息窗口条数 *</span>
+              <Input
+                type='number'
+                min={1}
+                max={200}
+                required
+                value={draft.historyWindowSize}
+                onChange={(event) => setDraft({ ...draft, historyWindowSize: event.target.value })}
+              />
+            </Label>
+          </FieldGroup>
+        </DialogTabPanel>
+      </FormDialog>
+    </>
+  )
 }

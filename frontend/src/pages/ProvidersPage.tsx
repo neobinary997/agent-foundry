@@ -161,7 +161,10 @@ export function ProvidersPage() {
   return (
     <>
       <ManagementList
-        title='模型管理' noun='厂商' name={(item) => item.name}
+        title='模型管理'
+        subtitle='管理上游模型厂商、加密凭据及旗下的对话与向量化模型目录。'
+        noun='厂商'
+        name={(item) => item.name}
         data={data} detailError={modelActions} query={query} searchLabel='搜索厂商、模型名称或标识'
         filters={<>
           <ListFilter label='厂商' value={providerId}

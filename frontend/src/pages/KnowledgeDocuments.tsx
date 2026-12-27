@@ -63,10 +63,18 @@ export function KnowledgeDocuments({ base, docs, reload }: Props) {
                 {failed ? '处理失败' : doc.status === 'PENDING' ? '排队中' : processing ? `处理中 ${doc.progress}%` : '已就绪'}
               </Badge>
             </div>
-            <div className='af-muted mt-1 text-xs'>
+            <div className='af-muted mt-1 text-xs tabular-nums'>
               文档 #{doc.id} · {Math.ceil(doc.sizeBytes / 1024).toLocaleString()} KB · {doc.chunkCount} 个分片
             </div>
-            {doc.lastError && <div className='af-field-error'>{doc.lastError}</div>}
+            {processing && (
+              <div className='mt-2 h-1 w-full max-w-xs overflow-hidden rounded-full bg-muted' aria-hidden='true'>
+                <div
+                  className='h-full rounded-full bg-(--brand) transition-[width] duration-300'
+                  style={{ width: `${Math.max(8, Math.min(100, doc.progress))}%` }}
+                />
+              </div>
+            )}
+            {doc.lastError && <div className='af-field-error mt-1'>{doc.lastError}</div>}
           </div>
           <div className='flex flex-wrap items-center gap-1'>
             <Button type='button' variant='link' className='af-link-btn' disabled={!doc.chunkCount}

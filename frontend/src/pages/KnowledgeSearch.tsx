@@ -60,14 +60,29 @@ export function KnowledgeSearch({ base }: { base: KnowledgeBase }) {
       {result ? <>
         <div role='status' className='af-muted'>命中 {result.hits.length} 个分片 · 耗时 {result.durationMs} ms</div>
         {!result.hits.length && <span>没有匹配的分片，尝试更换问题或降低最低相似度。</span>}
-        {result.hits.map((hit) => <Card key={hit.chunkId} className='px-4'>
-          <div className='flex flex-wrap items-center justify-between gap-2'>
-            <strong className='wrap-anywhere'>{hit.documentName}</strong>
-            <Badge variant='secondary' className='af-badge'>相似度 {hit.score.toFixed(4)}</Badge>
-          </div>
-          <span className='af-muted text-xs'>第 {hit.chunkIndex + 1} 片 · #{hit.chunkId}{hit.location && ' · ' + hit.location}</span>
-          <div className='whitespace-pre-wrap wrap-anywhere'>{hit.content}</div>
-        </Card>)}
+        {result.hits.map((hit) => {
+          const pct = Math.max(4, Math.min(100, Math.round(Math.max(0, hit.score) * 100)))
+          return (
+            <Card key={hit.chunkId} className='gap-2 px-4 py-3.5'>
+              <div className='flex flex-wrap items-center justify-between gap-2'>
+                <strong className='text-sm font-semibold wrap-anywhere'>{hit.documentName}</strong>
+                <div className='flex items-center gap-2'>
+                  <div className='hidden h-1.5 w-16 overflow-hidden rounded-full bg-muted sm:block' aria-hidden='true'>
+                    <div className='h-full rounded-full bg-(--brand)' style={{ width: `${pct}%` }} />
+                  </div>
+                  <Badge variant='secondary' className='af-badge af-badge-info af-mono'>
+                    相似度 {hit.score.toFixed(4)}
+                  </Badge>
+                </div>
+              </div>
+              <span className='af-mono af-muted text-xs'>
+                第 {hit.chunkIndex + 1} 片 · #{hit.chunkId}
+                {hit.location && ' · ' + hit.location}
+              </span>
+              <div className='whitespace-pre-wrap text-[0.84375rem] leading-relaxed wrap-anywhere'>{hit.content}</div>
+            </Card>
+          )
+        })}
       </> : !error && <div className='af-muted rounded-xl border border-dashed p-6 text-center'>
         {busy ? '正在查找相关分片…' : '检索后可查看分片原文、出处和相似度。'}
       </div>}

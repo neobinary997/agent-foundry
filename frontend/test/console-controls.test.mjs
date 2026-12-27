@@ -9,9 +9,17 @@ const server = await createServer({
   server: { middlewareMode: true, ws: false }, appType: 'custom',
 })
 after(() => server.close())
-const { FieldGroup, SwitchField } = await server.ssrLoadModule('/src/components/saas-ui/form-dialog.tsx')
+const { DialogTabPanel, FieldGroup, SwitchField } = await server.ssrLoadModule('/src/components/saas-ui/form-dialog.tsx')
 const { MoreActions, Pagination } = await server.ssrLoadModule('/src/components/saas-ui/list-controls.tsx')
 const { Input } = await server.ssrLoadModule('/src/components/ui/input.tsx')
+
+test('弹窗非激活页签仍保持挂载以参与表单校验', () => {
+  const html = renderToStaticMarkup(h(DialogTabPanel, { id: 'guardrails', activeTab: 'basic', onReveal() {} },
+    h(Input, { type: 'number', required: true, min: 1 })))
+  assert.match(html, /role="tabpanel"/)
+  assert.match(html, /hidden=""/)
+  assert.match(html, /<input[^>]+required=""/)
+})
 
 test('高级设置默认折叠，必填字段仍挂载以参与表单校验', () => {
   const html = renderToStaticMarkup(h(FieldGroup, { title: '高级设置', summary: '超时' },

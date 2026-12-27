@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router'
+import { KeyRound } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -63,26 +64,65 @@ export function ChangePasswordPage() {
 
   return (
     <div className='af-login-page'>
-      <Card className='af-login-card'>
-        <h1 style={{ fontSize: '1.125rem', fontWeight: 600 }}>{user?.mustChangePassword ? '请先修改密码' : '修改密码'}</h1>
-        <p className='af-muted'>新密码至少 {minimumPasswordLength} 个字符。修改成功后需要重新登录。</p>
-        <form onSubmit={submit} style={{ display: 'grid', gap: '0.875rem' }}>
-          {([
-            ['原密码', current, setCurrent, 'current-password'],
-            ['新密码', next, setNext, 'new-password'],
-            ['确认新密码', confirm, setConfirm, 'new-password'],
-          ] as const).map(([label, value, setter, autoComplete]) => (
-            <Label key={label} style={{ display: 'grid', gap: '0.375rem' }}>
+      <Card className='af-login-card saas-ui-enter'>
+        <div className='flex items-start gap-3'>
+          <span className='su-brand-mark size-8 rounded-lg'>
+            <KeyRound size={16} aria-hidden='true' />
+          </span>
+          <div>
+            <h1 className='text-lg font-semibold tracking-tight text-foreground'>
+              {user?.mustChangePassword ? '请先修改密码' : '修改密码'}
+            </h1>
+            <p className='mt-0.5 text-xs text-muted-foreground'>
+              新密码至少 {minimumPasswordLength} 个字符，修改成功后需要重新登录。
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={submit} className='grid gap-3.5'>
+          {(
+            [
+              ['原密码', current, setCurrent, 'current-password'],
+              ['新密码', next, setNext, 'new-password'],
+              ['确认新密码', confirm, setConfirm, 'new-password'],
+            ] as const
+          ).map(([label, value, setter, autoComplete]) => (
+            <Label key={label} className='grid gap-1.5 text-xs font-medium'>
               <span>{label}</span>
-              <Input type='password' value={value} onChange={(event) => setter(event.target.value)}
-                autoComplete={autoComplete} required />
+              <Input
+                type='password'
+                value={value}
+                onChange={(event) => setter(event.target.value)}
+                autoComplete={autoComplete}
+                required
+                className='h-9'
+              />
             </Label>
           ))}
-          {error && <Alert variant='destructive'>{error}</Alert>}
-          <Button type='submit' disabled={busy}>{busy ? '提交中…' : '修改密码并重新登录'}</Button>
-          {user?.mustChangePassword
-            ? <Button variant='outline' type='button' disabled={busy} onClick={() => void handleLogout()}>退出登录</Button>
-            : <Button variant='outline' type='button' onClick={() => navigate(safeReturnPath(location.state?.returnTo), { replace: true })}>取消</Button>}
+          {error && (
+            <Alert variant='destructive' className='af-alert-box'>
+              {error}
+            </Alert>
+          )}
+          <div className='mt-1 grid gap-2'>
+            <Button type='submit' disabled={busy} className='h-9 w-full font-medium'>
+              {busy ? '正在提交…' : '修改密码并重新登录'}
+            </Button>
+            {user?.mustChangePassword ? (
+              <Button variant='outline' type='button' disabled={busy} className='h-9 w-full' onClick={() => void handleLogout()}>
+                退出登录
+              </Button>
+            ) : (
+              <Button
+                variant='outline'
+                type='button'
+                className='h-9 w-full'
+                onClick={() => navigate(safeReturnPath(location.state?.returnTo), { replace: true })}
+              >
+                取消
+              </Button>
+            )}
+          </div>
         </form>
       </Card>
     </div>

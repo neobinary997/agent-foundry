@@ -118,6 +118,7 @@ export function RunsPage() {
     <>
       <SectionPage
         title='运行记录'
+        subtitle='检索每一次 Agent 执行的步数、知识库召回、工具调用与 Token 消耗轨迹。'
         innerScroll
         footer={
           <Pagination total={result.total} page={page} pages={totalPages} disabled={loading}

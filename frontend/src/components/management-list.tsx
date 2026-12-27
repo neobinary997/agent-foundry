@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { CircleCheck, Inbox, Plus, SearchX } from 'lucide-react'
+import { Inbox, Plus, SearchX } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -9,17 +9,45 @@ import { Hint } from '@/components/saas-ui/hint'
 import { ConfirmDialog } from './saas-ui/confirm-dialog'
 import { DataListPage, type Column } from './saas-ui/data-list-page'
 import { MoreActions } from './saas-ui/list-controls'
+import { toast } from './saas-ui/toast'
 import type { Collection } from '../hooks/use-collection'
 import type { ListQuery } from '../hooks/use-list-query'
 
-export function Identity({ name, detail, note }: { name: string; detail?: string | null; note?: string | null }) {
+export function Identity({
+  name,
+  detail,
+  note,
+  icon,
+}: {
+  name: string
+  detail?: string | null
+  note?: string | null
+  icon?: ReactNode
+}) {
   const initial = Array.from(name)[0]?.toUpperCase()
   return (
     <div className='af-identity'>
-      <Avatar className='rounded-lg' aria-hidden='true'><AvatarFallback className='af-initial'>{initial}</AvatarFallback></Avatar>
+      {icon ? (
+        <span className='af-initial' aria-hidden='true'>
+          {icon}
+        </span>
+      ) : (
+        <Avatar className='size-7.5 rounded-lg' aria-hidden='true'>
+          <AvatarFallback className='af-initial'>{initial}</AvatarFallback>
+        </Avatar>
+      )}
       <div>
-        <Hint text={note ? name + ' · ' + note : name}><div className='af-name'>{name}{note && <span className='af-note'>{note}</span>}</div></Hint>
-        {detail && <Hint text={detail}><div className='af-detail'>{detail}</div></Hint>}
+        <Hint text={note ? name + ' · ' + note : name}>
+          <div className='af-name'>
+            {name}
+            {note && <span className='af-note'>{note}</span>}
+          </div>
+        </Hint>
+        {detail && (
+          <Hint text={detail}>
+            <div className='af-detail'>{detail}</div>
+          </Hint>
+        )}
       </div>
     </div>
   )
@@ -27,6 +55,7 @@ export function Identity({ name, detail, note }: { name: string; detail?: string
 
 type ManagementProps<T> = {
   title: string
+  subtitle?: ReactNode
   noun: string
   name: (item: T) => string
   data: Collection<T>
@@ -52,17 +81,28 @@ type ManagementProps<T> = {
 export function EnabledBadge({ enabled }: { enabled: boolean }) {
   return (
     <Badge variant='secondary' className={'af-badge' + (enabled ? ' af-badge-success' : '')}>
-      <span className='af-dot' aria-hidden='true' />{enabled ? '已启用' : '已停用'}
+      <span className='af-dot' aria-hidden='true' />
+      {enabled ? '已启用' : '已停用'}
     </Badge>
   )
 }
 
-type RowActions<T> = Pick<ManagementProps<T>,
+type RowActions<T> = Pick<
+  ManagementProps<T>,
   'noun' | 'name' | 'options' | 'edit' | 'toggle' | 'remove' | 'deleteHint' | 'extraAction' | 'setNotice'
 > & { data: Pick<Collection<T>, 'loading' | 'reload'> }
 
 export function useRowActions<T extends { id: number; enabled: boolean }>({
-  noun, name, data, options, edit, toggle, remove, deleteHint, extraAction, setNotice,
+  noun,
+  name,
+  data,
+  options,
+  edit,
+  toggle,
+  remove,
+  deleteHint,
+  extraAction,
+  setNotice,
 }: RowActions<T>) {
   const [target, setTarget] = useState<T | null>(null)
   const [busyId, setBusyId] = useState<number | null>(null)
@@ -88,39 +128,90 @@ export function useRowActions<T extends { id: number; enabled: boolean }>({
   }
 
   return {
-    actionError, setActionError,
+    actionError,
+    setActionError,
     renderActions: (item: T) => (
       <div className='af-row-actions'>
         {extraAction?.(item)}
-        <Button variant='ghost' type='button' disabled={busyId === item.id || !!options?.error || !!options?.loading}
-          onClick={() => edit(item)}>编辑</Button>
-        <MoreActions name={name(item)} enabled={item.enabled} busy={busyId === item.id} disabled={busyId !== null || data.loading}
-          onToggle={() => void mutate(item)} onDelete={() => setTarget(item)} />
+        <Button
+          variant='ghost'
+          size='sm'
+          type='button'
+          disabled={busyId === item.id || !!options?.error || !!options?.loading}
+          onClick={() => edit(item)}
+        >
+          编辑
+        </Button>
+        <MoreActions
+          name={name(item)}
+          enabled={item.enabled}
+          busy={busyId === item.id}
+          disabled={busyId !== null || data.loading}
+          onToggle={() => void mutate(item)}
+          onDelete={() => setTarget(item)}
+        />
       </div>
     ),
     confirmation: (
-      <ConfirmDialog open={!!target} title={target ? '删除' + label + '「' + name(target) + '」？' : ''}
-        description={deleteHint} confirmLabel='确认删除' busy={busyId !== null}
-        onConfirm={() => { if (target) void mutate(target, true) }} onCancel={() => setTarget(null)} />
+      <ConfirmDialog
+        open={!!target}
+        title={target ? '删除' + label + '「' + name(target) + '」？' : ''}
+        description={deleteHint}
+        confirmLabel='确认删除'
+        busy={busyId !== null}
+        onConfirm={() => {
+          if (target) void mutate(target, true)
+        }}
+        onCancel={() => setTarget(null)}
+      />
     ),
   }
 }
 
 export function ManagementList<T extends { id: number; enabled: boolean }>({
-  title, noun, name, query, data, options, columns, detail, detailError, filters, searchLabel,
-  emptyHint, prerequisite, create, edit, toggle, remove, deleteHint, extraAction, notice, setNotice,
+  title,
+  subtitle,
+  noun,
+  name,
+  query,
+  data,
+  options,
+  columns,
+  detail,
+  detailError,
+  filters,
+  searchLabel,
+  emptyHint,
+  prerequisite,
+  create,
+  edit,
+  toggle,
+  remove,
+  deleteHint,
+  extraAction,
+  notice,
+  setNotice,
 }: ManagementProps<T>) {
   const label = noun === 'Agent' ? ' Agent' : noun
   const { renderActions, confirmation, actionError, setActionError } = useRowActions({
-    noun, name, data, options, edit, toggle, remove, deleteHint, extraAction, setNotice,
+    noun,
+    name,
+    data,
+    options,
+    edit,
+    toggle,
+    remove,
+    deleteHint,
+    extraAction,
+    setNotice,
   })
   const refreshing = data.loading || !!options?.loading
   const loadError = data.error || options?.error
 
   useEffect(() => {
     if (!notice) return
-    const timer = window.setTimeout(() => setNotice(''), 3500)
-    return () => window.clearTimeout(timer)
+    toast.success(notice)
+    setNotice('')
   }, [notice, setNotice])
 
   function clearError() {
@@ -138,41 +229,70 @@ export function ManagementList<T extends { id: number; enabled: boolean }>({
   const allColumns: Column<T>[] = [
     ...columns,
     {
-      id: 'status', label: '状态', mobile: 'badge', width: '6.25rem',
+      id: 'status',
+      label: '状态',
+      mobile: 'badge',
+      width: '6.5rem',
       cell: (item) => <EnabledBadge enabled={item.enabled} />,
     },
     {
-      id: 'actions', label: '操作', mobile: 'action', width: extraAction ? '9.5rem' : '7rem',
+      id: 'actions',
+      label: '操作',
+      mobile: 'action',
+      width: extraAction ? '10rem' : '7.5rem',
       cell: renderActions,
     },
   ]
   return (
     <>
-      <DataListPage title={title} query={query} data={data} columns={allColumns} detail={detail}
-        searchLabel={searchLabel} filters={filters} onRefresh={refresh} refreshing={refreshing}
-        status={notice && <span role='status'><CircleCheck size={15} />{notice}</span>}
+      <DataListPage
+        title={title}
+        subtitle={subtitle}
+        query={query}
+        data={data}
+        columns={allColumns}
+        detail={detail}
+        searchLabel={searchLabel}
+        filters={filters}
+        onRefresh={refresh}
+        refreshing={refreshing}
         actions={
-          <Button type='button' disabled={!canCreate} onClick={() => create()}>
-            <Plus size={16} />{'新建' + label}
+          <Button type='button' size='sm' disabled={!canCreate} onClick={() => create()}>
+            <Plus className='size-4' />
+            {'新建' + label}
           </Button>
         }
-        failure={loadError || actionError || detailError?.actionError ? (
-          <Alert variant='destructive' className='af-alert-box'>
-            <span>{actionError || detailError?.actionError || loadError}</span>
-            {loadError
-              ? <Button variant='outline' type='button' disabled={refreshing} onClick={refresh}>重试</Button>
-              : <Button variant='outline' type='button' onClick={clearError}>关闭</Button>}
-          </Alert>
-        ) : prerequisite && data.rows.length > 0 && !options?.loading ? (
-          <div role='status' className='af-muted'>{prerequisite}</div>
-        ) : null}
+        failure={
+          loadError || actionError || detailError?.actionError ? (
+            <Alert variant='destructive' className='af-alert-box'>
+              <span>{actionError || detailError?.actionError || loadError}</span>
+              {loadError ? (
+                <Button variant='outline' size='sm' type='button' disabled={refreshing} onClick={refresh}>
+                  重试
+                </Button>
+              ) : (
+                <Button variant='outline' size='sm' type='button' onClick={clearError}>
+                  关闭
+                </Button>
+              )}
+            </Alert>
+          ) : prerequisite && data.rows.length > 0 && !options?.loading ? (
+            <div role='status' className='af-muted'>
+              {prerequisite}
+            </div>
+          ) : null
+        }
         empty={
           <Empty className='af-empty'>
             {query.hasFilters ? <SearchX size={24} /> : <Inbox size={24} />}
             <EmptyTitle>{query.hasFilters ? '没有匹配的' + label : '暂未配置' + label}</EmptyTitle>
-            {query.hasFilters
-              ? <Button variant='link' type='button' className='af-link-btn' onClick={query.clear}>清除筛选条件</Button>
-              : <span>{prerequisite || emptyHint}</span>}
+            {query.hasFilters ? (
+              <Button variant='link' type='button' className='af-link-btn' onClick={query.clear}>
+                清除筛选条件
+              </Button>
+            ) : (
+              <span>{prerequisite || emptyHint}</span>
+            )}
           </Empty>
         }
       />

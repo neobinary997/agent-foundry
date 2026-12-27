@@ -2,25 +2,30 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type Keybo
 import { Link, useSearchParams } from 'react-router'
 import {
   ArrowDown,
+  ArrowUp,
+  BookOpen,
   Bot,
+  Cpu,
   Eraser,
+  MessageSquare,
   MessageSquarePlus,
-  Send,
+  PanelLeft,
   Square,
   Trash2,
+  Wrench,
 } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Empty, EmptyTitle, EmptyDescription } from '@/components/ui/empty'
+import { Empty, EmptyDescription, EmptyTitle } from '@/components/ui/empty'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { Hint } from '@/components/saas-ui/hint'
 import { PlaygroundReply, UserMessage } from '../components/playground-reply'
+import { RunDetailDialog } from '../components/run-detail-dialog'
 import { groupMessages } from '../utils/playground-messages'
 import { Select } from '../components/saas-ui/select'
-import { SectionPage } from '../components/saas-ui/section-page'
 import { useCollection } from '../hooks/use-collection'
 import { usePlaygroundStream } from '../hooks/use-playground-stream'
 import { listAgents } from '../api/agents'
@@ -62,6 +67,8 @@ export function PlaygroundPage() {
   const [pendingUserText, setPendingUserText] = useState<string | null>(null)
   const [input, setInput] = useState('')
   const [pageError, setPageError] = useState<string | null>(null)
+  const [sidebarHidden, setSidebarHidden] = useState(false)
+  const [inspectRunId, setInspectRunId] = useState<number | null>(null)
 
   const stream = usePlaygroundStream()
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -85,9 +92,7 @@ export function PlaygroundPage() {
       if (keepSessionKey) {
         setActiveSessionKey(keepSessionKey)
       } else if (list.length > 0) {
-        setActiveSessionKey((prev) =>
-          list.some((s) => s.sessionKey === prev) ? prev : list[0].sessionKey,
-        )
+        setActiveSessionKey((prev) => (list.some((s) => s.sessionKey === prev) ? prev : list[0].sessionKey))
       } else {
         setActiveSessionKey('')
       }
@@ -117,15 +122,18 @@ export function PlaygroundPage() {
     const controller = new AbortController()
     const { signal } = controller
     setMessagesLoading(true)
-    listPlaygroundMessages(activeSessionKey, signal).then((list) => {
-      if (signal.aborted) return
-      setMessages(list)
-      if (!error) setPendingUserText(null)
-    }).catch((err: unknown) => {
-      if (!signal.aborted) setPageError(err instanceof Error ? err.message : '加载消息历史失败')
-    }).finally(() => {
-      if (!signal.aborted) setMessagesLoading(false)
-    })
+    listPlaygroundMessages(activeSessionKey, signal)
+      .then((list) => {
+        if (signal.aborted) return
+        setMessages(list)
+        if (!error) setPendingUserText(null)
+      })
+      .catch((err: unknown) => {
+        if (!signal.aborted) setPageError(err instanceof Error ? err.message : '加载消息历史失败')
+      })
+      .finally(() => {
+        if (!signal.aborted) setMessagesLoading(false)
+      })
     return () => controller.abort()
   }, [activeSessionKey, streaming, error, metrics])
 
@@ -166,6 +174,7 @@ export function PlaygroundPage() {
   const replyProps = {
     agentName: selectedAgent?.name ?? 'Agent',
     bindings: selectedAgent?.mcpBindings ?? [],
+    onInspectRun: (id: number) => setInspectRunId(id),
   }
 
   async function handleNewSession() {
@@ -253,142 +262,205 @@ export function PlaygroundPage() {
     }
   }
 
-  const canSend = !!selectedAgent && selectedAgent.enabled && selectedAgent.modelAvailable && !busy && !messagesLoading && !sessionsLoading
+  const canSend =
+    !!selectedAgent && selectedAgent.enabled && selectedAgent.modelAvailable && !busy && !messagesLoading && !sessionsLoading
 
-  return (
-    <SectionPage
-      title='Web Playground'
-      innerScroll
-      actions={
-        <>
-          <Button variant='outline'
-            type='button'
-            disabled={selectedAgentId == null || busy}
-            onClick={() => void handleNewSession()}
-          >
-            <MessageSquarePlus size={15} aria-hidden='true' />新建会话
-          </Button>
-          <Button variant='outline'
-            type='button'
-            disabled={!activeSessionKey || busy}
-            onClick={() => void handleClearMessages()}
-          >
-            <Eraser size={15} aria-hidden='true' />清空上下文
-          </Button>
-        </>
-      }
-    >
-      {(pageError || agents.error) && (
-        <Alert variant='destructive' className='af-alert-box'>
-          <span>{pageError || agents.error}</span>
-          <Button variant='outline' type='button' onClick={() => setPageError(null)}>关闭</Button>
-        </Alert>
-      )}
-
-      {!agents.loading && agents.rows.length === 0 ? (
+  if (!agents.loading && agents.rows.length === 0) {
+    return (
+      <div className='af-playground-root items-center justify-center p-6'>
         <Empty className='af-empty'>
           <Bot size={28} aria-hidden='true' />
           <EmptyTitle>暂无可调试的 Agent</EmptyTitle>
-          <EmptyDescription>请先前往 <Link className='af-link-btn' to='/agents'>Agent 管理</Link> 创建并绑定模型。</EmptyDescription>
+          <EmptyDescription>
+            请先前往{' '}
+            <Link className='af-link-btn' to='/agents'>
+              Agent 管理
+            </Link>{' '}
+            创建并绑定模型。
+          </EmptyDescription>
         </Empty>
-      ) : (
-        <div className='af-playground-grid'>
-          <aside className='af-pg-sidebar' aria-label='调试会话列表'>
-            <div className='af-pg-sidebar-head'>
-              <Label>
-                <span>选择调试 Agent</span>
-                <Select
-                  disabled={busy || agents.rows.length === 0}
-                  value={selectedAgentId != null ? String(selectedAgentId) : ''}
-                  placeholder={agents.loading ? '正在加载 Agent...' : '请选择 Agent'}
-                  onValueChange={(agentId) => {
-                    const next = new URLSearchParams(searchParams)
-                    if (agentId) next.set('agentId', agentId)
-                    else next.delete('agentId')
-                    setSearchParams(next, { replace: true })
-                  }}
-                  options={agents.rows.map((agent) => ({
-                    value: String(agent.id),
-                    label: agent.name + (!agent.enabled ? ' [已停用]' : !agent.modelAvailable ? ' [模型不可用]' : ''),
-                  }))}
-                />
-              </Label>
-              {selectedAgent && (
-                <div className='af-muted af-pg-agent-info'>
-                  <div>
-                    模型：{selectedAgent.modelDisplayName ?? selectedAgent.modelCode ?? '未绑定'}
-                  </div>
-                  <div>
-                    MCP：{(selectedAgent.mcpBindings?.length ?? 0) > 0
-                      ? selectedAgent.mcpBindings.map((b) => b.mcpServerName ?? `#${b.mcpServerId}`).join(', ')
-                      : '未绑定（纯对话）'}
-                  </div>
-                </div>
-              )}
-            </div>
+      </div>
+    )
+  }
 
-            <div className='af-pg-sessions'>
-              {sessionsLoading && sessions.length === 0 ? (
-                <div className='af-muted' style={{ padding: '0.5rem' }}>加载会话中...</div>
-              ) : sessions.length === 0 ? (
-                <div className='af-muted' style={{ padding: '0.5rem' }}>
-                  当前 Agent 尚无调试会话，直接发送消息或点击「新建会话」开始。
-                </div>
-              ) : (
-                sessions.map((session) => (
-                  <div
-                    key={session.sessionKey}
-                    className={`af-pg-session-item ${session.sessionKey === activeSessionKey ? 'is-active' : ''}`}
-                  >
-                    <Hint text={session.title ?? session.sessionKey}>
-                      <Button variant='ghost'
-                        type='button'
-                        className='af-pg-session-title'
-                        aria-current={session.sessionKey === activeSessionKey ? 'true' : undefined}
-                        disabled={busy}
-                        onClick={() => {
-                          if (session.sessionKey === activeSessionKey) return
-                          stream.reset()
-                          setMessages([])
-                          setPendingUserText(null)
-                          setActiveSessionKey(session.sessionKey)
-                        }}
-                      >
-                        {session.title || '新调试会话'}
-                      </Button>
-                    </Hint>
-                    <Button variant='ghost' size='icon'
-                      type='button'
-                      aria-label='删除会话'
-                      disabled={busy}
-                      onClick={() => void handleDeleteSession(session.sessionKey)}
-                    >
-                      <Trash2 size={13} aria-hidden='true' />
-                    </Button>
+  return (
+    <>
+      <section className='af-playground-root' aria-label='Web Playground'>
+        {(pageError || agents.error) && (
+          <div className='border-b border-border px-4 py-2'>
+            <Alert variant='destructive' className='af-alert-box'>
+              <span>{pageError || agents.error}</span>
+              <Button variant='outline' size='sm' type='button' onClick={() => setPageError(null)}>
+                关闭
+              </Button>
+            </Alert>
+          </div>
+        )}
+
+        <div className='af-playground-grid' data-sidebar-hidden={sidebarHidden}>
+          {!sidebarHidden && (
+            <aside className='af-pg-sidebar' aria-label='调试会话列表'>
+              <div className='af-pg-sidebar-head'>
+                <Label>
+                  <span>调试 Agent</span>
+                  <Select
+                    disabled={busy || agents.rows.length === 0}
+                    value={selectedAgentId != null ? String(selectedAgentId) : ''}
+                    placeholder={agents.loading ? '正在加载 Agent…' : '请选择 Agent'}
+                    onValueChange={(agentId) => {
+                      const next = new URLSearchParams(searchParams)
+                      if (agentId) next.set('agentId', agentId)
+                      else next.delete('agentId')
+                      setSearchParams(next, { replace: true })
+                    }}
+                    options={agents.rows.map((agent) => ({
+                      value: String(agent.id),
+                      label: agent.name + (!agent.enabled ? ' [已停用]' : !agent.modelAvailable ? ' [模型不可用]' : ''),
+                    }))}
+                  />
+                </Label>
+                {selectedAgent && (
+                  <div className='af-pg-agent-info'>
+                    <Badge variant='secondary' className='af-badge max-w-full'>
+                      <Cpu className='size-3' aria-hidden='true' />
+                      <span className='truncate'>{selectedAgent.modelDisplayName ?? selectedAgent.modelCode ?? '未绑定'}</span>
+                    </Badge>
+                    {selectedAgent.knowledgeBaseIds.length > 0 && (
+                      <Badge variant='secondary' className='af-badge'>
+                        <BookOpen className='size-3' aria-hidden='true' />
+                        {selectedAgent.knowledgeBaseIds.length} 知识库
+                      </Badge>
+                    )}
+                    {(selectedAgent.mcpBindings?.length ?? 0) > 0 && (
+                      <Badge variant='secondary' className='af-badge'>
+                        <Wrench className='size-3' aria-hidden='true' />
+                        {selectedAgent.mcpBindings.length} MCP
+                      </Badge>
+                    )}
                   </div>
-                ))
-              )}
-            </div>
-          </aside>
+                )}
+                <Button
+                  variant='outline'
+                  size='sm'
+                  type='button'
+                  className='w-full justify-center'
+                  disabled={selectedAgentId == null || busy}
+                  onClick={() => void handleNewSession()}
+                >
+                  <MessageSquarePlus size={14} aria-hidden='true' />
+                  新建会话
+                </Button>
+              </div>
+
+              <div className='af-pg-sessions-head'>
+                <span>最近会话</span>
+                <span>{sessions.length}</span>
+              </div>
+
+              <div className='af-pg-sessions'>
+                {sessionsLoading && sessions.length === 0 ? (
+                  <div className='af-muted px-2 py-3 text-xs'>加载会话中…</div>
+                ) : sessions.length === 0 ? (
+                  <div className='af-muted px-2 py-3 text-xs leading-relaxed'>
+                    当前 Agent 尚无调试会话，发送消息将自动创建。
+                  </div>
+                ) : (
+                  sessions.map((session) => (
+                    <div
+                      key={session.sessionKey}
+                      className={`af-pg-session-item ${session.sessionKey === activeSessionKey ? 'is-active' : ''}`}
+                    >
+                      <Hint text={session.title ?? session.sessionKey}>
+                        <Button
+                          variant='ghost'
+                          type='button'
+                          className='af-pg-session-title'
+                          aria-current={session.sessionKey === activeSessionKey ? 'true' : undefined}
+                          disabled={busy}
+                          onClick={() => {
+                            if (session.sessionKey === activeSessionKey) return
+                            stream.reset()
+                            setMessages([])
+                            setPendingUserText(null)
+                            setActiveSessionKey(session.sessionKey)
+                          }}
+                        >
+                          <MessageSquare className='size-3.5 shrink-0 opacity-60' aria-hidden='true' />
+                          <span className='truncate'>{session.title || '新调试会话'}</span>
+                        </Button>
+                      </Hint>
+                      <Button
+                        variant='ghost'
+                        size='icon-xs'
+                        type='button'
+                        className='af-pg-session-delete'
+                        aria-label='删除会话'
+                        disabled={busy}
+                        onClick={() => void handleDeleteSession(session.sessionKey)}
+                      >
+                        <Trash2 size={13} aria-hidden='true' />
+                      </Button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </aside>
+          )}
 
           <div className='af-pg-main'>
             <div className='af-pg-topbar'>
               <div className='af-pg-title'>
+                <Hint text={sidebarHidden ? '展开会话栏' : '收起会话栏'}>
+                  <Button
+                    variant='ghost'
+                    size='icon-sm'
+                    type='button'
+                    aria-label={sidebarHidden ? '展开会话栏' : '收起会话栏'}
+                    onClick={() => setSidebarHidden((v) => !v)}
+                    className='text-muted-foreground hover:text-foreground'
+                  >
+                    <PanelLeft className='size-4' aria-hidden='true' />
+                  </Button>
+                </Hint>
                 <strong>{selectedAgent?.name ?? 'Playground'}</strong>
-                {activeSessionKey && <Hint text={activeSessionKey}><span className='af-mono af-muted'>{activeSessionKey}</span></Hint>}
+                {activeSessionKey && (
+                  <Hint text={activeSessionKey}>
+                    <span className='af-mono af-muted hidden max-w-52 truncate sm:inline'>{activeSessionKey}</span>
+                  </Hint>
+                )}
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+
+              <div className='flex items-center gap-2'>
                 {stream.state.streaming && (
                   <Badge variant='secondary' className='af-badge af-badge-warning'>
-                    <Spinner className='size-3.5' aria-hidden='true' />
+                    <Spinner className='size-3' aria-hidden='true' />
                     第 {Math.max(1, stream.state.step)} 步执行中
                   </Badge>
                 )}
                 {stream.state.metrics && !stream.state.streaming && (
-                  <span className='af-muted af-mono'>
-                    Run #{stream.state.metrics.runId} · {stream.state.metrics.steps} 步 · Tokens {stream.state.metrics.promptTokens}/{stream.state.metrics.completionTokens}
-                  </span>
+                  <button
+                    type='button'
+                    onClick={() => setInspectRunId(stream.state.metrics!.runId)}
+                    className='af-mono rounded-md border border-border bg-(--surface-subtle) px-2 py-0.5 text-[0.72rem] text-muted-foreground transition-colors hover:border-(--border-strong) hover:text-foreground'
+                    title='点击查看完整执行轨迹'
+                  >
+                    Run #{stream.state.metrics.runId} · {stream.state.metrics.steps} 步 · Tokens{' '}
+                    {stream.state.metrics.promptTokens}/{stream.state.metrics.completionTokens}
+                  </button>
                 )}
+                <Hint text='清空当前会话上下文'>
+                  <Button
+                    variant='ghost'
+                    size='sm'
+                    type='button'
+                    className='h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground'
+                    disabled={!activeSessionKey || busy}
+                    onClick={() => void handleClearMessages()}
+                  >
+                    <Eraser size={13} aria-hidden='true' />
+                    <span className='hidden sm:inline'>清空</span>
+                  </Button>
+                </Hint>
               </div>
             </div>
 
@@ -398,7 +470,6 @@ export function PlaygroundPage() {
                 className='af-pg-messages'
                 onScroll={(event) => {
                   const el = event.currentTarget
-                  // A scroll event from the previous auto-scroll can arrive after the next chunk.
                   const movedUp = el.scrollTop < lastScrollTop.current - 1
                   lastScrollTop.current = el.scrollTop
                   if (el.scrollHeight - el.clientHeight - el.scrollTop < 48) followRef.current = true
@@ -409,13 +480,37 @@ export function PlaygroundPage() {
                 <div className='af-pg-thread-content' ref={contentRef}>
                   {turns.length === 0 && !pendingUserText && (
                     messagesLoading || sessionsLoading ? (
-                      <div className='af-muted'>正在加载对话历史...</div>
+                      <div className='m-auto flex items-center gap-2 text-xs text-muted-foreground'>
+                        <Spinner className='size-4' aria-hidden='true' />
+                        <span>正在加载对话历史…</span>
+                      </div>
                     ) : (
-                      <Empty className='af-empty' style={{ margin: 'auto' }}>
-                        <Bot size={26} aria-hidden='true' />
-                        <EmptyTitle>开始在线调试</EmptyTitle>
-                        <EmptyDescription>发送消息，查看模型回答和工具调用详情。</EmptyDescription>
-                      </Empty>
+                      <div className='m-auto flex max-w-md flex-col items-center gap-3 py-10 text-center'>
+                        <span className='af-initial size-11 rounded-xl'>
+                          <Bot className='size-5' aria-hidden='true' />
+                        </span>
+                        <div className='space-y-1'>
+                          <h2 className='text-base font-semibold tracking-tight text-foreground'>
+                            {selectedAgent?.name ?? '开始在线调试'}
+                          </h2>
+                          <p className='text-xs leading-relaxed text-muted-foreground'>
+                            {selectedAgent?.description || '发送一条消息开始调试，实时观测思考过程、知识库检索与 MCP 工具调用。'}
+                          </p>
+                        </div>
+                        {selectedAgent && (
+                          <div className='flex flex-wrap items-center justify-center gap-1.5 pt-1'>
+                            <Badge variant='secondary' className='af-badge'>
+                              {selectedAgent.modelDisplayName ?? selectedAgent.modelCode}
+                            </Badge>
+                            <Badge variant='secondary' className='af-badge'>
+                              最多 {selectedAgent.maxSteps} 步
+                            </Badge>
+                            <Badge variant='secondary' className='af-badge'>
+                              历史窗口 {selectedAgent.historyWindowSize} 条
+                            </Badge>
+                          </div>
+                        )}
+                      </div>
                     )
                   )}
                   {turns.map((turn) => {
@@ -423,9 +518,7 @@ export function PlaygroundPage() {
                     return (
                       <Fragment key={turn.id}>
                         {turn.prompt != null && <UserMessage text={turn.prompt} />}
-                        {turn.steps.length > 0 && (
-                          <PlaygroundReply {...replyProps} runId={turn.runId} steps={turn.steps} />
-                        )}
+                        {turn.steps.length > 0 && <PlaygroundReply {...replyProps} runId={turn.runId} steps={turn.steps} />}
                       </Fragment>
                     )
                   })}
@@ -438,44 +531,56 @@ export function PlaygroundPage() {
                 </div>
               </div>
               {showLatest && (
-                <Button variant='outline' type='button' className='af-pg-latest' onClick={scrollToLatest}>
-                  <ArrowDown size={14} aria-hidden='true' />回到最新
+                <Button variant='outline' size='sm' type='button' className='af-pg-latest' onClick={scrollToLatest}>
+                  <ArrowDown size={14} aria-hidden='true' />
+                  回到最新
                 </Button>
               )}
             </div>
 
-            <div className='af-pg-composer'>
-              <Textarea
-                rows={2}
-                placeholder={
-                  !selectedAgent
-                    ? '请先选择 Agent'
-                    : !selectedAgent.enabled || !selectedAgent.modelAvailable
-                      ? '当前 Agent 或其绑定模型已停用，无法发起对话'
-                      : '输入消息，按 Enter 发送，Shift + Enter 换行...'
-                }
-                disabled={!selectedAgent?.enabled || !selectedAgent.modelAvailable || creating}
-                value={input}
-                onChange={(event) => setInput(event.target.value)}
-                onKeyDown={handleKeyDown}
-              />
-              {stream.state.streaming ? (
-                <Button variant='destructive' type='button' onClick={stream.stop}>
-                  <Square size={14} aria-hidden='true' />停止
-                </Button>
-              ) : (
-                <Button
-                  type='button'
-                  disabled={!canSend || !input.trim()}
-                  onClick={() => void handleSend()}
-                >
-                  <Send size={14} aria-hidden='true' />发送
-                </Button>
-              )}
+            <div className='af-pg-composer-wrap'>
+              <div className='af-pg-composer-box'>
+                <Textarea
+                  rows={2}
+                  placeholder={
+                    !selectedAgent
+                      ? '请先选择 Agent'
+                      : !selectedAgent.enabled || !selectedAgent.modelAvailable
+                        ? '当前 Agent 或其绑定模型已停用，无法发起对话'
+                        : '输入消息给 Agent…'
+                  }
+                  disabled={!selectedAgent?.enabled || !selectedAgent.modelAvailable || creating}
+                  value={input}
+                  onChange={(event) => setInput(event.target.value)}
+                  onKeyDown={handleKeyDown}
+                />
+                <div className='af-pg-composer-bar'>
+                  <span className='hidden items-center gap-1.5 text-[0.72rem] text-muted-foreground sm:inline-flex'>
+                    <kbd className='af-kbd'>Enter</kbd> 发送 · <kbd className='af-kbd'>Shift</kbd>+<kbd className='af-kbd'>Enter</kbd> 换行
+                  </span>
+                  <div className='ml-auto flex items-center gap-2'>
+                    {stream.state.streaming ? (
+                      <Button variant='destructive' size='sm' type='button' onClick={stream.stop}>
+                        <Square size={13} aria-hidden='true' />
+                        停止生成
+                      </Button>
+                    ) : (
+                      <Button size='sm' type='button' disabled={!canSend || !input.trim()} onClick={() => void handleSend()}>
+                        <ArrowUp size={14} aria-hidden='true' />
+                        发送
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
+      </section>
+
+      {inspectRunId !== null && (
+        <RunDetailDialog key={inspectRunId} runId={inspectRunId} onClose={() => setInspectRunId(null)} />
       )}
-    </SectionPage>
+    </>
   )
 }

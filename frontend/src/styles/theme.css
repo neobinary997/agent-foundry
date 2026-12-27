@@ -1,44 +1,150 @@
 [data-saas-ui] {
   color-scheme: light;
-  --radius: 1rem;
-  --background: oklch(1 0 0);
-  --foreground: #1b2027;
-  --card: var(--background);
-  --card-foreground: var(--foreground);
-  --popover: var(--card);
-  --popover-foreground: var(--foreground);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: #606974;
-  --border: #e6e9ee;
-  --input: #8b929c;
-  --primary: #0368c8;
-  --primary-foreground: white;
-  --ring: oklch(0.55 0.15 249);
-  --saas-ui-glow: oklch(0.692 0.141 243.716);
-  --accent: oklch(0.96 0.02 245);
-  --accent-foreground: var(--foreground);
-  --secondary: var(--muted);
-  --secondary-foreground: var(--foreground);
+  --radius: 0.75rem;
+
+  /* Surface elevation — crisp cool-neutral light hierarchy */
+  --canvas: #f7f8fa;
+  --sidebar: #f6f7f9;
+  --background: #ffffff;
+  --card: #ffffff;
+  --card-foreground: #0f1115;
+  --popover: #ffffff;
+  --popover-foreground: #0f1115;
+  --surface-subtle: #f3f4f7;
+  --muted: #f2f3f6;
+  --muted-foreground: #646c79;
+
+  /* Foreground & Ink */
+  --foreground: #0f1115;
+
+  /* Hairline borders */
+  --border: rgba(15, 17, 21, 0.085);
+  --border-strong: rgba(15, 17, 21, 0.14);
+  --input: rgba(15, 17, 21, 0.15);
+
+  /* Primary = Graphite Ink, Brand accent = Restrained Indigo */
+  --primary: #14171f;
+  --primary-foreground: #ffffff;
+  --brand: #4f46e5;
+  --brand-foreground: #ffffff;
+  --brand-soft: rgba(79, 70, 229, 0.09);
+  --brand-border: rgba(79, 70, 229, 0.24);
+  --link: #4338ca;
+  --ring: rgba(79, 70, 229, 0.45);
+  --saas-ui-glow: #6366f1;
+
+  /* Neutral interactive states */
+  --accent: rgba(15, 17, 21, 0.045);
+  --accent-foreground: #0f1115;
+  --secondary: #f2f3f6;
+  --secondary-foreground: #1c2028;
+
+  /* Sidebar semantics */
+  --sidebar-foreground: #3f4652;
+  --sidebar-accent: rgba(15, 17, 21, 0.055);
+  --sidebar-accent-foreground: #0f1115;
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+
+  /* Tables & semantics */
+  --table-header: #f8f9fb;
+  --table-row-hover: rgba(15, 17, 21, 0.022);
+  --table-disabled: rgba(15, 17, 21, 0.02);
+
+  --destructive: #cc2936;
+  --danger-fill: #d92d20;
+  --success: #0f8a5f;
+  --warning: #b45309;
+  --info: #4338ca;
+
+  --chart-1: #4f46e5;
+  --chart-2: #0f8a5f;
+  --chart-3: #7c3aed;
+  --chart-4: #d97706;
+  --chart-5: #0891b2;
+
+  /* Elevation shadows */
+  --shadow-xs: 0 1px 2px rgba(15, 17, 21, 0.04);
+  --shadow-sm: 0 1px 3px rgba(15, 17, 21, 0.05), 0 1px 2px rgba(15, 17, 21, 0.03);
+  --shadow-md: 0 10px 28px -8px rgba(15, 17, 21, 0.1), 0 2px 6px -1px rgba(15, 17, 21, 0.04);
+  --shadow-dialog: 0 24px 64px -16px rgba(15, 17, 21, 0.22), 0 8px 20px -8px rgba(15, 17, 21, 0.08);
+
+  /* Layout metrics */
+  --su-control: 2rem;
+  --su-gap: 0.875rem;
+  --su-header: 3.125rem;
+  --su-rail: 14.5rem;
+  --su-ease: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 [data-saas-ui].dark,
 .dark [data-saas-ui] {
   color-scheme: dark;
-  --background: oklch(0.235 0 0);
-  --foreground: oklch(0.965 0 0);
-  --card: oklch(0.285 0 0);
-  --muted: oklch(0.305 0 0);
-  --muted-foreground: oklch(0.78 0 0);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(0.6 0 0);
-  --primary: oklch(0.52 0.142 248.516);
-  --ring: oklch(0.76 0.12 249);
-  --accent: oklch(0.345 0.04 245);
+
+  /* Surface elevation — obsidian cool-dark hierarchy */
+  --canvas: #090a0d;
+  --sidebar: #0b0c10;
+  --background: #0f1117;
+  --card: #12151c;
+  --card-foreground: #f2f4f8;
+  --popover: #161a24;
+  --popover-foreground: #f2f4f8;
+  --surface-subtle: #171b24;
+  --muted: #1b202b;
+  --muted-foreground: #8c95a6;
+
+  --foreground: #f2f4f8;
+
+  --border: rgba(255, 255, 255, 0.085);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --input: rgba(255, 255, 255, 0.13);
+
+  /* Primary = Crisp Chalk White, Brand accent = Luminous Indigo */
+  --primary: #f4f5f8;
+  --primary-foreground: #0b0c10;
+  --brand: #818cf8;
+  --brand-foreground: #0b0c10;
+  --brand-soft: rgba(129, 140, 248, 0.14);
+  --brand-border: rgba(129, 140, 248, 0.3);
+  --link: #a5b4fc;
+  --ring: rgba(129, 140, 248, 0.5);
+
+  --accent: rgba(255, 255, 255, 0.06);
+  --accent-foreground: #f2f4f8;
+  --secondary: #1b202b;
+  --secondary-foreground: #e5e8f0;
+
+  --sidebar-foreground: #9ba3b4;
+  --sidebar-accent: rgba(255, 255, 255, 0.075);
+  --sidebar-accent-foreground: #f6f7fa;
+
+  --table-header: #151923;
+  --table-row-hover: rgba(255, 255, 255, 0.028);
+  --table-disabled: rgba(255, 255, 255, 0.018);
+
+  --destructive: #f87171;
+  --danger-fill: #ef4444;
+  --success: #34d399;
+  --warning: #fbbf24;
+  --info: #a5b4fc;
+
+  --chart-1: #818cf8;
+  --chart-2: #34d399;
+  --chart-3: #c084fc;
+  --chart-4: #fbbf24;
+  --chart-5: #38bdf8;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-md: 0 12px 32px -8px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --shadow-dialog: 0 28px 80px -16px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 @media (prefers-reduced-motion: no-preference) {
   [data-saas-ui] .saas-ui-enter {
-    animation: saas-ui-rise 600ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: saas-ui-rise 320ms var(--su-ease) both;
     animation-delay: var(--saas-ui-delay, 0ms);
   }
 }
@@ -46,7 +152,7 @@
 @keyframes saas-ui-rise {
   from {
     opacity: 0;
-    transform: translateY(24px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -54,47 +160,15 @@
   }
 }
 
-[data-saas-ui] {
-  --sidebar: #fafbfc;
-  --sidebar-foreground: var(--foreground);
-  --sidebar-accent: var(--accent);
-  --sidebar-accent-foreground: var(--primary);
-  --sidebar-primary: var(--primary);
-  --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-border: var(--border);
-  --sidebar-ring: var(--ring);
-  --table-header: color-mix(in srgb, var(--foreground) 3%, var(--card));
-  --table-disabled: color-mix(in srgb, var(--foreground) 2%, var(--card));
-  --destructive: oklch(0.49 0.19 27);
-  --success: oklch(0.45 0.105 160);
-  --warning: oklch(0.47 0.11 62);
-  --link: #0062bc;
-  --danger-fill: #bb242a;
-  --chart-1: var(--primary);
-  --chart-2: oklch(0.63 0.11 187);
-  --chart-3: oklch(0.59 0.17 296);
-  --chart-4: oklch(0.62 0.16 352);
-  --chart-5: oklch(0.67 0.14 72);
-  --su-control: 2rem;
-  --su-gap: 0.75rem;
-  --su-header: 3rem;
-  --su-rail: 13rem;
-  --su-ease: cubic-bezier(0.33, 1, 0.68, 1);
-}
-
-[data-saas-ui].dark,
-.dark [data-saas-ui] {
-  --sidebar: var(--background);
-  --sidebar-accent-foreground: oklch(0.84 0.09 250);
-  --destructive: oklch(0.8 0.135 27);
-  --success: oklch(0.8 0.12 160);
-  --warning: oklch(0.84 0.12 75);
-  --link: var(--sidebar-accent-foreground);
-  --chart-1: oklch(0.75 0.14 250);
-  --chart-2: oklch(0.78 0.12 187);
-  --chart-3: oklch(0.78 0.13 296);
-  --chart-4: oklch(0.78 0.14 352);
-  --chart-5: oklch(0.82 0.13 72);
+@keyframes af-pulse-ring {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.25);
+  }
 }
 
 @media (pointer: coarse) {

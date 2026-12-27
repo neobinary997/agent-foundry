@@ -1,8 +1,10 @@
 import { useEffect } from 'react'
 import { createBrowserRouter, Navigate, Outlet, RouterProvider, useLocation } from 'react-router'
+import { Bot } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Spinner } from '@/components/ui/spinner'
 import { useAuth } from './hooks/use-auth'
 import { restoreIdentity } from './api/auth'
 import { safeReturnPath, watchAuthChanges } from './utils/auth'
@@ -10,6 +12,7 @@ import { discardCsrf } from './api/client'
 import { LoginPage } from './pages/LoginPage'
 import { ChangePasswordPage } from './pages/ChangePasswordPage'
 import { ConsoleLayout } from './pages/ConsoleLayout'
+import { OverviewPage } from './pages/OverviewPage'
 import { ProvidersPage } from './pages/ProvidersPage'
 import { KnowledgeBasesPage } from './pages/KnowledgeBasesPage'
 import { legacyModelPath } from './utils/provider-models'
@@ -26,7 +29,7 @@ function LegacyModelsRoute() {
 
 function SuperAdminRoute() {
   const { user } = useAuth()
-  return user?.role === 'SUPER_ADMIN' ? <Outlet /> : <Navigate to='/providers' replace />
+  return user?.role === 'SUPER_ADMIN' ? <Outlet /> : <Navigate to='/' replace />
 }
 
 function ProtectedConsole() {
@@ -53,15 +56,31 @@ function PasswordRoute() {
   return <ChangePasswordPage key={user.id} />
 }
 
+function LoadingSplash({ text }: { text: string }) {
+  return (
+    <div className='af-login-page' role='status'>
+      <div className='relative z-10 flex flex-col items-center gap-3'>
+        <span className='su-brand-mark size-9 rounded-xl'>
+          <Bot size={18} aria-hidden='true' />
+        </span>
+        <div className='flex items-center gap-2 text-xs text-muted-foreground'>
+          <Spinner className='size-3.5' aria-hidden='true' />
+          <span>{text}</span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 const router = createBrowserRouter([
   { path: '/login', Component: LoginRoute },
   { path: '/change-password', Component: PasswordRoute },
   {
     path: '/',
-    hydrateFallbackElement: <div className='af-login-page' role='status'>正在加载控制台…</div>,
+    hydrateFallbackElement: <LoadingSplash text='正在加载控制台…' />,
     Component: ProtectedConsole,
     children: [
-      { index: true, element: <Navigate to='/providers' replace /> },
+      { index: true, Component: OverviewPage },
       { path: 'providers', Component: ProvidersPage },
       { path: 'knowledge-bases', Component: KnowledgeBasesPage },
       { path: 'models', Component: LegacyModelsRoute },
@@ -77,7 +96,7 @@ const router = createBrowserRouter([
           { path: 'login-logs', lazy: async () => ({ Component: (await import('./pages/LoginLogsPage')).LoginLogsPage }) },
         ],
       },
-      { path: '*', element: <Navigate to='/providers' replace /> },
+      { path: '*', element: <Navigate to='/' replace /> },
     ],
   },
 ])
@@ -92,14 +111,20 @@ export function App() {
     void restoreIdentity()
     return stop
   }, [])
-  if (auth.status === 'loading') return <div className='af-login-page'>正在恢复登录状态…</div>
-  if (auth.status === 'error') return (
-    <div className='af-login-page'>
-      <Card className='af-login-card'>
-        <Alert variant='destructive'>{auth.error}</Alert>
-        <Button type='button' onClick={() => void restoreIdentity()}>重试</Button>
-      </Card>
-    </div>
-  )
+  if (auth.status === 'loading') return <LoadingSplash text='正在恢复登录状态…' />
+  if (auth.status === 'error') {
+    return (
+      <div className='af-login-page'>
+        <Card className='af-login-card'>
+          <Alert variant='destructive' className='af-alert-box'>
+            {auth.error}
+          </Alert>
+          <Button type='button' onClick={() => void restoreIdentity()}>
+            重试
+          </Button>
+        </Card>
+      </div>
+    )
+  }
   return <RouterProvider router={router} />
 }

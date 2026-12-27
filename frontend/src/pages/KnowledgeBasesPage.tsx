@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
-import { ArrowLeft, RefreshCw } from 'lucide-react'
+import { ArrowLeft, BookOpen, RefreshCw } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -44,7 +44,13 @@ function KnowledgeList() {
   const editor = useBaseEditor(data.reload)
 
   return <>
-    <ManagementList title='知识库' noun='知识库' name={(base) => base.name} data={data} query={query}
+    <ManagementList
+      title='知识库'
+      subtitle='上传业务文档、调试切分与向量检索，并绑定至 Agent 作为外部知识源。'
+      noun='知识库'
+      name={(base) => base.name}
+      data={data}
+      query={query}
       searchLabel='搜索知识库名称' emptyHint='新建知识库并上传文档，测试检索效果后绑定到 Agent。'
       create={() => editor.create()} edit={editor.edit} toggle={setKnowledgeEnabled} remove={deleteKnowledgeBase}
       deleteHint='请先解除所有 Agent 绑定。删除将清除文档原件、分片和向量，此操作不可恢复。'
@@ -52,7 +58,7 @@ function KnowledgeList() {
         onClick={() => navigate('?id=' + base.id)}>打开</Button>}
       notice={editor.notice} setNotice={editor.setNotice}
       columns={[
-        { id: 'name', label: '名称', mobile: 'title', cell: (base) => <Identity name={base.name} detail={base.description} /> },
+        { id: 'name', label: '名称', mobile: 'title', cell: (base) => <Identity icon={<BookOpen className='size-4' />} name={base.name} detail={base.description} /> },
         { id: 'model', label: '向量模型', width: '21%', cell: (base) => <div className='af-truncate'>{base.embeddingModelName}</div> },
         { id: 'docs', label: '文档', width: '17%', cell: (base) => <div className='flex flex-wrap items-center gap-2'>
           {base.documentCount} 份 <RebuildStatus base={base} />
@@ -96,12 +102,17 @@ function KnowledgeDetail({ id, tab }: { id: number; tab: string | null }) {
       <RefreshCw size={14} />刷新
     </Button>}>
     <div className='grid gap-4 pb-6'>
-      <nav aria-label='知识库详情' className='flex gap-5 border-b text-sm'>
-        {tabs.map((item) => <Link key={item.key} to={'?id=' + id + '&tab=' + item.key}
-          aria-current={item === active ? 'page' : undefined}
-          className='border-b-2 border-transparent py-2 text-muted-foreground hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:text-foreground aria-[current=page]:font-medium'>
-          {item.name}
-        </Link>)}
+      <nav aria-label='知识库详情' className='flex gap-1 border-b border-border pb-2 text-sm'>
+        {tabs.map((item) => (
+          <Link
+            key={item.key}
+            to={'?id=' + id + '&tab=' + item.key}
+            aria-current={item === active ? 'page' : undefined}
+            className='rounded-lg px-3 py-1.5 text-[0.8125rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-[current=page]:bg-(--surface-subtle) aria-[current=page]:font-medium aria-[current=page]:text-foreground aria-[current=page]:shadow-(--shadow-xs) aria-[current=page]:ring-1 aria-[current=page]:ring-border'
+          >
+            {item.name}
+          </Link>
+        ))}
       </nav>
       {error && <Alert variant='destructive'>{error}</Alert>}
       {loading && !data && <span role='status' className='af-muted'>正在加载…</span>}

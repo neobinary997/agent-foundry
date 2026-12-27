@@ -1,122 +1,258 @@
 import { useState } from 'react'
-import { NavLink, Outlet, useNavigate } from 'react-router'
-import { BookOpen, Bot, ChevronDown, Cpu, History, LogOut, MessagesSquare, MessageSquareCode, Moon, KeyRound, ScrollText, Sun, Users, Wrench } from 'lucide-react'
-import { Alert } from '@/components/ui/alert'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
+import {
+  BookOpen,
+  Bot,
+  ChevronRight,
+  ChevronsUpDown,
+  Command,
+  Cpu,
+  History,
+  KeyRound,
+  LayoutDashboard,
+  LogOut,
+  MessageSquareCode,
+  MessagesSquare,
+  Moon,
+  ScrollText,
+  Search,
+  Sun,
+  Users,
+  Wrench,
+} from 'lucide-react'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel,
-  DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Separator } from '@/components/ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { AppShell } from '../components/saas-ui/app-shell'
+import { CommandPalette } from '../components/command-palette'
+import { Toaster, toast } from '../components/saas-ui/toast'
 import { logout } from '../api/auth'
 import { useAuth } from '../hooks/use-auth'
 import { getCurrentTheme, toggleTheme, type ThemeMode } from '../utils/theme'
 
-const CONFIG_NAV_ITEMS = [
+type NavItem = {
+  to: string
+  label: string
+  icon: typeof Bot
+  end?: boolean
+}
+
+const OVERVIEW_NAV_ITEMS: readonly NavItem[] = [
+  { to: '/', label: '工作台总览', icon: LayoutDashboard, end: true },
+]
+
+const CONFIG_NAV_ITEMS: readonly NavItem[] = [
   { to: '/providers', label: '模型管理', icon: Cpu },
   { to: '/knowledge-bases', label: '知识库', icon: BookOpen },
   { to: '/mcp-servers', label: 'MCP 工具', icon: Wrench },
   { to: '/agents', label: 'Agent 管理', icon: Bot },
   { to: '/channels', label: '渠道管理', icon: MessagesSquare },
-] as const
+]
 
-const RUNTIME_NAV_ITEMS = [
+const RUNTIME_NAV_ITEMS: readonly NavItem[] = [
   { to: '/playground', label: 'Playground', icon: MessageSquareCode },
   { to: '/runs', label: '运行记录', icon: History },
-] as const
+]
 
-const ADMIN_NAV_ITEMS = [
+const ADMIN_NAV_ITEMS: readonly NavItem[] = [
   { to: '/users', label: '用户管理', icon: Users },
   { to: '/login-logs', label: '登录日志', icon: ScrollText },
-] as const
+]
+
+function resolveRouteMeta(pathname: string): { group: string; title: string } {
+  const groups = [
+    { title: '概览', items: OVERVIEW_NAV_ITEMS },
+    { title: '配置管理', items: CONFIG_NAV_ITEMS },
+    { title: '调试与观测', items: RUNTIME_NAV_ITEMS },
+    { title: '系统管理', items: ADMIN_NAV_ITEMS },
+  ]
+  for (const group of groups) {
+    for (const item of group.items) {
+      if (item.end ? pathname === item.to : pathname === item.to || pathname.startsWith(item.to + '/')) {
+        return { group: group.title, title: item.label }
+      }
+    }
+  }
+  return { group: '控制台', title: 'AgentFoundry' }
+}
 
 export function ConsoleLayout() {
   const navigate = useNavigate()
+  const location = useLocation()
   const [theme, setTheme] = useState<ThemeMode>(getCurrentTheme)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const { user } = useAuth()
   const operator = user?.displayName || user?.username || ''
-  const [accountError, setAccountError] = useState<string | null>(null)
+  const roleText = user?.role === 'SUPER_ADMIN' ? '超级管理员' : '管理员'
   const [loggingOut, setLoggingOut] = useState(false)
   const themeLabel = theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'
+  const routeMeta = resolveRouteMeta(location.pathname)
+
+  function handleToggleTheme() {
+    setTheme(toggleTheme())
+  }
 
   async function handleLogout() {
     if (loggingOut) return
     setLoggingOut(true)
-    setAccountError(null)
     try {
       await logout()
       navigate('/login', { replace: true })
     } catch (error) {
-      setAccountError(error instanceof Error ? error.message : '退出失败')
+      toast.error(error instanceof Error ? error.message : '退出失败')
     } finally {
       setLoggingOut(false)
     }
   }
 
+  const navGroups = [
+    { title: '概览', items: OVERVIEW_NAV_ITEMS },
+    { title: '配置管理', items: CONFIG_NAV_ITEMS },
+    { title: '调试与观测', items: RUNTIME_NAV_ITEMS },
+    ...(user?.role === 'SUPER_ADMIN' ? [{ title: '系统管理', items: ADMIN_NAV_ITEMS }] : []),
+  ]
+
   return (
-    <AppShell
-      brand={<><span className='su-brand-mark'><Bot size={17} aria-hidden='true' /></span><span>AgentFoundry</span></>}
-      labels={{ menu: '主导航', close: '关闭导航', skip: '跳到正文', collapse: '收起侧栏', expand: '展开侧栏' }}
-      tools={
-        <>
+    <>
+      <AppShell
+        brand={
+          <Link to='/' className='su-brand'>
+            <span className='su-brand-mark'>
+              <Bot size={15} aria-hidden='true' />
+            </span>
+            <span data-brand-text='' className='flex flex-col leading-tight'>
+              <span>AgentFoundry</span>
+            </span>
+          </Link>
+        }
+        labels={{ menu: '主导航', close: '关闭导航', skip: '跳到正文', collapse: '收起侧栏', expand: '展开侧栏' }}
+        sidebarSearch={(collapsed) => (
           <Tooltip>
-            <TooltipTrigger render={<Button variant='ghost' size='icon' />} aria-label={themeLabel} onClick={() => setTheme(toggleTheme())}>
-              {theme === 'dark' ? <Sun aria-hidden='true' /> : <Moon aria-hidden='true' />}
+            <TooltipTrigger
+              disabled={!collapsed}
+              render={<button type='button' className='su-cmd-trigger' />}
+              aria-label='打开命令面板'
+              onClick={() => setPaletteOpen(true)}
+            >
+              <Search className='size-3.5 shrink-0' aria-hidden='true' />
+              <span data-nav-label=''>快速跳转…</span>
+              <kbd className='af-kbd'>⌘K</kbd>
             </TooltipTrigger>
-            <TooltipContent>{themeLabel}</TooltipContent>
+            <TooltipContent side='right'>快速跳转 (⌘K)</TooltipContent>
           </Tooltip>
-          <Separator orientation='vertical' className='my-2' />
+        )}
+        navigation={(collapsed) => (
+          <>
+            {navGroups.map(({ title, items }) => (
+              <div key={title} className='su-nav-group'>
+                <div className='su-nav-label'>{title}</div>
+                {items.map(({ to, label, icon: Icon, end }) => (
+                  <Tooltip key={to}>
+                    <TooltipTrigger disabled={!collapsed} render={<NavLink to={to} end={end} />} aria-label={label}>
+                      <Icon size={15} aria-hidden='true' />
+                      <span data-nav-label=''>{label}</span>
+                    </TooltipTrigger>
+                    <TooltipContent side='right'>{label}</TooltipContent>
+                  </Tooltip>
+                ))}
+              </div>
+            ))}
+          </>
+        )}
+        sidebarFooter={(collapsed) => (
           <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant='ghost' className='su-account-trigger' />} aria-label={operator + '，账户菜单'}>
-              <Avatar className='size-7' aria-hidden='true'>
+            <DropdownMenuTrigger
+              render={<Button variant='ghost' className='su-account-trigger' />}
+              aria-label={operator + '，账户菜单'}
+            >
+              <Avatar className='size-6.5 rounded-md' aria-hidden='true'>
                 <AvatarFallback className='su-avatar'>{operator.slice(0, 1).toUpperCase()}</AvatarFallback>
               </Avatar>
-              <span className='su-account-name'>{operator}</span>
-              <ChevronDown aria-hidden='true' />
+              <span className='su-account-meta'>
+                <span className='su-account-name'>{operator}</span>
+                <span className='su-account-role'>{roleText}</span>
+              </span>
+              {!collapsed && <ChevronsUpDown className='su-account-chevron size-3.5 shrink-0 text-muted-foreground' aria-hidden='true' />}
             </DropdownMenuTrigger>
-            <DropdownMenuContent align='end' className='w-48'>
+            <DropdownMenuContent side={collapsed ? 'right' : 'top'} align='start' className='w-52'>
               <DropdownMenuGroup>
-                <DropdownMenuLabel className='wrap-anywhere'>{user?.username} · {user?.role === 'SUPER_ADMIN' ? '超级管理员' : '管理员'}</DropdownMenuLabel>
+                <DropdownMenuLabel className='wrap-anywhere'>
+                  <div className='font-medium text-foreground'>{operator}</div>
+                  <div className='text-xs font-normal text-muted-foreground'>
+                    @{user?.username} · {roleText}
+                  </div>
+                </DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => navigate('/change-password', { state: { returnTo: window.location.pathname + window.location.search + window.location.hash } })}>
-                  <KeyRound aria-hidden='true' />修改密码
+                <DropdownMenuItem onClick={handleToggleTheme}>
+                  {theme === 'dark' ? <Sun aria-hidden='true' /> : <Moon aria-hidden='true' />}
+                  {themeLabel}
                 </DropdownMenuItem>
-                <DropdownMenuItem disabled={loggingOut} onClick={() => void handleLogout()}>
-                  <LogOut aria-hidden='true' />退出
+                <DropdownMenuItem
+                  onClick={() =>
+                    navigate('/change-password', {
+                      state: { returnTo: window.location.pathname + window.location.search + window.location.hash },
+                    })
+                  }
+                >
+                  <KeyRound aria-hidden='true' />
+                  修改密码
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant='destructive' disabled={loggingOut} onClick={() => void handleLogout()}>
+                  <LogOut aria-hidden='true' />
+                  退出登录
                 </DropdownMenuItem>
               </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
-          {accountError && <Alert className='absolute top-12 right-2 z-10 max-w-xs' variant='destructive'>{accountError}</Alert>}
-        </>
-      }
-      navigation={(collapsed) => (
-        <>
-          {[
-            { title: '配置管理', items: CONFIG_NAV_ITEMS },
-            { title: '调试与观测', items: RUNTIME_NAV_ITEMS },
-            ...(user?.role === 'SUPER_ADMIN' ? [{ title: '系统管理', items: ADMIN_NAV_ITEMS }] : []),
-          ].map(({ title, items }) => (
-            <div key={title}>
-              <div className='su-nav-label'>{title}</div>
-              {items.map(({ to, label, icon: Icon }) => (
-                <Tooltip key={to}>
-                  <TooltipTrigger disabled={!collapsed} render={<NavLink to={to} />} aria-label={label}>
-                    <Icon size={16} aria-hidden='true' />
-                    <span data-nav-label=''>{label}</span>
-                  </TooltipTrigger>
-                  <TooltipContent side='right'>{label}</TooltipContent>
-                </Tooltip>
-              ))}
-            </div>
-          ))}
-        </>
-      )}
-    >
-      <Outlet />
-    </AppShell>
+        )}
+        topbarLeft={
+          <>
+            <span>{routeMeta.group}</span>
+            <ChevronRight className='size-3.5 opacity-45' aria-hidden='true' />
+            <strong>{routeMeta.title}</strong>
+          </>
+        }
+        topbarRight={
+          <>
+            <Tooltip>
+              <TooltipTrigger
+                render={<Button variant='ghost' size='sm' className='hidden h-7 gap-1.5 px-2 text-xs text-muted-foreground sm:inline-flex' />}
+                aria-label='命令面板'
+                onClick={() => setPaletteOpen(true)}
+              >
+                <Command className='size-3.5' aria-hidden='true' />
+                <span>命令</span>
+                <kbd className='af-kbd'>⌘K</kbd>
+              </TooltipTrigger>
+              <TooltipContent>打开命令面板 (⌘K)</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger
+                render={<Button variant='ghost' size='icon-sm' className='text-muted-foreground hover:text-foreground' />}
+                aria-label={themeLabel}
+                onClick={handleToggleTheme}
+              >
+                {theme === 'dark' ? <Sun className='size-4' aria-hidden='true' /> : <Moon className='size-4' aria-hidden='true' />}
+              </TooltipTrigger>
+              <TooltipContent>{themeLabel}</TooltipContent>
+            </Tooltip>
+          </>
+        }
+      >
+        <Outlet />
+      </AppShell>
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} theme={theme} onToggleTheme={handleToggleTheme} />
+      <Toaster />
+    </>
   )
 }

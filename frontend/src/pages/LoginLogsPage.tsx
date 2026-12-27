@@ -69,7 +69,7 @@ export function LoginLogsPage() {
 
   const pages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE))
   return (
-    <SectionPage title='登录日志' innerScroll footer={
+    <SectionPage title='登录日志' subtitle='审计控制台登录、退出与限流拦截记录。' innerScroll footer={
       <Pagination total={data?.total ?? 0} page={page} pages={pages} disabled={loading} onPageChange={setPage} />
     }>
       <form className='login-log-filters' onSubmit={apply}>

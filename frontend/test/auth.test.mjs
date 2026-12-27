@@ -31,12 +31,13 @@ async function withFetch(handler, run) {
 }
 
 test('return paths are limited to known internal pages', () => {
+  assert.equal(store.safeReturnPath('/'), '/')
   assert.equal(store.safeReturnPath('/playground?agentId=2#reply'), '/playground?agentId=2#reply')
   assert.equal(store.safeReturnPath('/users'), '/users')
   assert.equal(store.safeReturnPath('/knowledge-bases?id=8&tab=search'), '/knowledge-bases?id=8&tab=search')
   assert.equal(store.safeReturnPath('/login-logs?page=2'), '/login-logs?page=2')
   for (const path of ['//evil.example', '/\\evil.example', 'https://evil.example', '/login', '/unknown', null]) {
-    assert.equal(store.safeReturnPath(path), '/providers')
+    assert.equal(store.safeReturnPath(path), '/')
   }
 })
 
