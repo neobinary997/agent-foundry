@@ -17,8 +17,20 @@ public final class ToolRegistry {
             String originalToolName,
             String displayName,
             String description,
-            Map<String, Object> inputSchema
+            Map<String, Object> inputSchema,
+            boolean readOnly
     ) {
+        public RegisteredTool(
+                McpServerConfig server,
+                String exposedName,
+                String originalToolName,
+                String displayName,
+                String description,
+                Map<String, Object> inputSchema
+        ) {
+            this(server, exposedName, originalToolName, displayName, description, inputSchema, false);
+        }
+
         public ToolDefinition toToolDefinition() {
             return new ToolDefinition(exposedName, description, inputSchema);
         }
@@ -101,7 +113,8 @@ public final class ToolRegistry {
                         tool.name(),
                         displayName,
                         desc,
-                        tool.inputSchema()
+                        tool.inputSchema(),
+                        tool.isReadOnly()
                 ));
             }
             return this;

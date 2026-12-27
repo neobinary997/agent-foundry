@@ -10,7 +10,7 @@
 
 ## 步数与超时
 
-每轮推理计一步，包括最终回答。模型重试和同轮串行处理的工具调用不额外计步。到达最后一步时不再向模型提供工具，并提示其基于已有信息直接总结收尾；若模型仍返回工具调用，不再执行工具，直接以 `MAX_STEPS_EXCEEDED` 结束。单次 Run 内对同参数重复调用和单工具连续失败启用[循环护栏](../../src/main/java/com/agentfoundry/runtime/ToolLoopGuard.java)，跳过无效重调并回填纠偏提示。
+每轮推理计一步，包括最终回答。模型重试和同轮工具调用不额外计步；同一步内连续的只读 MCP 工具（声明 `readOnlyHint = true`）由[工具执行协调器](../../src/main/java/com/agentfoundry/runtime/ToolExecutionCoordinator.java)在虚拟线程上并行执行并按原调用顺序回填，写操作、未声明只读的工具及内置 `knowledge_search` 保持串行。到达最后一步时不再向模型提供工具，并提示其基于已有信息直接总结收尾；若模型仍返回工具调用，不再执行工具，直接以 `MAX_STEPS_EXCEEDED` 结束。单次 Run 内对同参数重复调用和单工具连续失败启用[循环护栏](../../src/main/java/com/agentfoundry/runtime/ToolLoopGuard.java)，跳过无效重调并回填纠偏提示。
 
 总超时从进入[执行器](../../src/main/java/com/agentfoundry/runtime/NativeAgentExecutor.java)起算，包含[知识库检索](knowledge-base.md#agent-检索模式)，排队和准备上下文不计入；每步模型请求按剩余截止时间收紧超时预算。单次工具超时按[工具失败](mcp-integration.md#失败与截断)处理，总超时或用户取消立即终止 Run，不落库已取消的工具结果。
 

@@ -1,32 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { cancelPlaygroundRun } from '../api/playground'
 import { apiStream } from '../api/client'
-import type { ReplyStep, ReplyTool } from '../utils/playground-messages'
+import {
+  applyPlaygroundStreamEvent,
+  INITIAL_STREAM_STATE,
+  type PlaygroundStreamState,
+  type StreamMetrics,
+} from '../utils/playground-stream'
 
-export type StreamMetrics = {
-  runId: number
-  steps: number
-  promptTokens: number
-  completionTokens: number
-}
-
-export type PlaygroundStreamState = {
-  streaming: boolean
-  runId: number | null
-  step: number
-  steps: ReplyStep[]
-  metrics: StreamMetrics | null
-  error: string | null
-}
-
-const INITIAL_STATE: PlaygroundStreamState = {
-  streaming: false,
-  runId: null,
-  step: 0,
-  steps: [],
-  metrics: null,
-  error: null,
-}
+export type { PlaygroundStreamState, StreamMetrics }
 
 type StreamOptions = {
   agentId: number
@@ -35,7 +17,7 @@ type StreamOptions = {
 }
 
 export function usePlaygroundStream() {
-  const [state, setState] = useState<PlaygroundStreamState>(INITIAL_STATE)
+  const [state, setState] = useState<PlaygroundStreamState>(INITIAL_STREAM_STATE)
   const controllerRef = useRef<AbortController | null>(null)
   const runIdRef = useRef<number | null>(null)
   const generationRef = useRef(0)
@@ -45,7 +27,7 @@ export function usePlaygroundStream() {
     controllerRef.current?.abort()
     controllerRef.current = null
     runIdRef.current = null
-    setState(INITIAL_STATE)
+    setState(INITIAL_STREAM_STATE)
   }, [])
 
   const stop = useCallback(() => {
@@ -92,14 +74,7 @@ export function usePlaygroundStream() {
     controllerRef.current = controller
     runIdRef.current = null
 
-    setState({ ...INITIAL_STATE, streaming: true })
-
-    function updateStep(update: (step: ReplyStep) => ReplyStep) {
-      setState((prev) => {
-        const last = prev.steps.at(-1) ?? { text: '', reasoning: '', tools: [] }
-        return { ...prev, steps: [...prev.steps.slice(0, -1), update(last)] }
-      })
-    }
+    setState({ ...INITIAL_STREAM_STATE, streaming: true })
 
     try {
       const response = await apiStream('/api/playground/chat/stream', {
@@ -138,88 +113,13 @@ export function usePlaygroundStream() {
           return
         }
 
-        switch (eventName) {
-          case 'session_info':
-          case 'run_started': {
-            const runId = Number(parsed.runId)
-            if (Number.isFinite(runId)) {
-              runIdRef.current = runId
-              setState((prev) => ({ ...prev, runId }))
-            }
-            break
+        if (eventName === 'session_info' || eventName === 'run_started') {
+          const runId = Number(parsed.runId)
+          if (Number.isFinite(runId)) {
+            runIdRef.current = runId
           }
-          case 'step_started': {
-            const step = Number(parsed.step ?? 0)
-            setState((prev) => ({
-              ...prev,
-              step,
-              steps: [...prev.steps, { text: '', reasoning: '', tools: [] }],
-            }))
-            break
-          }
-          case 'reasoning_delta': {
-            const delta = String(parsed.delta ?? '')
-            if (delta) {
-              updateStep((current) => ({ ...current, reasoning: current.reasoning + delta }))
-            }
-            break
-          }
-          case 'text_delta': {
-            const delta = String(parsed.delta ?? '')
-            if (delta) {
-              updateStep((current) => ({ ...current, text: current.text + delta }))
-            }
-            break
-          }
-          case 'tool_call_started': {
-            const item: ReplyTool = {
-              toolCallId: String(parsed.toolCallId ?? ''),
-              displayName: String(parsed.displayName ?? 'tool'),
-              argumentsJson: String(parsed.argumentsJson ?? '{}'),
-              status: 'running',
-            }
-            updateStep((current) => ({ ...current, tools: [...current.tools, item] }))
-            break
-          }
-          case 'tool_call_finished': {
-            const toolCallId = String(parsed.toolCallId ?? '')
-            const isError = Boolean(parsed.isError)
-            const durationMs = Number(parsed.durationMs ?? 0)
-            const preview = String(parsed.preview ?? '')
-            updateStep((current) => ({
-              ...current,
-              tools: current.tools.map((tool) =>
-                tool.toolCallId === toolCallId && tool.status === 'running'
-                  ? { ...tool, status: isError ? 'error' : 'success', durationMs, preview }
-                  : tool,
-              ),
-            }))
-            break
-          }
-          case 'run_completed': {
-            const metrics: StreamMetrics = {
-              runId: Number(parsed.runId ?? runIdRef.current ?? 0),
-              steps: Number(parsed.steps ?? 0),
-              promptTokens: Number(parsed.promptTokens ?? 0),
-              completionTokens: Number(parsed.completionTokens ?? 0),
-            }
-            const finalText = typeof parsed.finalText === 'string' ? parsed.finalText : undefined
-            if (finalText) updateStep((current) => ({ ...current, text: finalText }))
-            setState((prev) => ({ ...prev, streaming: false, metrics }))
-            break
-          }
-          case 'run_failed': {
-            const userMessage = String(parsed.userMessage ?? '执行失败')
-            setState((prev) => ({
-              ...prev,
-              streaming: false,
-              error: userMessage,
-            }))
-            break
-          }
-          default:
-            break
         }
+        setState((prev) => applyPlaygroundStreamEvent(prev, eventName, parsed))
       }
 
       while (true) {

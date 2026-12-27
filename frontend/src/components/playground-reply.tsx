@@ -5,7 +5,13 @@ import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Spinner } from '@/components/ui/spinner'
 import type { AgentMcpBindingView } from '../api/agents'
-import { isKnowledgeTool, toolLabel, type ReplyStep, type ReplyTool } from '../utils/playground-messages'
+import {
+  isKnowledgeTool,
+  isLengthTruncatedReason,
+  toolLabel,
+  type ReplyStep,
+  type ReplyTool,
+} from '../utils/playground-messages'
 
 const Markdown = lazy(() => import('./playground-markdown'))
 
@@ -92,7 +98,9 @@ export const PlaygroundReply = memo(function PlaygroundReply({
 }) {
   const rendered = useDeferredValue(steps)
   const thinking = rendered.some((step) => step.reasoning)
+  const contextCompacted = rendered.some((step) => step.metrics?.contextCompacted)
   const last = rendered.at(-1)
+  const truncatedByLength = isLengthTruncatedReason(last?.metrics?.finishReason)
   const showThinking = streaming && !last?.text && !last?.tools.length
   const [copied, setCopied] = useState(false)
 
@@ -132,6 +140,24 @@ export const PlaygroundReply = memo(function PlaygroundReply({
           ) : (
             <span className='af-mono'>Run #{runId}</span>
           ))}
+        {contextCompacted && (
+          <Badge
+            variant='secondary'
+            className='af-badge af-badge-warning'
+            title='本次运行接近模型上下文窗口上限，已自动折叠较早工具输出或裁剪历史轮次'
+          >
+            已压缩上下文
+          </Badge>
+        )}
+        {truncatedByLength && (
+          <Badge
+            variant='secondary'
+            className='af-badge af-badge-warning'
+            title='本次回答触达模型单次最大输出长度限制，内容可能不完整'
+          >
+            已达输出上限
+          </Badge>
+        )}
         {!streaming && copyableText && (
           <Button
             variant='ghost'
@@ -177,6 +203,18 @@ export const PlaygroundReply = memo(function PlaygroundReply({
               {step.tools.map((tool, i) => (
                 <ToolCall key={`${tool.toolCallId}-${i}`} tool={tool} bindings={bindings} streaming={streaming} />
               ))}
+            </div>
+          )}
+          {step.metrics && (
+            <div className='af-mono flex flex-wrap items-center gap-2 text-[0.7rem] text-muted-foreground'>
+              <span>第 {step.step ?? index + 1} 步</span>
+              <span>{step.metrics.durationMs} ms</span>
+              {(step.metrics.promptTokens > 0 || step.metrics.completionTokens > 0) && (
+                <span>
+                  Tokens {step.metrics.promptTokens}/{step.metrics.completionTokens}
+                </span>
+              )}
+              {step.metrics.contextCompacted && <span className='text-(--warning)'>上下文已折叠</span>}
             </div>
           )}
         </Fragment>

@@ -7,7 +7,41 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Spinner } from '@/components/ui/spinner'
 import { DialogFrame, FieldGroup } from './saas-ui/form-dialog'
 import { cancelOperation, createOperationId } from '../api/client'
-import { syncMcpServerTools, type McpServerView, type McpSyncResult } from '../api/mcp'
+import { syncMcpServerTools, type McpServerView, type McpSyncResult, type McpToolDescriptor } from '../api/mcp'
+
+export function McpCachedToolsList({ tools }: { tools: McpToolDescriptor[] }) {
+  if (tools.length === 0) {
+    return <div className='af-muted'>暂未同步到任何工具，点击下方「测试连接并同步工具」拉取远程工具列表。</div>
+  }
+  return (
+    <div className='grid gap-2'>
+      {tools.map((tool) => (
+        <Collapsible key={tool.name} className='af-pg-tool-card'>
+          <CollapsibleTrigger>
+            <span className='inline-flex items-center gap-1.5 text-foreground'>
+              <Wrench size={14} aria-hidden='true' />
+              <span className='af-mono'>{tool.name}</span>
+              {tool.readOnlyHint === true && (
+                <Badge
+                  variant='secondary'
+                  className='af-badge af-badge-success'
+                  title='MCP 工具声明为只读，同一步内连续只读工具支持并发执行'
+                >
+                  只读
+                </Badge>
+              )}
+            </span>
+            <span className='af-muted text-xs'>Schema</span>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            {tool.description && <div className='af-muted mt-1.5'>{tool.description}</div>}
+            <pre className='af-pg-code'>{JSON.stringify(tool.inputSchema ?? {}, null, 2)}</pre>
+          </CollapsibleContent>
+        </Collapsible>
+      ))}
+    </div>
+  )
+}
 
 type ActiveSync = {
   controller: AbortController
@@ -163,27 +197,7 @@ export function McpToolsDialog({
           </span>
         }
       >
-        {tools.length === 0 ? (
-          <div className='af-muted'>暂未同步到任何工具，点击下方「测试连接并同步工具」拉取远程工具列表。</div>
-        ) : (
-          <div className='grid gap-2'>
-            {tools.map((tool) => (
-              <Collapsible key={tool.name} className='af-pg-tool-card'>
-                <CollapsibleTrigger>
-                  <span className='inline-flex items-center gap-1.5 text-foreground'>
-                    <Wrench size={14} aria-hidden='true' />
-                    <span className='af-mono'>{tool.name}</span>
-                  </span>
-                  <span className='af-muted text-xs'>Schema</span>
-                </CollapsibleTrigger>
-                <CollapsibleContent>
-                  {tool.description && <div className='af-muted mt-1.5'>{tool.description}</div>}
-                  <pre className='af-pg-code'>{JSON.stringify(tool.inputSchema ?? {}, null, 2)}</pre>
-                </CollapsibleContent>
-              </Collapsible>
-            ))}
-          </div>
-        )}
+        <McpCachedToolsList tools={tools} />
       </FieldGroup>
     </DialogFrame>
   )

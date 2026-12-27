@@ -11,10 +11,27 @@ export type ReplyTool = {
   result?: string
 }
 
+export type ReplyStepMetrics = {
+  finishReason?: string | null
+  promptTokens: number
+  completionTokens: number
+  durationMs: number
+  toolCallsCount: number
+  contextCompacted: boolean
+}
+
 export type ReplyStep = {
+  step?: number
   reasoning: string
   text: string
   tools: ReplyTool[]
+  metrics?: ReplyStepMetrics
+}
+
+export function isLengthTruncatedReason(reason?: string | null) {
+  if (!reason) return false
+  const normalized = reason.toLowerCase()
+  return normalized === 'length' || normalized === 'max_tokens'
 }
 
 export type ConversationTurn = {

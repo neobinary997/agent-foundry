@@ -6,6 +6,7 @@ export type McpToolDescriptor = {
   name: string
   description: string | null
   inputSchema: Record<string, unknown>
+  readOnlyHint?: boolean | null
 }
 
 export type McpServerView = {

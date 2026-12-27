@@ -484,17 +484,25 @@ export function AgentsPage() {
                       </div>
                       {selected && allToolNames.length > 0 && (
                         <div className='af-binding-tools'>
-                          {allToolNames.map((toolName) => {
-                            const checked = activeToolNames.includes(toolName)
+                          {server.cachedTools.map((tool) => {
+                            const checked = activeToolNames.includes(tool.name)
                             return (
                               <Toggle
-                                key={toolName}
+                                key={tool.name}
                                 type='button'
                                 pressed={checked}
                                 className='af-tool-chip'
-                                onPressedChange={() => toggleAllowedTool(server.id, toolName, allToolNames)}
+                                title={
+                                  tool.readOnlyHint === true
+                                    ? '只读工具：同一步内连续只读工具可并发执行'
+                                    : undefined
+                                }
+                                onPressedChange={() => toggleAllowedTool(server.id, tool.name, allToolNames)}
                               >
-                                {toolName}
+                                <span>{tool.name}</span>
+                                {tool.readOnlyHint === true && (
+                                  <span className='ml-1 text-[0.65rem] text-(--success)'>只读</span>
+                                )}
                               </Toggle>
                             )
                           })}

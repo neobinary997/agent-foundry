@@ -79,10 +79,12 @@ public class McpClientManager implements DisposableBean {
                         : client.listTools(cursor);
                 if (result != null && result.tools() != null) {
                     for (McpSchema.Tool tool : result.tools()) {
+                        Boolean readOnlyHint = tool.annotations() != null ? tool.annotations().readOnlyHint() : null;
                         allTools.add(new McpToolDescriptor(
                                 tool.name(),
                                 tool.description(),
-                                tool.inputSchema()
+                                tool.inputSchema(),
+                                readOnlyHint
                         ));
                     }
                 }

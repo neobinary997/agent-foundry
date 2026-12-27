@@ -36,15 +36,24 @@ final class ToolLoopGuard {
     }
 
     Optional<String> checkBeforeExecute(ToolCall call) {
+        return checkBeforeExecute(call, 0);
+    }
+
+    Optional<String> checkBeforeExecute(ToolCall call, int inFlightSameCalls) {
         String toolName = safeName(call);
         if (consecutiveFailures.getOrDefault(toolName, 0) >= MAX_CONSECUTIVE_TOOL_FAILURES) {
             return Optional.of(REPEATED_ERROR_MESSAGE);
         }
         CallSignature signature = signatureOf(call);
-        if (executedCounts.getOrDefault(signature, 0) >= MAX_IDENTICAL_EXECUTIONS) {
+        if (executedCounts.getOrDefault(signature, 0) + Math.max(0, inFlightSameCalls) >= MAX_IDENTICAL_EXECUTIONS) {
             return Optional.of(REPEATED_CALL_MESSAGE);
         }
         return Optional.empty();
+    }
+
+    String signatureKey(ToolCall call) {
+        CallSignature sig = signatureOf(call);
+        return sig.toolName() + "\u0000" + sig.canonicalArguments();
     }
 
     void recordResult(ToolCall call, boolean isError) {

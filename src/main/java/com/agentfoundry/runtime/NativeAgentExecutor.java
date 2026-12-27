@@ -8,10 +8,8 @@ import com.agentfoundry.gateway.LlmMessage;
 import com.agentfoundry.gateway.LlmRequest;
 import com.agentfoundry.gateway.LlmResponse;
 import com.agentfoundry.gateway.LlmStreamHandler;
-import com.agentfoundry.gateway.ToolCall;
 import com.agentfoundry.gateway.ToolDefinition;
 import com.agentfoundry.mcp.McpToolRouter;
-import com.agentfoundry.mcp.ToolExecutionResult;
 import com.agentfoundry.mcp.ToolRegistry;
 import com.agentfoundry.mcp.ToolResultTruncator;
 import org.slf4j.Logger;
@@ -37,7 +35,6 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
     private static final Logger log = LoggerFactory.getLogger(NativeAgentExecutor.class);
     private static final int MAX_PRE_STREAM_RETRIES = 2;
     private static final long[] RETRY_BACKOFF_MS = {500L, 1500L};
-    private static final int TOOL_PREVIEW_MAX_CHARS = 400;
     private static final String FINAL_STEP_SYSTEM_HINT =
             "\n当前已达到最后一步推理上限，不可再调用工具。请直接基于已有信息总结回答；若有未完成项或缺少的数据，请明确说明。";
     private static final String TRUNCATED_OUTPUT_NOTICE =
@@ -134,7 +131,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
             workingMessages.add(LlmMessage.user(prompt.user()));
             var tools = new RunTools(allowTools ? context.toolRegistry() : ToolRegistry.empty(), mcpToolRouter,
                     prompt.search(), trace -> knowledge.record(recorder, context.runId(), trace));
-            var loopGuard = new ToolLoopGuard(objectMapper);
+            var toolCoordinator = new ToolExecutionCoordinator(tools, new ToolLoopGuard(objectMapper));
             var contextBudget = new ContextBudgetManager(model.effectiveContextWindow(), effectiveMaxTokens, objectMapper);
 
             for (int step = 1; step <= maxSteps; step++) {
@@ -300,68 +297,39 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                         response.toolCalls()
                 ));
 
-                int stepToolCalls = 0;
-                for (ToolCall toolCall : response.toolCalls()) {
-                    if (token.isCancelled()) {
-                        return finishCancelledOrTimedOut(
-                                recorder, context.runId(), timedOut.get(), stepsExecuted, toolCallsExecuted,
-                                totalPromptTokens, totalCompletionTokens, startNanos, effectiveListener
-                        );
-                    }
-
-                    safeEmit(effectiveListener, new AgentEvent.ToolCallStarted(
-                            toolCall.id(),
-                            tools.toolName(toolCall),
-                            tools.displayName(toolCall),
-                            RunTools.forHistory(toolCall).argumentsJson()
-                    ));
-
-                    var blockedReason = loopGuard.checkBeforeExecute(toolCall);
-                    RunTools.Outcome outcome;
-                    if (blockedReason.isPresent()) {
-                        String blockedMsg = blockedReason.get();
-                        log.warn("Tool loop guard blocked repeated call: runId={}, step={}, tool={}",
-                                context.runId(), step, tools.toolName(toolCall));
-                        outcome = new RunTools.Outcome(
-                                new ToolExecutionResult(true, blockedMsg, 0L, tools.displayName(toolCall)),
-                                blockedMsg
-                        );
-                    } else {
-                        outcome = tools.execute(toolCall, toolResultMaxChars, token);
-                        if (token.isCancelled()) {
-                            return finishCancelledOrTimedOut(
-                                    recorder, context.runId(), timedOut.get(), stepsExecuted, toolCallsExecuted,
-                                    totalPromptTokens, totalCompletionTokens, startNanos, effectiveListener
+                ToolExecutionCoordinator.StepExecutionResult stepToolsResult = toolCoordinator.executeStep(
+                        context.runId(),
+                        step,
+                        response.toolCalls(),
+                        toolResultMaxChars,
+                        effectiveListener,
+                        token,
+                        completed -> {
+                            var call = completed.call();
+                            var outcome = completed.outcome();
+                            var toolResult = outcome.result();
+                            recorder.recordToolMessage(
+                                    context.sessionId(),
+                                    context.runId(),
+                                    call.id(),
+                                    call.name(),
+                                    outcome.historyContent(),
+                                    toolResult.isError()
                             );
+                            workingMessages.add(LlmMessage.toolResult(
+                                    call.id(),
+                                    call.name(),
+                                    toolResult.content(),
+                                    toolResult.isError()
+                            ));
                         }
-                        toolCallsExecuted++;
-                        stepToolCalls++;
-                        loopGuard.recordResult(toolCall, outcome.result().isError());
-                    }
-                    var toolResult = outcome.result();
-
-                    recorder.recordToolMessage(
-                            context.sessionId(),
-                            context.runId(),
-                            toolCall.id(),
-                            toolCall.name(),
-                            outcome.historyContent(),
-                            toolResult.isError()
+                );
+                toolCallsExecuted += stepToolsResult.executedCount();
+                if (stepToolsResult.cancelled()) {
+                    return finishCancelledOrTimedOut(
+                            recorder, context.runId(), timedOut.get(), stepsExecuted, toolCallsExecuted,
+                            totalPromptTokens, totalCompletionTokens, startNanos, effectiveListener
                     );
-                    workingMessages.add(LlmMessage.toolResult(
-                            toolCall.id(),
-                            toolCall.name(),
-                            toolResult.content(),
-                            toolResult.isError()
-                    ));
-
-                    safeEmit(effectiveListener, new AgentEvent.ToolCallFinished(
-                            toolCall.id(),
-                            toolResult.displayName(),
-                            toolResult.isError(),
-                            toolResult.durationMs(),
-                            buildPreview(outcome.historyContent())
-                    ));
                 }
 
                 safeEmit(effectiveListener, new AgentEvent.StepFinished(
@@ -370,7 +338,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                         stepPromptTokens,
                         stepCompletionTokens,
                         nanosToMs(System.nanoTime() - stepStartNanos),
-                        stepToolCalls,
+                        stepToolsResult.executedCount(),
                         prepared.compacted()
                 ));
             }
@@ -613,20 +581,6 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                 return;
             }
         }
-    }
-
-    private static String buildPreview(String content) {
-        if (content == null || content.isEmpty()) {
-            return "";
-        }
-        if (content.length() <= TOOL_PREVIEW_MAX_CHARS) {
-            return content;
-        }
-        int cut = TOOL_PREVIEW_MAX_CHARS;
-        if (Character.isHighSurrogate(content.charAt(cut - 1))) {
-            cut--;
-        }
-        return content.substring(0, cut) + "...";
     }
 
     private static String truncateSimple(String text, int maxLen) {

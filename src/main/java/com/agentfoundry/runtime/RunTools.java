@@ -53,6 +53,13 @@ public final class RunTools {
         return remote.resolve(call.name()).map(ToolRegistry.RegisteredTool::displayName).orElse(call.name());
     }
 
+    boolean isParallelReadOnly(ToolCall call) {
+        if (call == null || isKnowledgeSearch(call.name())) {
+            return false;
+        }
+        return remote.resolve(call.name()).map(ToolRegistry.RegisteredTool::readOnly).orElse(false);
+    }
+
     record Outcome(ToolExecutionResult result, String historyContent) {}
 
     Outcome execute(ToolCall call, int maxChars, CancellationToken token) {

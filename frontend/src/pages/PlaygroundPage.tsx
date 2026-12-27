@@ -437,6 +437,15 @@ export function PlaygroundPage() {
                     第 {Math.max(1, stream.state.step)} 步执行中
                   </Badge>
                 )}
+                {stream.state.contextCompacted && (
+                  <Badge
+                    variant='secondary'
+                    className='af-badge af-badge-warning'
+                    title='本次运行已触发上下文窗口预算裁剪（仅影响模型请求视图，不改写历史记录）'
+                  >
+                    已压缩上下文
+                  </Badge>
+                )}
                 {stream.state.metrics && !stream.state.streaming && (
                   <button
                     type='button'

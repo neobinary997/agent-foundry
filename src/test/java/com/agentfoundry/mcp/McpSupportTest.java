@@ -214,7 +214,8 @@ class McpSupportTest {
                                         "tools", List.of(Map.of(
                                                 "name", "query_order",
                                                 "description", "查询订单详情",
-                                                "inputSchema", Map.of("type", "object", "properties", Map.of("orderId", Map.of("type", "string")))
+                                                "inputSchema", Map.of("type", "object", "properties", Map.of("orderId", Map.of("type", "string"))),
+                                                "annotations", Map.of("readOnlyHint", true)
                                         )),
                                         "nextCursor", "page-2"
                                 )
@@ -274,6 +275,8 @@ class McpSupportTest {
                 List<McpToolDescriptor> tools = manager.syncTools(config);
                 assertThat(tools).extracting(McpToolDescriptor::name)
                         .containsExactly("query_order", "list_users");
+                assertThat(tools).extracting(McpToolDescriptor::isReadOnly)
+                        .containsExactly(true, false);
 
                 McpClientManager.RawCallResult callResult = manager.callTool(
                         config,
