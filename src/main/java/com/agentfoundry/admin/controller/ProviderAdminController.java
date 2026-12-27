@@ -6,9 +6,12 @@ import com.agentfoundry.admin.dto.ProviderView;
 import com.agentfoundry.admin.dto.TestProviderRequest;
 import com.agentfoundry.admin.dto.ToggleEnabledRequest;
 import com.agentfoundry.admin.dto.UpdateProviderRequest;
+import com.agentfoundry.admin.service.OperationRegistry;
 import com.agentfoundry.admin.service.ProviderAdminService;
+import com.agentfoundry.auth.CurrentUser;
 import com.agentfoundry.common.api.ApiResponse;
 import jakarta.validation.Valid;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -16,6 +19,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -27,9 +31,11 @@ import java.util.List;
 public class ProviderAdminController {
 
     private final ProviderAdminService providerAdminService;
+    private final OperationRegistry operationRegistry;
 
-    public ProviderAdminController(ProviderAdminService providerAdminService) {
+    public ProviderAdminController(ProviderAdminService providerAdminService, OperationRegistry operationRegistry) {
         this.providerAdminService = providerAdminService;
+        this.operationRegistry = operationRegistry;
     }
 
     @GetMapping
@@ -75,9 +81,13 @@ public class ProviderAdminController {
 
     @PostMapping("/{id}/test")
     public ApiResponse<ProviderTestResult> testConnectivity(
+            @AuthenticationPrincipal CurrentUser user,
             @PathVariable("id") Long id,
+            @RequestHeader(name = "X-Operation-Id", required = false) String operationId,
             @RequestBody(required = false) TestProviderRequest request
     ) {
-        return ApiResponse.ok(providerAdminService.testConnectivity(id, request));
+        try (var operation = operationRegistry.register(user, operationId)) {
+            return ApiResponse.ok(providerAdminService.testConnectivity(id, request, operation.token()));
+        }
     }
 }

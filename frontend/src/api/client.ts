@@ -27,6 +27,7 @@ type RequestOptions = {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   body?: unknown
   signal?: AbortSignal
+  headers?: Record<string, string>
 }
 
 let csrf: string | null = null
@@ -161,9 +162,9 @@ async function request<T>(
   accept: string,
   parse: (response: Response) => Promise<T>,
 ): Promise<T> {
-  const { method = 'GET', body, signal } = options
+  const { method = 'GET', body, signal, headers: extraHeaders } = options
   const generation = getAuthGeneration()
-  const headers: Record<string, string> = { Accept: accept }
+  const headers: Record<string, string> = { ...(extraHeaders ?? {}), Accept: accept }
   const multipart = body instanceof FormData
   if (body !== undefined && !multipart) headers['Content-Type'] = 'application/json'
   if (method !== 'GET') {
@@ -223,4 +224,21 @@ export function buildQuery(
 
 export function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError'
+}
+
+export function createOperationId(): string {
+  const randomUuid = typeof globalThis.crypto?.randomUUID === 'function' ? globalThis.crypto.randomUUID() : null
+  if (randomUuid) return randomUuid
+  return `op_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`
+}
+
+export async function cancelOperation(operationId: string): Promise<void> {
+  if (!operationId) return
+  try {
+    await apiRequest<{ cancelled: boolean }>(`/api/admin/operations/${encodeURIComponent(operationId)}/cancel`, {
+      method: 'POST',
+    })
+  } catch {
+    // 取消指令为尽力释放后台资源，不阻塞或打断用户当前页面操作。
+  }
 }

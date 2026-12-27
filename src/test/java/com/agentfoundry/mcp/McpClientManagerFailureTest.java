@@ -58,4 +58,37 @@ class McpClientManagerFailureTest {
         assertThat(manager.callTool(config, "write", Map.of(), token).isError()).isTrue();
         verify(manager, never()).getOrCreateClient(any());
     }
+
+    @Test
+    void cancelledSyncDoesNotBuildClient() {
+        var manager = spy(new McpClientManager(new HttpProperties(), new ObjectMapper()));
+        var config = new McpServerConfig(1L, "test", McpTransportType.STREAMABLE_HTTP,
+                "http://localhost/mcp", Map.of(), "", 5);
+        var token = new CancellationToken();
+        token.cancel();
+        assertThatThrownBy(() -> manager.syncTools(config, token))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("已取消");
+        verify(manager, never()).buildClient(any());
+    }
+
+    @Test
+    void cancellingInFlightSyncClosesClientImmediately() {
+        var manager = spy(new McpClientManager(new HttpProperties(), new ObjectMapper()));
+        var client = mock(McpSyncClient.class);
+        var config = new McpServerConfig(1L, "test", McpTransportType.STREAMABLE_HTTP,
+                "http://localhost/mcp", Map.of(), "", 5);
+        var token = new CancellationToken();
+        doReturn(client).when(manager).buildClient(config);
+        when(client.initialize()).thenAnswer(inv -> {
+            token.cancel();
+            throw new RuntimeException("interrupted");
+        });
+
+        assertThatThrownBy(() -> manager.syncTools(config, token))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("已取消");
+        verify(client, atLeastOnce()).close();
+        assertThat(Thread.currentThread().isInterrupted()).isFalse();
+    }
 }

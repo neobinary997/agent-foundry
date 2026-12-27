@@ -1,6 +1,6 @@
 import { flushSync } from 'react-dom'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { X } from 'lucide-react'
+import { Square, X } from 'lucide-react'
 import { useBlocker } from 'react-router'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -14,6 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { ConfirmDialog } from './confirm-dialog'
 
@@ -30,6 +31,9 @@ type DialogProps = {
   open: boolean
   saving: boolean
   saveDisabled?: boolean
+  allowCloseWhileBusy?: boolean
+  onCancelOperation?: () => void
+  cancelOperationLabel?: string
   error?: ReactNode
   tabs?: readonly DialogTab[]
   activeTab?: string
@@ -70,6 +74,9 @@ export function DialogFrame({
   description,
   saving,
   saveDisabled,
+  allowCloseWhileBusy = false,
+  onCancelOperation,
+  cancelOperationLabel = '取消',
   labels,
   error,
   tabs,
@@ -82,6 +89,7 @@ export function DialogFrame({
   confirmation,
 }: DialogProps & { confirmation?: ReactNode }) {
   const dialog = useRef<HTMLDivElement>(null)
+  const lockClose = saving && !allowCloseWhileBusy
   useEffect(() => {
     if (error) dialog.current?.querySelector<HTMLElement>('[role=alert]')?.focus()
   }, [error])
@@ -90,7 +98,7 @@ export function DialogFrame({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next && !saving) onClose()
+        if (!next && !lockClose) onClose()
       }}
     >
       <DialogContent
@@ -112,7 +120,7 @@ export function DialogFrame({
             if (!saving && !saveDisabled) onSave()
           }}
         >
-          <ModalHeader title={title} description={description} busy={saving} />
+          <ModalHeader title={title} description={description} busy={lockClose} />
           {tabs && tabs.length > 0 && (
             <div className='su-modal-tabs' role='tablist'>
               {tabs.map((tab) => {
@@ -144,13 +152,21 @@ export function DialogFrame({
             </fieldset>
           </div>
           <DialogFooter className='su-footer su-modal-footer m-0 flex-row'>
-            <DialogClose disabled={saving} render={<Button type='button' variant='outline' />}>
+            <DialogClose disabled={lockClose} render={<Button type='button' variant='outline' />}>
               {labels.cancel}
             </DialogClose>
-            {labels.save && (
-              <Button type='submit' disabled={saving || saveDisabled}>
-                {saving ? labels.saving : labels.save}
+            {saving && onCancelOperation ? (
+              <Button type='button' variant='destructive' onClick={onCancelOperation}>
+                <Square className='size-3.5' aria-hidden='true' />
+                {cancelOperationLabel}
               </Button>
+            ) : (
+              labels.save && (
+                <Button type='submit' disabled={saving || saveDisabled}>
+                  {saving && <Spinner className='size-3.5' aria-hidden='true' />}
+                  {saving ? labels.saving : labels.save}
+                </Button>
+              )
             )}
           </DialogFooter>
         </form>

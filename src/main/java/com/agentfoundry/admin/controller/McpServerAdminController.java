@@ -5,8 +5,11 @@ import com.agentfoundry.admin.dto.McpSyncResult;
 import com.agentfoundry.admin.dto.SaveMcpServerRequest;
 import com.agentfoundry.admin.dto.ToggleEnabledRequest;
 import com.agentfoundry.admin.service.McpServerAdminService;
+import com.agentfoundry.admin.service.OperationRegistry;
+import com.agentfoundry.auth.CurrentUser;
 import com.agentfoundry.common.api.ApiResponse;
 import jakarta.validation.Valid;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -14,6 +17,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -25,9 +29,11 @@ import java.util.List;
 public class McpServerAdminController {
 
     private final McpServerAdminService mcpServerAdminService;
+    private final OperationRegistry operationRegistry;
 
-    public McpServerAdminController(McpServerAdminService mcpServerAdminService) {
+    public McpServerAdminController(McpServerAdminService mcpServerAdminService, OperationRegistry operationRegistry) {
         this.mcpServerAdminService = mcpServerAdminService;
+        this.operationRegistry = operationRegistry;
     }
 
     @GetMapping
@@ -66,8 +72,14 @@ public class McpServerAdminController {
     }
 
     @PostMapping("/{id}/sync")
-    public ApiResponse<McpSyncResult> syncTools(@PathVariable("id") Long id) {
-        return ApiResponse.ok(mcpServerAdminService.syncTools(id));
+    public ApiResponse<McpSyncResult> syncTools(
+            @AuthenticationPrincipal CurrentUser user,
+            @PathVariable("id") Long id,
+            @RequestHeader(name = "X-Operation-Id", required = false) String operationId
+    ) {
+        try (var operation = operationRegistry.register(user, operationId)) {
+            return ApiResponse.ok(mcpServerAdminService.syncTools(id, operation.token()));
+        }
     }
 
     @DeleteMapping("/{id}")

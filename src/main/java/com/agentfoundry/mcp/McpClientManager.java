@@ -48,11 +48,32 @@ public class McpClientManager implements DisposableBean {
     }
 
     public List<McpToolDescriptor> syncTools(McpServerConfig config) {
-        McpSyncClient client = createAndInitializeClient(config);
+        return syncTools(config, CancellationToken.none());
+    }
+
+    public List<McpToolDescriptor> syncTools(McpServerConfig config, CancellationToken cancellationToken) {
+        CancellationToken token = cancellationToken != null ? cancellationToken : CancellationToken.none();
+        if (token.isCancelled()) {
+            throw new IllegalStateException("MCP 工具同步已取消");
+        }
+        McpSyncClient client = buildClient(config);
+        Thread callerThread = Thread.currentThread();
+        AtomicBoolean finished = new AtomicBoolean(false);
+        Runnable cancelAction = () -> {
+            if (finished.compareAndSet(false, true)) {
+                closeImmediately(client);
+                callerThread.interrupt();
+            }
+        };
+        token.onCancel(cancelAction);
         try {
+            client.initialize();
             List<McpToolDescriptor> allTools = new ArrayList<>();
             String cursor = null;
             for (int page = 0; page < MAX_LIST_PAGES; page++) {
+                if (token.isCancelled()) {
+                    throw new IllegalStateException("MCP 工具同步已取消");
+                }
                 McpSchema.ListToolsResult result = cursor == null
                         ? client.listTools()
                         : client.listTools(cursor);
@@ -71,9 +92,24 @@ public class McpClientManager implements DisposableBean {
                 }
                 cursor = nextCursor;
             }
+            if (token.isCancelled()) {
+                throw new IllegalStateException("MCP 工具同步已取消");
+            }
             return List.copyOf(allTools);
+        } catch (RuntimeException ex) {
+            if (token.isCancelled()) {
+                throw new IllegalStateException("MCP 工具同步已取消");
+            }
+            throw ex;
         } finally {
-            closeQuietly(client);
+            finished.set(true);
+            token.removeOnCancel(cancelAction);
+            if (token.isCancelled()) {
+                Thread.interrupted();
+                closeImmediately(client);
+            } else {
+                closeQuietly(client);
+            }
         }
     }
 
@@ -180,14 +216,7 @@ public class McpClientManager implements DisposableBean {
     }
 
     private McpSyncClient createAndInitializeClient(McpServerConfig config) {
-        McpClientTransport transport = buildTransport(config);
-        Duration requestTimeout = Duration.ofSeconds(config.timeoutSeconds());
-        Duration initTimeout = Duration.ofSeconds(Math.min(config.timeoutSeconds(), 20));
-        McpSyncClient client = McpClient.sync(transport)
-                .clientInfo(new McpSchema.Implementation(CLIENT_NAME, CLIENT_VERSION))
-                .requestTimeout(requestTimeout)
-                .initializationTimeout(initTimeout)
-                .build();
+        McpSyncClient client = buildClient(config);
         try {
             client.initialize();
             return client;
@@ -195,6 +224,17 @@ public class McpClientManager implements DisposableBean {
             closeQuietly(client);
             throw ex;
         }
+    }
+
+    McpSyncClient buildClient(McpServerConfig config) {
+        McpClientTransport transport = buildTransport(config);
+        Duration requestTimeout = Duration.ofSeconds(config.timeoutSeconds());
+        Duration initTimeout = Duration.ofSeconds(Math.min(config.timeoutSeconds(), 20));
+        return McpClient.sync(transport)
+                .clientInfo(new McpSchema.Implementation(CLIENT_NAME, CLIENT_VERSION))
+                .requestTimeout(requestTimeout)
+                .initializationTimeout(initTimeout)
+                .build();
     }
 
     private McpClientTransport buildTransport(McpServerConfig config) {
@@ -264,6 +304,17 @@ public class McpClientManager implements DisposableBean {
 
     private static String safeString(String value) {
         return (value == null || value.isBlank()) ? "unknown" : value;
+    }
+
+    private void closeImmediately(McpSyncClient client) {
+        if (client == null) {
+            return;
+        }
+        try {
+            client.close();
+        } catch (RuntimeException ex) {
+            log.debug("MCP client immediate close failed: type={}", ex.getClass().getSimpleName());
+        }
     }
 
     private void closeQuietly(McpSyncClient client) {

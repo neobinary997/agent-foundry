@@ -116,10 +116,12 @@ export function testProviderConnectivity(
   id: number,
   payload: TestProviderPayload,
   signal?: AbortSignal,
+  operationId?: string,
 ): Promise<ProviderTestResult> {
   return apiRequest<ProviderTestResult>(`/api/admin/providers/${id}/test`, {
     method: 'POST',
     body: payload,
     signal,
+    headers: operationId ? { 'X-Operation-Id': operationId } : undefined,
   })
 }

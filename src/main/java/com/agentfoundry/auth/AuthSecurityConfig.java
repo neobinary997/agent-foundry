@@ -103,6 +103,7 @@ public class AuthSecurityConfig {
                                 pathPattern(POST, DOCUMENT + "/retry"),
                                 pathPattern(POST, "/api/admin/providers/{id}/test"),
                                 pathPattern(POST, "/api/admin/mcp-servers/{id}/sync"),
+                                pathPattern(POST, "/api/admin/operations/{id}/cancel"),
                                 pathPattern(PUT, "/api/admin/agents/{id}/mcp-bindings"),
                                 pathPattern(POST, "/api/admin/channels/{id}/restart"),
                                 pathPattern(GET, "/api/admin/channels/{id}/inbox"),

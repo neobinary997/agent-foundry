@@ -6,6 +6,7 @@ import com.agentfoundry.admin.dto.SaveMcpServerRequest;
 import com.agentfoundry.common.crypto.CryptoService;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
+import com.agentfoundry.gateway.CancellationToken;
 import com.agentfoundry.mcp.McpClientManager;
 import com.agentfoundry.mcp.McpEndpointUriParser;
 import com.agentfoundry.mcp.McpServerConfig;
@@ -165,13 +166,22 @@ public class McpServerAdminService {
     }
 
     public McpSyncResult syncTools(Long id) {
+        return syncTools(id, CancellationToken.none());
+    }
+
+    public McpSyncResult syncTools(Long id, CancellationToken cancellationToken) {
+        CancellationToken token = cancellationToken != null ? cancellationToken : CancellationToken.none();
         McpServerEntity entity = requireServer(id);
         McpServerConfig config = mcpToolRouter.toConfig(entity);
         long startNanos = System.nanoTime();
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
         try {
-            List<McpToolDescriptor> tools = mcpClientManager.syncTools(config);
+            List<McpToolDescriptor> tools = mcpClientManager.syncTools(config, token);
+            if (token.isCancelled()) {
+                long durationMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+                return new McpSyncResult(false, 0, List.of(), durationMs, now, "同步已取消");
+            }
             String cachedJson = objectMapper.writeValueAsString(tools);
             mcpServerMapper.updateSyncResult(id, cachedJson, now, SYNC_OK, null);
             mcpClientManager.invalidate(id);
@@ -179,6 +189,9 @@ public class McpServerAdminService {
             return new McpSyncResult(true, tools.size(), tools, durationMs, now, null);
         } catch (RuntimeException ex) {
             long durationMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+            if (token.isCancelled()) {
+                return new McpSyncResult(false, 0, List.of(), durationMs, now, "同步已取消");
+            }
             String safeError = extractSafeError(ex);
             mcpServerMapper.updateSyncResult(
                     id,

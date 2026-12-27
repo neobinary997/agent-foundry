@@ -7,6 +7,7 @@ import com.agentfoundry.admin.controller.ProviderAdminController;
 import com.agentfoundry.admin.service.AgentAdminService;
 import com.agentfoundry.admin.service.McpServerAdminService;
 import com.agentfoundry.admin.service.ModelAdminService;
+import com.agentfoundry.admin.service.OperationRegistry;
 import com.agentfoundry.admin.service.ProviderAdminService;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.ParameterNameDiscoverer;
@@ -23,9 +24,10 @@ class ControllerParameterBindingTest {
     @Test
     void bindsQueryAndPathParametersWithoutCompilerMetadata() throws Exception {
         var providers = mock(ProviderAdminService.class);
-        var mvc = standaloneSetup(new ProviderAdminController(providers),
+        var operations = new OperationRegistry();
+        var mvc = standaloneSetup(new ProviderAdminController(providers, operations),
                 new ModelAdminController(mock(ModelAdminService.class)),
-                new McpServerAdminController(mock(McpServerAdminService.class)),
+                new McpServerAdminController(mock(McpServerAdminService.class), operations),
                 new AgentAdminController(mock(AgentAdminService.class))).build();
         // 模拟 IDE 编译时未开启 -parameters，即使 Maven 保留了参数名也能复现。
         mvc.getDispatcherServlet().getWebApplicationContext().getBean(RequestMappingHandlerAdapter.class)

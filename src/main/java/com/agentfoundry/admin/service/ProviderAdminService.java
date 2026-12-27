@@ -173,6 +173,11 @@ public class ProviderAdminService {
     }
 
     public ProviderTestResult testConnectivity(Long id, TestProviderRequest req) {
+        return testConnectivity(id, req, CancellationToken.none());
+    }
+
+    public ProviderTestResult testConnectivity(Long id, TestProviderRequest req, CancellationToken cancellationToken) {
+        CancellationToken token = cancellationToken != null ? cancellationToken : CancellationToken.none();
         LlmProviderEntity provider = requireProvider(id);
         LlmProtocol protocol = parseProtocol(provider.getProtocol());
         TestModel model = resolveTestModel(id, req);
@@ -190,7 +195,7 @@ public class ProviderAdminService {
                 throw new BizException(ErrorCode.BAD_REQUEST, "向量模型仅支持 OpenAI 兼容协议");
             }
             return testEmbedding(model, new EmbeddingClient.Request(provider.getBaseUrl(), apiKey,
-                    extraHeaders, modelCode, List.of("OK"), timeoutSeconds));
+                    extraHeaders, modelCode, List.of("OK"), timeoutSeconds), token);
         }
 
         LlmRequest llmRequest = new LlmRequest(
@@ -223,7 +228,7 @@ public class ProviderAdminService {
         };
 
         try {
-            LlmResponse response = client.streamChat(llmRequest, handler, CancellationToken.none());
+            LlmResponse response = client.streamChat(llmRequest, handler, token);
             long totalMs = nanosToMs(System.nanoTime() - startNanos);
             Long ttftMs = firstDeltaNanos.get() > 0
                     ? nanosToMs(firstDeltaNanos.get() - startNanos)
@@ -258,10 +263,10 @@ public class ProviderAdminService {
         }
     }
 
-    private ProviderTestResult testEmbedding(TestModel model, EmbeddingClient.Request request) {
+    private ProviderTestResult testEmbedding(TestModel model, EmbeddingClient.Request request, CancellationToken token) {
         long start = System.nanoTime();
         try {
-            EmbeddingClient.Result result = embeddingClient.embed(request, CancellationToken.none());
+            EmbeddingClient.Result result = embeddingClient.embed(request, token);
             int actual = result.vectors().getFirst().length;
             boolean matches = model.dimension() == null || actual == model.dimension();
             return new ProviderTestResult(matches, model.code(), model.type(), actual, null,

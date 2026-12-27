@@ -87,10 +87,11 @@ export function toggleMcpServerEnabled(id: number, enabled: boolean): Promise<Mc
   })
 }
 
-export function syncMcpServerTools(id: number, signal?: AbortSignal): Promise<McpSyncResult> {
+export function syncMcpServerTools(id: number, signal?: AbortSignal, operationId?: string): Promise<McpSyncResult> {
   return apiRequest<McpSyncResult>(`/api/admin/mcp-servers/${id}/sync`, {
     method: 'POST',
     signal,
+    headers: operationId ? { 'X-Operation-Id': operationId } : undefined,
   })
 }
 
