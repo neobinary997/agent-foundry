@@ -3,7 +3,7 @@ import { after, test } from 'node:test'
 import { createElement as h } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
-import { isLengthTruncatedReason } from '../src/utils/playground-messages.ts'
+import { attachRunTelemetry, groupMessages, isLengthTruncatedReason } from '../src/utils/playground-messages.ts'
 import { INITIAL_STREAM_STATE, applyPlaygroundStreamEvent } from '../src/utils/playground-stream.ts'
 
 const server = await createServer({
@@ -190,4 +190,121 @@ test('McpCachedToolsList renders read-only badge only for tools with readOnlyHin
   assert.match(html, /legacy_tool/)
   const badgeMatches = html.match(/>只读</g) ?? []
   assert.equal(badgeMatches.length, 1)
+})
+
+test('attachRunTelemetry preserves step metrics, badges, and tool durations after reloading DB messages', () => {
+  const turns = groupMessages([
+    {
+      id: 1,
+      runId: 42,
+      role: 'USER',
+      senderId: null,
+      senderName: null,
+      content: '查订单',
+      reasoningContent: null,
+      toolCalls: [],
+      toolCallId: null,
+      toolName: null,
+      isToolError: false,
+      createdAt: '2026-12-27T00:00:00Z',
+    },
+    {
+      id: 2,
+      runId: 42,
+      role: 'ASSISTANT',
+      senderId: null,
+      senderName: null,
+      content: '',
+      reasoningContent: null,
+      toolCalls: [{ id: 'tc_a', name: 'mcp_2__read_order', argumentsJson: '{"id":"1"}' }],
+      toolCallId: null,
+      toolName: null,
+      isToolError: false,
+      createdAt: '2026-12-27T00:00:01Z',
+    },
+    {
+      id: 3,
+      runId: 42,
+      role: 'TOOL',
+      senderId: null,
+      senderName: null,
+      content: '{"ok":true}',
+      reasoningContent: null,
+      toolCalls: [],
+      toolCallId: 'tc_a',
+      toolName: 'mcp_2__read_order',
+      isToolError: false,
+      createdAt: '2026-12-27T00:00:02Z',
+    },
+    {
+      id: 4,
+      runId: 42,
+      role: 'ASSISTANT',
+      senderId: null,
+      senderName: null,
+      content: '截断正文\n\n（注：回复已达到单次最大输出长度限制，内容可能不完整。）',
+      reasoningContent: null,
+      toolCalls: [],
+      toolCallId: null,
+      toolName: null,
+      isToolError: false,
+      createdAt: '2026-12-27T00:00:03Z',
+    },
+  ])
+
+  const liveSteps = [
+    {
+      step: 1,
+      reasoning: '',
+      text: '',
+      tools: [
+        { toolCallId: 'tc_a', displayName: 'mcp / read_order', argumentsJson: '{"id":"1"}', status: 'success', durationMs: 88 },
+      ],
+      metrics: {
+        finishReason: 'tool_calls',
+        promptTokens: 320,
+        completionTokens: 48,
+        durationMs: 180,
+        toolCallsCount: 1,
+        contextCompacted: false,
+      },
+    },
+    {
+      step: 2,
+      reasoning: '',
+      text: '截断正文',
+      tools: [],
+      metrics: {
+        finishReason: 'length',
+        promptTokens: 510,
+        completionTokens: 256,
+        durationMs: 420,
+        toolCallsCount: 0,
+        contextCompacted: true,
+      },
+    },
+  ]
+
+  const enriched = attachRunTelemetry(turns, { 42: liveSteps })
+  assert.equal(enriched.length, 1)
+  assert.equal(enriched[0].steps[0].tools[0].durationMs, 88)
+  assert.equal(enriched[0].steps[0].metrics?.durationMs, 180)
+  assert.equal(enriched[0].steps[1].metrics?.finishReason, 'length')
+  assert.equal(enriched[0].steps[1].metrics?.contextCompacted, true)
+
+  const html = renderToStaticMarkup(
+    h(PlaygroundReply, {
+      agentName: '订单助手',
+      bindings: [],
+      runId: enriched[0].runId,
+      steps: enriched[0].steps,
+      streaming: false,
+    }),
+  )
+  assert.match(html, /已压缩上下文/)
+  assert.match(html, /已达输出上限/)
+  assert.match(html, /第 1 步/)
+  assert.match(html, /第 2 步/)
+  assert.match(html, /上下文已折叠/)
+  assert.match(html, /88 ms/)
 })

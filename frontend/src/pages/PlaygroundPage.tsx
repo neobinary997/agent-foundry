@@ -24,7 +24,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Hint } from '@/components/saas-ui/hint'
 import { PlaygroundReply, UserMessage } from '../components/playground-reply'
 import { RunDetailDialog } from '../components/run-detail-dialog'
-import { groupMessages } from '../utils/playground-messages'
+import { attachRunTelemetry, groupMessages, type ReplyStep } from '../utils/playground-messages'
 import { Select } from '../components/saas-ui/select'
 import { useCollection } from '../hooks/use-collection'
 import { usePlaygroundStream } from '../hooks/use-playground-stream'
@@ -63,6 +63,7 @@ export function PlaygroundPage() {
   const [sessionsLoading, setSessionsLoading] = useState(false)
   const [activeSessionKey, setActiveSessionKey] = useState<string>('')
   const [messages, setMessages] = useState<ChatMessageView[]>([])
+  const [runTelemetry, setRunTelemetry] = useState<Record<number, ReplyStep[]>>({})
   const [messagesLoading, setMessagesLoading] = useState(false)
   const [pendingUserText, setPendingUserText] = useState<string | null>(null)
   const [input, setInput] = useState('')
@@ -108,12 +109,20 @@ export function PlaygroundPage() {
     setPendingUserText(null)
     setSessions([])
     setMessages([])
+    setRunTelemetry({})
     setActiveSessionKey('')
     if (selectedAgentId != null) void reloadSessions(selectedAgentId)
     return () => sessionRequest.current?.abort()
   }, [selectedAgentId, reloadSessions, stream.reset])
 
   const { streaming, runId, error, steps, metrics } = stream.state
+  useEffect(() => {
+    if (runId == null || !steps.some((step) => step.metrics != null || step.tools.some((t) => t.durationMs != null))) {
+      return
+    }
+    setRunTelemetry((prev) => ({ ...prev, [runId]: steps }))
+  }, [runId, steps])
+
   useEffect(() => {
     if (!activeSessionKey || streaming) {
       setMessagesLoading(false)
@@ -170,7 +179,10 @@ export function PlaygroundPage() {
     return () => observer.disconnect()
   }, [activeSessionKey])
 
-  const turns = useMemo(() => groupMessages(messages), [messages])
+  const turns = useMemo(
+    () => attachRunTelemetry(groupMessages(messages), runTelemetry),
+    [messages, runTelemetry],
+  )
   const replyProps = {
     agentName: selectedAgent?.name ?? 'Agent',
     bindings: selectedAgent?.mcpBindings ?? [],
@@ -186,6 +198,7 @@ export function PlaygroundPage() {
       stream.reset()
       setPendingUserText(null)
       setMessages([])
+      setRunTelemetry({})
       await reloadSessions(selectedAgentId, created.sessionKey)
     } catch (err) {
       setPageError(err instanceof Error ? err.message : '新建会话失败')
@@ -202,6 +215,7 @@ export function PlaygroundPage() {
       stream.reset()
       setPendingUserText(null)
       setMessages([])
+      setRunTelemetry({})
     } catch (err) {
       setPageError(err instanceof Error ? err.message : '清空上下文失败')
     }
@@ -216,6 +230,7 @@ export function PlaygroundPage() {
         stream.reset()
         setPendingUserText(null)
         setMessages([])
+        setRunTelemetry({})
         setActiveSessionKey('')
       }
       await reloadSessions(selectedAgentId)
@@ -381,6 +396,7 @@ export function PlaygroundPage() {
                             if (session.sessionKey === activeSessionKey) return
                             stream.reset()
                             setMessages([])
+                            setRunTelemetry({})
                             setPendingUserText(null)
                             setActiveSessionKey(session.sessionKey)
                           }}

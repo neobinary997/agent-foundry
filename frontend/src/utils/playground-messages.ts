@@ -53,6 +53,40 @@ export function toolLabel(name: string, bindings: AgentMcpBindingView[]) {
   return `${server?.mcpServerName || `MCP #${match[1]}`} / ${match[2]}`
 }
 
+export function attachRunTelemetry(
+  turns: ConversationTurn[],
+  telemetryByRun: Record<number, ReplyStep[]>,
+): ConversationTurn[] {
+  return turns.map((turn) => {
+    if (turn.runId == null) return turn
+    const liveSteps = telemetryByRun[turn.runId]
+    if (!liveSteps || liveSteps.length === 0) return turn
+    return {
+      ...turn,
+      steps: turn.steps.map((step, index) => {
+        const live = liveSteps[index]
+        if (!live) return step
+        const durationByCallId = new Map<string, number>()
+        for (const tool of live.tools) {
+          if (tool.durationMs != null && !durationByCallId.has(tool.toolCallId)) {
+            durationByCallId.set(tool.toolCallId, tool.durationMs)
+          }
+        }
+        return {
+          ...step,
+          step: live.step ?? step.step ?? index + 1,
+          metrics: step.metrics ?? live.metrics,
+          tools: step.tools.map((tool) =>
+            tool.durationMs == null && durationByCallId.has(tool.toolCallId)
+              ? { ...tool, durationMs: durationByCallId.get(tool.toolCallId) }
+              : tool,
+          ),
+        }
+      }),
+    }
+  })
+}
+
 export function groupMessages(messages: ChatMessageView[]): ConversationTurn[] {
   const turns: ConversationTurn[] = []
   for (const message of messages) {
