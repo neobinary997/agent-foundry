@@ -14,13 +14,13 @@ logging:
   level:
     com.lark.oapi: OFF
     # 禁止 MyBatis 调试输出密码哈希和认证事件的绑定参数。
-    com.agentfoundry.persistence.mapper.SysUserMapper: OFF
-    com.agentfoundry.persistence.mapper.SysLoginLogMapper: OFF
-    com.agentfoundry.persistence.mapper.KnowledgeMapper: OFF
-    com.agentfoundry.persistence.mapper.KnowledgeIndexMapper: OFF
-    com.agentfoundry.persistence.mapper.KnowledgeRetrievalMapper: OFF
-    com.agentfoundry.persistence.mapper.VectorMapper: OFF
-    com.agentfoundry.persistence.mapper.LlmProviderMapper: OFF
+    com.agentfoundry.auth.SysUserMapper: OFF
+    com.agentfoundry.auth.SysLoginLogMapper: OFF
+    com.agentfoundry.knowledge.KnowledgeMapper: OFF
+    com.agentfoundry.knowledge.KnowledgeIndexMapper: OFF
+    com.agentfoundry.knowledge.KnowledgeRetrievalMapper: OFF
+    com.agentfoundry.knowledge.VectorMapper: OFF
+    com.agentfoundry.llm.LlmProviderMapper: OFF
     org.apache.pdfbox: ERROR
 
 spring:

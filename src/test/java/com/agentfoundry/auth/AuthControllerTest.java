@@ -4,8 +4,6 @@ import com.agentfoundry.common.api.RequestIdFilter;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.GlobalExceptionHandler;
 import com.agentfoundry.config.WebCorsConfig;
-import com.agentfoundry.persistence.entity.SysUserEntity;
-import com.agentfoundry.persistence.mapper.SysUserMapper;
 import com.agentfoundry.playground.PlaygroundCancelResponse;
 import com.agentfoundry.playground.PlaygroundController;
 import com.agentfoundry.playground.PlaygroundService;

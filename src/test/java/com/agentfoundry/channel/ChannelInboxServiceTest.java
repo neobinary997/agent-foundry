@@ -1,10 +1,8 @@
 package com.agentfoundry.channel;
 
+import com.agentfoundry.agent.AgentDirectory;
+import com.agentfoundry.agent.AgentSummary;
 import com.agentfoundry.common.concurrent.InMemoryKeyedSerialExecutor;
-import com.agentfoundry.persistence.entity.ChannelEntity;
-import com.agentfoundry.persistence.entity.ChannelInboxEntity;
-import com.agentfoundry.persistence.mapper.ChannelInboxMapper;
-import com.agentfoundry.persistence.mapper.ChannelMapper;
 import com.agentfoundry.runtime.AgentEvent;
 import com.agentfoundry.runtime.AgentEventListener;
 import com.agentfoundry.session.ChatType;
@@ -21,6 +19,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DuplicateKeyException;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
@@ -48,6 +47,7 @@ import static org.mockito.Mockito.when;
 class ChannelInboxServiceTest {
     private final ChannelInboxMapper inbox = mock(ChannelInboxMapper.class);
     private final ChannelMapper channels = mock(ChannelMapper.class);
+    private final AgentDirectory agents = mock(AgentDirectory.class);
     private final ChannelConnections connections = mock(ChannelConnections.class);
     private final ChannelConnection connection = mock(ChannelConnection.class);
     private final MessageDispatcher dispatcher = mock(MessageDispatcher.class);
@@ -58,10 +58,14 @@ class ChannelInboxServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new ChannelInboxService(inbox, channels, connections, dispatcher, noticeExecutor, replyExecutor, false);
+        service = new ChannelInboxService(inbox, channels, agents, connections, dispatcher, noticeExecutor, replyExecutor, false);
         channel = new ChannelEntity();
         channel.setEnabled(true);
         when(channels.findById(1L)).thenReturn(channel);
+        when(agents.findSummary(anyLong())).thenAnswer(call -> {
+            long id = call.getArgument(0);
+            return Optional.of(new AgentSummary(id, "Agent-" + id, Boolean.TRUE.equals(channel.getAgentEnabled())));
+        });
         when(connections.current(1L, connection)).thenReturn(true);
         var inserted = new java.util.concurrent.ConcurrentHashMap<String, ChannelInboxEntity>();
         when(inbox.insert(any())).thenAnswer(call -> {
@@ -82,7 +86,7 @@ class ChannelInboxServiceTest {
     void receiveOnlyPersistsWithoutDispatchOrReply() {
         channel.setAgentId(3L);
         channel.setAgentEnabled(true);
-        var probe = new ChannelInboxService(inbox, channels, connections, dispatcher, noticeExecutor, replyExecutor, true);
+        var probe = new ChannelInboxService(inbox, channels, agents, connections, dispatcher, noticeExecutor, replyExecutor, true);
         probe.receive(1, connection, new ChannelMessage("m1", "chat", "user", ChannelChatType.DM, "hello"));
         verify(inbox).insert(argThat(row -> row.status().equals("IGNORED") && row.content().equals("hello")));
         assertEquals(0, probe.replay(1));

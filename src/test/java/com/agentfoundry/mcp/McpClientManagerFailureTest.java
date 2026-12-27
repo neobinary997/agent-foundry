@@ -19,7 +19,7 @@ class McpClientManagerFailureTest {
     @Test
     void transportFailureWarnsAboutUnknownOutcomeWithoutForwardingRawDiagnostics() {
         var manager = mock(McpClientManager.class);
-        var router = new McpToolRouter(null, null, manager, null, new ObjectMapper());
+        var router = new McpToolRouter(null, manager, null, new ObjectMapper());
         var config = new McpServerConfig(1L, "test", McpTransportType.STREAMABLE_HTTP,
                 "http://localhost/mcp", Map.of(), "", 5);
         var registry = ToolRegistry.builder().registerServerTools(config,

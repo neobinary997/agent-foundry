@@ -2,9 +2,9 @@
 <!DOCTYPE mapper
         PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.agentfoundry.persistence.mapper.AgentMapper">
+<mapper namespace="com.agentfoundry.agent.AgentMapper">
 
-    <resultMap id="AgentResultMap" type="com.agentfoundry.persistence.entity.AgentEntity">
+    <resultMap id="AgentResultMap" type="com.agentfoundry.agent.AgentEntity">
         <id property="id" column="id"/>
         <result property="name" column="name"/>
         <result property="description" column="description"/>
@@ -26,13 +26,6 @@
         <result property="enabled" column="enabled"/>
         <result property="createdAt" column="created_at"/>
         <result property="updatedAt" column="updated_at"/>
-        <result property="modelCode" column="model_code"/>
-        <result property="modelDisplayName" column="model_display_name"/>
-        <result property="modelEnabled" column="model_enabled"/>
-        <result property="providerId" column="provider_id"/>
-        <result property="providerName" column="provider_name"/>
-        <result property="providerProtocol" column="provider_protocol"/>
-        <result property="providerEnabled" column="provider_enabled"/>
     </resultMap>
 
     <sql id="SelectColumns">
@@ -57,30 +50,14 @@
               WHERE b.agent_id = a.id ORDER BY b.id) AS knowledge_base_ids,
         a.enabled,
         a.created_at,
-        a.updated_at,
-        m.model_code AS model_code,
-        m.display_name AS model_display_name,
-        (m.enabled AND m.model_type = 'CHAT') AS model_enabled,
-        p.id AS provider_id,
-        p.name AS provider_name,
-        p.protocol AS provider_protocol,
-        p.enabled AS provider_enabled
+        a.updated_at
     </sql>
 
     <select id="findAll" resultMap="AgentResultMap">
         SELECT
             <include refid="SelectColumns"/>
         FROM agent a
-        LEFT JOIN llm_model m ON m.id = a.model_id
-        LEFT JOIN llm_provider p ON p.id = m.provider_id
         <where>
-            <if test="keyword != null and keyword != ''">
-                AND (
-                    a.name ILIKE CONCAT('%', #{keyword}, '%')
-                    OR a.description ILIKE CONCAT('%', #{keyword}, '%')
-                    OR m.display_name ILIKE CONCAT('%', #{keyword}, '%')
-                )
-            </if>
             <if test="enabled != null">
                 AND a.enabled = #{enabled}
             </if>
@@ -92,17 +69,23 @@
         SELECT
             <include refid="SelectColumns"/>
         FROM agent a
-        LEFT JOIN llm_model m ON m.id = a.model_id
-        LEFT JOIN llm_provider p ON p.id = m.provider_id
         WHERE a.id = #{id}
+    </select>
+
+    <select id="findByIds" resultMap="AgentResultMap">
+        SELECT
+            <include refid="SelectColumns"/>
+        FROM agent a
+        WHERE a.id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
     </select>
 
     <select id="findByName" resultMap="AgentResultMap">
         SELECT
             <include refid="SelectColumns"/>
         FROM agent a
-        LEFT JOIN llm_model m ON m.id = a.model_id
-        LEFT JOIN llm_provider p ON p.id = m.provider_id
         WHERE LOWER(a.name) = LOWER(#{name})
     </select>
 
@@ -112,7 +95,7 @@
         WHERE model_id = #{modelId}
     </select>
 
-    <insert id="insert" parameterType="com.agentfoundry.persistence.entity.AgentEntity"
+    <insert id="insert" parameterType="com.agentfoundry.agent.AgentEntity"
             useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO agent (
             name,
@@ -147,7 +130,7 @@
         )
     </insert>
 
-    <update id="update" parameterType="com.agentfoundry.persistence.entity.AgentEntity">
+    <update id="update" parameterType="com.agentfoundry.agent.AgentEntity">
         UPDATE agent
         SET
             name = #{name},
@@ -176,14 +159,27 @@
         WHERE id = #{id}
     </update>
 
-    <select id="lockKnowledgeBases" resultType="long">
-        SELECT id FROM knowledge_base WHERE id IN
-        <foreach collection="ids" item="base" open="(" separator="," close=")">#{base}</foreach>
-        AND (enabled OR EXISTS (
-            SELECT 1 FROM agent_knowledge_binding b
-            WHERE b.agent_id = #{id} AND b.knowledge_base_id = knowledge_base.id
-        ))
-        ORDER BY id FOR UPDATE
+    <select id="findBoundKnowledgeBaseIds" resultType="long">
+        SELECT knowledge_base_id FROM agent_knowledge_binding WHERE agent_id = #{agentId}
+    </select>
+
+    <select id="findActiveBoundKnowledgeBaseIds" resultType="long">
+        SELECT k.knowledge_base_id
+        FROM agent_knowledge_binding k
+        JOIN agent a ON a.id = k.agent_id
+        WHERE k.agent_id = #{agentId} AND a.enabled AND k.knowledge_base_id IN
+        <foreach collection="baseIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+
+    <select id="findKnowledgeBindings" resultType="com.agentfoundry.agent.AgentMapper$KnowledgeBinding">
+        SELECT k.knowledge_base_id AS base_id, COALESCE(a.name, '已失效 Agent') AS agent_name
+        FROM agent_knowledge_binding k
+        LEFT JOIN agent a ON k.agent_id = a.id
+        <if test="baseIds != null and !baseIds.isEmpty()">
+            WHERE k.knowledge_base_id IN
+            <foreach collection="baseIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </if>
+        ORDER BY k.id
     </select>
 
     <delete id="deleteKnowledgeBindings">

@@ -1,7 +1,7 @@
 package com.agentfoundry.channel;
 
+import com.agentfoundry.agent.AgentEnabled;
 import com.agentfoundry.common.crypto.CryptoService;
-import com.agentfoundry.persistence.mapper.ChannelMapper;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,6 +50,18 @@ public class ChannelLifecycleManager {
         channels.failInterruptedMessages();
         for (var channel : channels.findEnabled()) {
             changed(new ChannelChanged(channel.getId(), false));
+        }
+    }
+
+    @TransactionalEventListener
+    public synchronized void onAgentEnabled(AgentEnabled event) {
+        if (stopping) {
+            return;
+        }
+        for (var channel : channels.findByAgentId(event.agentId())) {
+            if (Boolean.TRUE.equals(channel.getEnabled())) {
+                changed(new ChannelChanged(channel.getId(), false));
+            }
         }
     }
 

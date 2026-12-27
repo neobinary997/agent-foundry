@@ -2,9 +2,9 @@
 <!DOCTYPE mapper
         PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.agentfoundry.persistence.mapper.AgentRunMapper">
+<mapper namespace="com.agentfoundry.session.AgentRunMapper">
 
-    <resultMap id="AgentRunResultMap" type="com.agentfoundry.persistence.entity.AgentRunEntity">
+    <resultMap id="AgentRunResultMap" type="com.agentfoundry.session.AgentRunEntity">
         <id property="id" column="id"/>
         <result property="sessionId" column="session_id"/>
         <result property="agentId" column="agent_id"/>
@@ -22,9 +22,6 @@
         <result property="finishedAt" column="finished_at"/>
         <result property="durationMs" column="duration_ms"/>
         <result property="createdAt" column="created_at"/>
-        <result property="agentName" column="agent_name"/>
-        <result property="modelCode" column="model_code"/>
-        <result property="modelDisplayName" column="model_display_name"/>
         <result property="sessionKey" column="session_key"/>
         <result property="sessionSourceType" column="session_source_type"/>
         <result property="triggerContent" column="trigger_content"/>
@@ -48,9 +45,6 @@
         r.finished_at,
         r.duration_ms,
         r.created_at,
-        a.name AS agent_name,
-        m.model_code AS model_code,
-        m.display_name AS model_display_name,
         s.session_key AS session_key,
         <include refid="SourceType"/> AS session_source_type,
         tm.content AS trigger_content
@@ -71,7 +65,15 @@
             (r.channel_id IS NOT NULL AND r.owner_user_id IS NULL
                 AND s.source_type = 'CHANNEL' AND s.channel_id = r.channel_id
                 AND s.agent_id = r.agent_id AND s.owner_user_id IS NULL
-                AND EXISTS (SELECT 1 FROM channel c WHERE c.id = r.channel_id))
+                <choose>
+                    <when test="existingChannelIds != null and !existingChannelIds.isEmpty()">
+                        AND r.channel_id IN
+                        <foreach collection="existingChannelIds" item="cid" open="(" separator="," close=")">#{cid}</foreach>
+                    </when>
+                    <otherwise>
+                        AND 1 = 0
+                    </otherwise>
+                </choose>)
         )
     </sql>
 
@@ -97,8 +99,6 @@
         SELECT
             <include refid="SelectColumns"/>
         FROM agent_run r
-        LEFT JOIN agent a ON a.id = r.agent_id
-        LEFT JOIN llm_model m ON m.id = r.model_id
         LEFT JOIN chat_session s ON s.id = r.session_id
         LEFT JOIN chat_message tm ON tm.id = r.trigger_msg_id
             AND tm.run_id = r.id AND tm.session_id = r.session_id
@@ -118,15 +118,21 @@
         SELECT
             <include refid="SelectColumns"/>
         FROM agent_run r
-        LEFT JOIN agent a ON a.id = r.agent_id
-        LEFT JOIN llm_model m ON m.id = r.model_id
         LEFT JOIN chat_session s ON s.id = r.session_id
         LEFT JOIN chat_message tm ON tm.id = r.trigger_msg_id
             AND tm.run_id = r.id AND tm.session_id = r.session_id
         WHERE r.id = #{id} AND <include refid="VisibleWhere"/>
     </select>
 
-    <insert id="insert" parameterType="com.agentfoundry.persistence.entity.AgentRunEntity"
+    <select id="findSessionKeysByRunIds" resultType="com.agentfoundry.session.AgentRunMapper$RunSessionKey">
+        SELECT r.id AS run_id, s.session_key AS session_key
+        FROM agent_run r
+        JOIN chat_session s ON s.id = r.session_id
+        WHERE r.id IN
+        <foreach collection="runIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+
+    <insert id="insert" parameterType="com.agentfoundry.session.AgentRunEntity"
             useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO agent_run (
             session_id,

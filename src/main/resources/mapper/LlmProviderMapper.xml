@@ -2,9 +2,9 @@
 <!DOCTYPE mapper
         PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.agentfoundry.persistence.mapper.LlmProviderMapper">
+<mapper namespace="com.agentfoundry.llm.LlmProviderMapper">
 
-    <resultMap id="LlmProviderResultMap" type="com.agentfoundry.persistence.entity.LlmProviderEntity">
+    <resultMap id="LlmProviderResultMap" type="com.agentfoundry.llm.LlmProviderEntity">
         <id property="id" column="id"/>
         <result property="name" column="name"/>
         <result property="protocol" column="protocol"/>
@@ -79,7 +79,7 @@
         WHERE LOWER(p.name) = LOWER(#{name})
     </select>
 
-    <insert id="insert" parameterType="com.agentfoundry.persistence.entity.LlmProviderEntity"
+    <insert id="insert" parameterType="com.agentfoundry.llm.LlmProviderEntity"
             useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO llm_provider (
             name,
@@ -104,7 +104,7 @@
         )
     </insert>
 
-    <update id="update" parameterType="com.agentfoundry.persistence.entity.LlmProviderEntity">
+    <update id="update" parameterType="com.agentfoundry.llm.LlmProviderEntity">
         UPDATE llm_provider
         SET
             name = #{name},

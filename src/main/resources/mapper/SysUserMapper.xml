@@ -2,9 +2,9 @@
 <!DOCTYPE mapper
         PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.agentfoundry.persistence.mapper.SysUserMapper">
+<mapper namespace="com.agentfoundry.auth.SysUserMapper">
 
-    <resultMap id="SysUserResultMap" type="com.agentfoundry.persistence.entity.SysUserEntity">
+    <resultMap id="SysUserResultMap" type="com.agentfoundry.auth.SysUserEntity">
         <id property="id" column="id"/>
         <result property="username" column="username"/>
         <result property="displayName" column="display_name"/>
@@ -93,7 +93,7 @@
         UPDATE sys_user SET enabled = #{enabled} WHERE id = #{id}
     </update>
 
-    <insert id="insert" parameterType="com.agentfoundry.persistence.entity.SysUserEntity"
+    <insert id="insert" parameterType="com.agentfoundry.auth.SysUserEntity"
             useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO sys_user (username, display_name, password_hash, role, enabled, must_change_password)
         VALUES (#{username}, #{displayName}, #{passwordHash}, #{role}, #{enabled}, #{mustChangePassword})

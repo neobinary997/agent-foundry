@@ -1,13 +1,11 @@
 package com.agentfoundry.channel;
 
+import com.agentfoundry.agent.AgentDirectory;
+import com.agentfoundry.agent.AgentSummary;
 import com.agentfoundry.common.concurrent.InMemoryKeyedSerialExecutor;
 import com.agentfoundry.common.concurrent.KeyedSerialExecutor;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
-import com.agentfoundry.persistence.entity.ChannelEntity;
-import com.agentfoundry.persistence.entity.ChannelInboxEntity;
-import com.agentfoundry.persistence.mapper.ChannelInboxMapper;
-import com.agentfoundry.persistence.mapper.ChannelMapper;
 import com.agentfoundry.session.ChatType;
 import com.agentfoundry.session.DispatchHandle;
 import com.agentfoundry.session.DispatchOutcome;
@@ -30,6 +28,7 @@ public class ChannelInboxService {
     private static final Logger log = LoggerFactory.getLogger(ChannelInboxService.class);
     private final ChannelInboxMapper inbox;
     private final ChannelMapper channels;
+    private final AgentDirectory agents;
     private final ChannelConnections connections;
     private final MessageDispatcher dispatcher;
     private final KeyedSerialExecutor noticeExecutor;
@@ -39,12 +38,13 @@ public class ChannelInboxService {
     private final Object[] locks = new Object[64];
 
     @Autowired
-    public ChannelInboxService(ChannelInboxMapper inbox, ChannelMapper channels,
+    public ChannelInboxService(ChannelInboxMapper inbox, ChannelMapper channels, AgentDirectory agents,
                                ChannelConnections connections, MessageDispatcher dispatcher,
                                @Value("${channel.receive-only:false}") boolean receiveOnly) {
         this(
                 inbox,
                 channels,
+                agents,
                 connections,
                 dispatcher,
                 new InMemoryKeyedSerialExecutor("channel-notice"),
@@ -54,20 +54,21 @@ public class ChannelInboxService {
         );
     }
 
-    ChannelInboxService(ChannelInboxMapper inbox, ChannelMapper channels,
+    ChannelInboxService(ChannelInboxMapper inbox, ChannelMapper channels, AgentDirectory agents,
                         ChannelConnections connections, MessageDispatcher dispatcher,
                         KeyedSerialExecutor noticeExecutor, KeyedSerialExecutor replyExecutor,
                         boolean receiveOnly) {
-        this(inbox, channels, connections, dispatcher, noticeExecutor, replyExecutor, false, receiveOnly);
+        this(inbox, channels, agents, connections, dispatcher, noticeExecutor, replyExecutor, false, receiveOnly);
     }
 
-    private ChannelInboxService(ChannelInboxMapper inbox, ChannelMapper channels,
+    private ChannelInboxService(ChannelInboxMapper inbox, ChannelMapper channels, AgentDirectory agents,
                                 ChannelConnections connections, MessageDispatcher dispatcher,
                                 KeyedSerialExecutor noticeExecutor, KeyedSerialExecutor replyExecutor,
                                 boolean ownsExecutors, boolean receiveOnly) {
         this.receiveOnly = receiveOnly;
         this.inbox = inbox;
         this.channels = channels;
+        this.agents = agents;
         this.connections = connections;
         this.dispatcher = dispatcher;
         this.noticeExecutor = noticeExecutor;
@@ -106,7 +107,7 @@ public class ChannelInboxService {
             }
             String key = channelId + ":" + message.chatType().name() + ":"
                     + (message.chatType() == ChannelChatType.DM ? message.senderId() : message.chatId());
-            boolean ready = channel.getAgentId() != null && Boolean.TRUE.equals(channel.getAgentEnabled());
+            boolean ready = isAgentEnabled(channel.getAgentId());
             boolean unsupported = message.content() == null || message.content().isBlank();
             inbox.expire(channelId);
             boolean full = !receiveOnly && !ready && inbox.countPendingSession(key) >= 10;
@@ -193,8 +194,8 @@ public class ChannelInboxService {
             ChannelEntity channel = requireChannel(channelId);
             inbox.expire(channelId);
             ChannelConnection connection = connections.connected(channelId);
-            if (!Boolean.TRUE.equals(channel.getEnabled()) || channel.getAgentId() == null
-                    || !Boolean.TRUE.equals(channel.getAgentEnabled()) || connection == null) {
+            if (!Boolean.TRUE.equals(channel.getEnabled()) || !isAgentEnabled(channel.getAgentId())
+                    || connection == null) {
                 return 0;
             }
             int count = 0;
@@ -213,6 +214,13 @@ public class ChannelInboxService {
             inbox.expire(channelId);
             return inbox.ignorePending(channelId);
         }
+    }
+
+    private boolean isAgentEnabled(Long agentId) {
+        if (agentId == null) {
+            return false;
+        }
+        return agents.findSummary(agentId).map(AgentSummary::enabled).orElse(false);
     }
 
     @Scheduled(fixedDelay = 60000)

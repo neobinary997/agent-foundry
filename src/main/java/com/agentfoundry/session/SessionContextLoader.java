@@ -2,8 +2,6 @@ package com.agentfoundry.session;
 
 import com.agentfoundry.gateway.LlmMessage;
 import com.agentfoundry.gateway.ToolCall;
-import com.agentfoundry.persistence.entity.ChatMessageEntity;
-import com.agentfoundry.persistence.mapper.ChatMessageMapper;
 import com.agentfoundry.runtime.RunTools;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

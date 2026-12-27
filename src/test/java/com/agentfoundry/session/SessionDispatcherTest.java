@@ -1,8 +1,10 @@
 package com.agentfoundry.session;
 
+import com.agentfoundry.agent.AgentDirectory;
+import com.agentfoundry.agent.AgentRuntimeSpec;
 import com.agentfoundry.common.concurrent.InMemoryKeyedSerialExecutor;
-import com.agentfoundry.common.crypto.CryptoService;
 import com.agentfoundry.common.exception.BizException;
+import com.agentfoundry.common.exception.ErrorCode;
 import com.agentfoundry.gateway.LlmClient;
 import com.agentfoundry.gateway.LlmClientRegistry;
 import com.agentfoundry.gateway.LlmMessage;
@@ -10,21 +12,11 @@ import com.agentfoundry.gateway.LlmProtocol;
 import com.agentfoundry.gateway.LlmRequest;
 import com.agentfoundry.gateway.LlmResponse;
 import com.agentfoundry.gateway.ToolCall;
-import com.agentfoundry.knowledge.retrieval.KnowledgeHit;
-import com.agentfoundry.knowledge.retrieval.KnowledgeRetrievalService;
+import com.agentfoundry.knowledge.KnowledgeHit;
+import com.agentfoundry.knowledge.KnowledgeRetrievalService;
+import com.agentfoundry.llm.LlmModelDirectory;
+import com.agentfoundry.llm.ResolvedChatModel;
 import com.agentfoundry.mcp.McpToolRouter;
-import com.agentfoundry.persistence.entity.AgentEntity;
-import com.agentfoundry.persistence.entity.AgentRunEntity;
-import com.agentfoundry.persistence.entity.ChatMessageEntity;
-import com.agentfoundry.persistence.entity.ChatSessionEntity;
-import com.agentfoundry.persistence.entity.LlmModelEntity;
-import com.agentfoundry.persistence.entity.LlmProviderEntity;
-import com.agentfoundry.persistence.mapper.AgentMapper;
-import com.agentfoundry.persistence.mapper.AgentRunMapper;
-import com.agentfoundry.persistence.mapper.ChatMessageMapper;
-import com.agentfoundry.persistence.mapper.ChatSessionMapper;
-import com.agentfoundry.persistence.mapper.LlmModelMapper;
-import com.agentfoundry.persistence.mapper.LlmProviderMapper;
 import com.agentfoundry.runtime.AgentEvent;
 import com.agentfoundry.runtime.AgentEventListener;
 import com.agentfoundry.runtime.AgentExecutionContext;
@@ -47,8 +39,10 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -65,33 +59,38 @@ import static org.mockito.Mockito.when;
 
 class SessionDispatcherTest {
     private final InMemoryKeyedSerialExecutor queue = new InMemoryKeyedSerialExecutor();
-    private final AgentMapper agents = mock(AgentMapper.class);
+    private final AgentDirectory agents = mock(AgentDirectory.class);
     private final ChatSessionMapper sessions = mock(ChatSessionMapper.class);
     private final ChatMessageMapper messages = mock(ChatMessageMapper.class);
     private final AgentRunMapper runs = mock(AgentRunMapper.class);
     private final McpToolRouter tools = mock(McpToolRouter.class);
     private final AgentExecutor executor = mock(AgentExecutor.class);
     private final ChatSessionEntity session = new ChatSessionEntity();
-    private final AgentEntity agent = new AgentEntity();
-    private final LlmModelEntity model = new LlmModelEntity();
-    private final LlmProviderEntity provider = new LlmProviderEntity();
+    private AgentRuntimeSpec agentSpec;
+    private final AtomicBoolean modelSupportsTools = new AtomicBoolean(true);
+    private final LlmModelDirectory models = mock(LlmModelDirectory.class);
     private DefaultSessionDispatcher dispatcher;
 
     @BeforeEach
     void setUp() {
-        LlmModelMapper models = mock(LlmModelMapper.class);
-        LlmProviderMapper providers = mock(LlmProviderMapper.class);
-        agent.setId(1L);
-        agent.setRuntimeType("NATIVE");
-        agent.setEnabled(true);
-        agent.setModelId(2L);
-        model.setId(2L);
-        model.setEnabled(true);
-        model.setProviderId(3L);
-        provider.setEnabled(true);
-        when(agents.findById(1L)).thenReturn(agent);
-        when(models.findById(2L)).thenReturn(model);
-        when(providers.findById(3L)).thenReturn(provider);
+        modelSupportsTools.set(true);
+        agentSpec = spec(1L, "请依据制度作答", List.of(), "AUTO", 5);
+        when(agents.findRuntimeSpec(1L)).thenAnswer(call -> java.util.Optional.of(agentSpec));
+        when(models.checkChatModelReady(eq(2L), any(Boolean.class))).thenAnswer(call -> {
+            boolean requireTools = call.getArgument(1);
+            if (requireTools && !modelSupportsTools.get()) {
+                return "知识库工具检索需要支持工具调用的对话模型";
+            }
+            return null;
+        });
+        when(models.resolveEnabledChatModel(eq(2L), any(Boolean.class))).thenAnswer(call -> {
+            boolean requireTools = call.getArgument(1);
+            if (requireTools && !modelSupportsTools.get()) {
+                throw new BizException(ErrorCode.CONFIGURATION_ERROR, "知识库工具检索需要支持工具调用的对话模型");
+            }
+            return new ResolvedChatModel(2L, 3L, LlmProtocol.OPENAI, "https://example.invalid", "sk", Map.of(),
+                    "gpt", null, 30, modelSupportsTools.get());
+        });
         session.setId(4L);
         session.setSessionKey("PLAYGROUND:1:sample");
         session.setAgentId(1L);
@@ -104,7 +103,12 @@ class SessionDispatcherTest {
         });
         when(executor.runtimeType()).thenReturn(AgentRuntimeType.NATIVE);
         dispatcher = new DefaultSessionDispatcher(queue, new SessionContextLoader(messages, new ObjectMapper()),
-                new AgentExecutorRegistry(List.of(executor)), tools, agents, models, providers, sessions, messages, runs);
+                new AgentExecutorRegistry(List.of(executor)), tools, agents, models, sessions, messages, runs);
+    }
+
+    private static AgentRuntimeSpec spec(long id, String prompt, List<Long> kbIds, String kbMode, int topK) {
+        return new AgentRuntimeSpec(id, "Agent-" + id, "NATIVE", 2L, prompt, null, null,
+                10, 180, 8000, 20, true, kbIds, kbMode, topK, 0.3, 6000, List.of());
     }
 
     @AfterEach
@@ -127,12 +131,8 @@ class SessionDispatcherTest {
             call.<ChatSessionEntity>getArgument(0).setId(6L);
             return 1;
         });
-        agent.setSystemPrompt("请依据制度作答");
-        agent.setKnowledgeBaseIds(new Long[]{9L});
-        agent.setKnowledgeMode("TOOL");
-        agent.setKnowledgeTopK(2);
-        model.setSupportTools(true);
-        provider.setProtocol("OPENAI");
+        agentSpec = spec(1L, "请依据制度作答", List.of(9L), "TOOL", 2);
+        modelSupportsTools.set(true);
         var client = mock(LlmClient.class);
         when(client.protocol()).thenReturn(LlmProtocol.OPENAI);
         var search = new ToolCall("lookup", "knowledge_search", "{\"query\":\"差旅住宿标准\"}");
@@ -144,7 +144,7 @@ class SessionDispatcherTest {
                 .thenReturn(List.of(new KnowledgeHit(9, "制度", 8, "差旅", 7, 0, "第三章", "每晚 500 元", 0.9)));
         var json = new ObjectMapper();
         var nativeExecutor = new NativeAgentExecutor(new LlmClientRegistry(List.of(client)), tools,
-                mock(CryptoService.class), messages, runs, json, new KnowledgeContext(retrieval, runs, json));
+                json, new KnowledgeContext(retrieval, json));
         try {
             when(executor.execute(any(), any(), any())).thenAnswer(call -> nativeExecutor.execute(
                     call.getArgument(0), call.getArgument(1), call.getArgument(2)));
@@ -173,19 +173,18 @@ class SessionDispatcherTest {
 
     @Test
     void knowledgeToolRequiresSupportedModelAtAdmissionAndDequeue() throws Exception {
-        agent.setKnowledgeBaseIds(new Long[]{9L});
-        agent.setKnowledgeMode("TOOL");
-        model.setSupportTools(false);
+        agentSpec = spec(1L, "请依据制度作答", List.of(9L), "TOOL", 5);
+        modelSupportsTools.set(false);
         assertThatThrownBy(() -> dispatcher.dispatch(message(session.getSessionKey()), null, null))
                 .isInstanceOf(BizException.class).hasMessageContaining("工具调用");
         verifyNoInteractions(runs);
 
-        model.setSupportTools(true);
+        modelSupportsTools.set(true);
         var release = new CompletableFuture<Void>();
         queue.submit(session.getSessionKey(), release::join);
         List<AgentEvent> events = new ArrayList<>();
         var handle = dispatcher.dispatch(message(session.getSessionKey()), events::add, null);
-        model.setSupportTools(false);
+        modelSupportsTools.set(false);
         release.complete(null);
         var outcome = handle.completion().toCompletableFuture().get(3, TimeUnit.SECONDS);
         assertThat(outcome.succeeded()).isFalse();
@@ -210,7 +209,7 @@ class SessionDispatcherTest {
             conflicting.setAgentId(1L);
             conflicting.setOwnerUserId(8L);
             conflicting.setSessionSourceType("PLAYGROUND");
-            when(runs.findVisibleById(5L, 8L)).thenReturn(conflicting);
+            when(runs.findVisibleById(5L, 8L, List.of())).thenReturn(conflicting);
             assertThatThrownBy(() -> dispatcher.cancelPlaygroundRun(5L, 8L)).isInstanceOf(BizException.class);
         } finally {
             handle.cancel();
@@ -225,7 +224,7 @@ class SessionDispatcherTest {
 
     @Test
     void unexpectedSetupFailureFinishesRunAndClosesStreamWithoutExposingDetails() throws Exception {
-        when(tools.buildRegistryForAgent(1L)).thenThrow(new IllegalStateException("internal detail"));
+        when(tools.buildRegistry(any())).thenThrow(new IllegalStateException("internal detail"));
         List<AgentEvent> events = new ArrayList<>();
         var handle = dispatcher.dispatch(message(session.getSessionKey()), events::add, null);
         var outcome = handle.completion().toCompletableFuture().get(3, TimeUnit.SECONDS);
@@ -266,12 +265,8 @@ class SessionDispatcherTest {
 
     @Test
     void groupRebindingKeepsToolResultsAndMessagesWithTheOriginalAgent() throws Exception {
-        AgentEntity other = new AgentEntity();
-        other.setId(2L);
-        other.setRuntimeType("NATIVE");
-        other.setEnabled(true);
-        other.setModelId(2L);
-        when(agents.findById(2L)).thenReturn(other);
+        AgentRuntimeSpec other = spec(2L, "sys", List.of(), "AUTO", 5);
+        when(agents.findRuntimeSpec(2L)).thenReturn(java.util.Optional.of(other));
         var stored = new HashMap<String, ChatSessionEntity>();
         when(sessions.findBySessionKey(any())).thenAnswer(call -> stored.get(call.getArgument(0)));
         when(sessions.insert(any())).thenAnswer(call -> {

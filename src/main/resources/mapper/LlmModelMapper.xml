@@ -2,9 +2,9 @@
 <!DOCTYPE mapper
         PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.agentfoundry.persistence.mapper.LlmModelMapper">
+<mapper namespace="com.agentfoundry.llm.LlmModelMapper">
 
-    <resultMap id="LlmModelResultMap" type="com.agentfoundry.persistence.entity.LlmModelEntity">
+    <resultMap id="LlmModelResultMap" type="com.agentfoundry.llm.LlmModelEntity">
         <id property="id" column="id"/>
         <result property="providerId" column="provider_id"/>
         <result property="modelCode" column="model_code"/>
@@ -76,6 +76,17 @@
         WHERE m.id = #{id}
     </select>
 
+    <select id="findByIds" resultMap="LlmModelResultMap">
+        SELECT
+            <include refid="SelectColumns"/>
+        FROM llm_model m
+        LEFT JOIN llm_provider p ON p.id = m.provider_id
+        WHERE m.id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
     <select id="findByIdForUpdate" resultMap="LlmModelResultMap">
         SELECT <include refid="SelectColumns"/>
         FROM llm_model m
@@ -99,18 +110,13 @@
         WHERE provider_id = #{providerId}
     </select>
 
-    <select id="countKnowledgeReferences" resultType="long">
-        SELECT COUNT(*) FROM knowledge_base
-        WHERE embedding_model_id = #{id} OR pending_model_id = #{id}
-    </select>
-
     <select id="lockEmbeddingIdsByProvider" resultType="long">
         SELECT id FROM llm_model
         WHERE provider_id = #{providerId} AND model_type = 'EMBEDDING'
         ORDER BY id FOR UPDATE
     </select>
 
-    <insert id="insert" parameterType="com.agentfoundry.persistence.entity.LlmModelEntity"
+    <insert id="insert" parameterType="com.agentfoundry.llm.LlmModelEntity"
             useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO llm_model (
             provider_id,
@@ -137,7 +143,7 @@
         )
     </insert>
 
-    <update id="update" parameterType="com.agentfoundry.persistence.entity.LlmModelEntity">
+    <update id="update" parameterType="com.agentfoundry.llm.LlmModelEntity">
         UPDATE llm_model
         SET
             provider_id = #{providerId},

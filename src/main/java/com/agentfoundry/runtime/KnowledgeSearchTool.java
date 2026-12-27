@@ -3,10 +3,9 @@ package com.agentfoundry.runtime;
 import com.agentfoundry.common.concurrent.CancellationToken;
 import com.agentfoundry.gateway.ToolCall;
 import com.agentfoundry.gateway.ToolDefinition;
-import com.agentfoundry.knowledge.retrieval.KnowledgeHit;
-import com.agentfoundry.knowledge.retrieval.KnowledgeRetrievalService;
+import com.agentfoundry.knowledge.KnowledgeHit;
+import com.agentfoundry.knowledge.KnowledgeRetrievalService;
 import com.agentfoundry.mcp.ToolExecutionResult;
-import com.agentfoundry.persistence.entity.AgentEntity;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
@@ -35,7 +34,7 @@ final class KnowledgeSearchTool {
     private record Reference(int id, String document, String location, String content) {}
 
     private static final int MAX_ATTEMPTS = 3;
-    private final AgentEntity agent;
+    private final AgentRunSpec agent;
     private final List<Long> baseIds;
     private final KnowledgeRetrievalService retrieval;
     private final ObjectMapper json;
@@ -44,14 +43,14 @@ final class KnowledgeSearchTool {
     private int attempts;
     private int remaining;
 
-    KnowledgeSearchTool(AgentEntity agent, KnowledgeRetrievalService retrieval, ObjectMapper json) {
+    KnowledgeSearchTool(AgentRunSpec agent, KnowledgeRetrievalService retrieval, ObjectMapper json) {
         this(agent, retrieval, json, Duration.ofSeconds(15));
     }
 
-    KnowledgeSearchTool(AgentEntity agent, KnowledgeRetrievalService retrieval, ObjectMapper json, Duration timeout) {
+    KnowledgeSearchTool(AgentRunSpec agent, KnowledgeRetrievalService retrieval, ObjectMapper json, Duration timeout) {
         this.agent = agent;
-        this.baseIds = List.of(agent.getKnowledgeBaseIds());
-        this.remaining = agent.getKnowledgeMaxChars();
+        this.baseIds = agent.knowledgeBaseIds();
+        this.remaining = agent.knowledgeMaxChars();
         this.retrieval = retrieval;
         this.json = json;
         this.timeout = timeout;
@@ -99,8 +98,8 @@ final class KnowledgeSearchTool {
     private List<KnowledgeHit> search(String query, CancellationToken parent)
             throws InterruptedException, ExecutionException, TimeoutException {
         var child = new CancellationToken();
-        var task = new FutureTask<>(() -> retrieval.searchForAgent(agent.getId(), baseIds, query,
-                agent.getKnowledgeTopK(), agent.getKnowledgeMinScore(), child));
+        var task = new FutureTask<>(() -> retrieval.searchForAgent(agent.agentId(), baseIds, query,
+                agent.knowledgeTopK(), agent.knowledgeMinScore(), child));
         Runnable cancel = () -> {
             child.cancel();
             task.cancel(true);

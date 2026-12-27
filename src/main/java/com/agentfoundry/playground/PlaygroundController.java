@@ -1,6 +1,6 @@
 package com.agentfoundry.playground;
 
-import com.agentfoundry.admin.dto.ChatMessageView;
+import com.agentfoundry.session.ChatMessageView;
 import com.agentfoundry.auth.CurrentUser;
 import com.agentfoundry.common.api.ApiResponse;
 import jakarta.validation.Valid;

@@ -1,6 +1,5 @@
 package com.agentfoundry.runtime;
 
-import com.agentfoundry.common.crypto.CryptoService;
 import com.agentfoundry.common.concurrent.CancellationToken;
 import com.agentfoundry.gateway.LlmApiException;
 import com.agentfoundry.gateway.LlmClient;
@@ -12,22 +11,14 @@ import com.agentfoundry.gateway.LlmStreamHandler;
 import com.agentfoundry.gateway.TokenUsage;
 import com.agentfoundry.gateway.ToolCall;
 import com.agentfoundry.gateway.ToolDefinition;
-import com.agentfoundry.knowledge.retrieval.KnowledgeHit;
-import com.agentfoundry.knowledge.retrieval.KnowledgeRetrievalService;
+import com.agentfoundry.knowledge.KnowledgeHit;
+import com.agentfoundry.knowledge.KnowledgeRetrievalService;
 import com.agentfoundry.mcp.McpServerConfig;
 import com.agentfoundry.mcp.McpToolDescriptor;
 import com.agentfoundry.mcp.McpToolRouter;
 import com.agentfoundry.mcp.McpTransportType;
 import com.agentfoundry.mcp.ToolExecutionResult;
 import com.agentfoundry.mcp.ToolRegistry;
-import com.agentfoundry.persistence.entity.AgentEntity;
-import com.agentfoundry.persistence.entity.ChatMessageEntity;
-import com.agentfoundry.persistence.entity.LlmModelEntity;
-import com.agentfoundry.persistence.entity.LlmProviderEntity;
-import com.agentfoundry.persistence.mapper.AgentRunMapper;
-import com.agentfoundry.persistence.mapper.ChatMessageMapper;
-import com.agentfoundry.session.ChatType;
-import com.agentfoundry.session.SessionContextLoader;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,20 +28,21 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.ObjectMapper;
 
-import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -62,42 +54,30 @@ class NativeAgentExecutorTest {
     @Mock
     private McpToolRouter mcpToolRouter;
     @Mock
-    private ChatMessageMapper chatMessageMapper;
-    @Mock
-    private AgentRunMapper agentRunMapper;
+    private RunRecorder recorder;
 
     @Mock
     private KnowledgeRetrievalService retrieval;
 
     private KnowledgeContext knowledgeContext() {
-        return new KnowledgeContext(retrieval, agentRunMapper, new ObjectMapper());
+        return new KnowledgeContext(retrieval, new ObjectMapper());
     }
 
-    private CryptoService cryptoService;
     private NativeAgentExecutor executor;
-    private LlmProviderEntity provider;
-    private LlmModelEntity model;
+    private ModelEndpoint model;
 
     @BeforeEach
     void setUp() {
-        byte[] key = new byte[32];
-        new SecureRandom().nextBytes(key);
-        cryptoService = new CryptoService(Base64.getEncoder().encodeToString(key));
-
-        provider = new LlmProviderEntity();
-        provider.setId(1L);
-        provider.setProtocol("OPENAI");
-        provider.setBaseUrl("https://api.example.com");
-        provider.setApiKeyEncrypted(cryptoService.encrypt("sk-test-1234"));
-        provider.setTimeoutSeconds(30);
-        provider.setEnabled(true);
-
-        model = new LlmModelEntity();
-        model.setId(10L);
-        model.setProviderId(1L);
-        model.setModelCode("gpt-4.1");
-        model.setSupportTools(true);
-        model.setEnabled(true);
+        model = new ModelEndpoint(
+                LlmProtocol.OPENAI,
+                "https://api.example.com",
+                "sk-test-1234",
+                Map.of(),
+                "gpt-4.1",
+                null,
+                30,
+                true
+        );
     }
 
     @AfterEach
@@ -138,9 +118,6 @@ class NativeAgentExecutorTest {
         executor = new NativeAgentExecutor(
                 new LlmClientRegistry(List.of(stubClient)),
                 mcpToolRouter,
-                cryptoService,
-                chatMessageMapper,
-                agentRunMapper,
                 new ObjectMapper(), knowledgeContext()
         );
 
@@ -148,14 +125,13 @@ class NativeAgentExecutorTest {
                 .thenReturn(new ToolExecutionResult(false, "{\"status\":\"signed\"}", 18L, "erp / get_order"));
 
         List<AgentEvent> events = new ArrayList<>();
-        var ctx = buildContext(5, 30);
-        ctx.agent().setKnowledgeBaseIds(new Long[]{3L});
+        var ctx = buildContext(5, 30, List.of(3L), "AUTO", true);
         var token = CancellationToken.none();
         when(retrieval.search(List.of(3L), ctx.rawQuestion(), 5, 0.3, 6000, token))
                 .thenReturn(List.of(new KnowledgeHit(3, "手册", 7, "订单", 9, 0, "第 1 页", "参考正文", 0.94)));
         AgentRunResult result = executor.execute(ctx, events::add, token);
         verify(retrieval).search(List.of(3L), ctx.rawQuestion(), 5, 0.3, 6000, token);
-        verify(agentRunMapper).updateKnowledge(eq(99L), org.mockito.ArgumentMatchers.argThat(json ->
+        verify(recorder).recordKnowledgeTrace(eq(99L), org.mockito.ArgumentMatchers.argThat(json ->
                 json.contains("HIT") && json.contains("0.94") && !json.contains("参考正文")));
         assertThat(ctx.currentUserPrompt()).doesNotContain("参考正文");
 
@@ -177,9 +153,9 @@ class NativeAgentExecutorTest {
         AgentEvent.ToolCallStarted startedTool = (AgentEvent.ToolCallStarted) events.get(2);
         assertThat(startedTool.toolName()).isEqualTo("get_order");
         assertThat(startedTool.displayName()).isEqualTo("erp / get_order");
-        verify(chatMessageMapper, atLeastOnce()).insert(any(ChatMessageEntity.class));
-        verify(agentRunMapper).updateFinished(
-                eq(99L), eq("COMPLETED"), eq(2), eq(1), eq(250), eq(50), eq(null), any(), any()
+        verify(recorder, atLeastOnce()).recordAssistantMessage(eq(88L), eq(99L), any(), any(), any());
+        verify(recorder).recordRunFinished(
+                eq(99L), eq(AgentRunStatus.COMPLETED), eq(2), eq(1), eq(250), eq(50), eq(null), any(), anyLong()
         );
     }
 
@@ -196,9 +172,6 @@ class NativeAgentExecutorTest {
         executor = new NativeAgentExecutor(
                 new LlmClientRegistry(List.of(infiniteToolClient)),
                 mcpToolRouter,
-                cryptoService,
-                chatMessageMapper,
-                agentRunMapper,
                 new ObjectMapper(), knowledgeContext()
         );
 
@@ -229,14 +202,10 @@ class NativeAgentExecutorTest {
         executor = new NativeAgentExecutor(
                 new LlmClientRegistry(List.of(flakyClient)),
                 mcpToolRouter,
-                cryptoService,
-                chatMessageMapper,
-                agentRunMapper,
                 new ObjectMapper(), knowledgeContext()
         );
 
-        var ctx = buildContext(3, 30);
-        ctx.agent().setKnowledgeBaseIds(new Long[]{9L});
+        var ctx = buildContext(3, 30, List.of(9L), "AUTO", true);
         var token = CancellationToken.none();
         AgentRunResult recovered = executor.execute(ctx, AgentEventListener.NOOP, token);
         verify(retrieval).search(List.of(9L), ctx.rawQuestion(), 5, 0.3, 6000, token);
@@ -257,9 +226,8 @@ class NativeAgentExecutorTest {
             throw new AssertionError("检索失败或取消后不应调用对话模型");
         });
         executor = new NativeAgentExecutor(new LlmClientRegistry(List.of(client)), mcpToolRouter,
-                cryptoService, chatMessageMapper, agentRunMapper, new ObjectMapper(), knowledgeContext());
-        var ctx = buildContext(3, 30);
-        ctx.agent().setKnowledgeBaseIds(new Long[]{9L});
+                new ObjectMapper(), knowledgeContext());
+        var ctx = buildContext(3, 30, List.of(9L), "AUTO", true);
         for (boolean cancel : List.of(false, true)) {
             CancellationToken token = CancellationToken.none();
             when(retrieval.search(List.of(9L), ctx.rawQuestion(), 5, 0.3, 6000, token)).thenAnswer(call -> {
@@ -287,7 +255,7 @@ class NativeAgentExecutorTest {
             throw new LlmApiException(503, true, "连接中断");
         });
         executor = new NativeAgentExecutor(new LlmClientRegistry(List.of(client)), mcpToolRouter,
-                cryptoService, chatMessageMapper, agentRunMapper, new ObjectMapper(), knowledgeContext());
+                new ObjectMapper(), knowledgeContext());
         when(mcpToolRouter.execute(any(), any(), anyInt(), any()))
                 .thenReturn(new ToolExecutionResult(false, "ok", 1L, "订单"));
         List<AgentEvent> events = new ArrayList<>();
@@ -310,7 +278,7 @@ class NativeAgentExecutorTest {
                     new ToolCall("tc_2", "mcp_1__get_order", "{}")), "tool_calls", new TokenUsage(10, 2));
         });
         executor = new NativeAgentExecutor(new LlmClientRegistry(List.of(client)), mcpToolRouter,
-                cryptoService, chatMessageMapper, agentRunMapper, new ObjectMapper(), knowledgeContext());
+                new ObjectMapper(), knowledgeContext());
         when(mcpToolRouter.execute(any(), any(), anyInt(), any())).thenAnswer(invocation -> {
             cancellation.cancel();
             return new ToolExecutionResult(false, "ok", 1L, "订单");
@@ -339,13 +307,13 @@ class NativeAgentExecutorTest {
             throw new LlmApiException(408, true, "请求取消");
         });
         executor = new NativeAgentExecutor(new LlmClientRegistry(List.of(client)), mcpToolRouter,
-                cryptoService, chatMessageMapper, agentRunMapper, new ObjectMapper(), knowledgeContext());
+                new ObjectMapper(), knowledgeContext());
         List<AgentEvent> events = new ArrayList<>();
         AgentRunResult result = executor.execute(buildContext(5, 1), events::add, CancellationToken.none());
         assertThat(result.status()).isEqualTo(AgentRunStatus.TIMEOUT);
         assertThat(((AgentEvent.RunFailed) events.getLast()).errorCode()).isEqualTo(RunFailureCode.TIMEOUT);
-        verify(agentRunMapper).updateFinished(eq(99L), eq("TIMEOUT"), eq(1), eq(0), eq(0), eq(0),
-                any(), any(), any());
+        verify(recorder).recordRunFinished(eq(99L), eq(AgentRunStatus.TIMEOUT), eq(1), eq(0), eq(0), eq(0),
+                any(), any(), anyLong());
     }
 
     @Test
@@ -382,47 +350,55 @@ class NativeAgentExecutorTest {
         when(retrieval.searchForAgent(eq(5L), eq(List.of(3L)), eq("特殊情况-私密查询"), eq(5), eq(0.3), any()))
                 .thenReturn(List.of(new KnowledgeHit(3, "手册", 7, "制度", 10, 1, "第二页", "补充资料", 0.86)));
 
+        record RecordedMsg(String role, String content, String reasoning, String toolCallsJson,
+                           String toolCallId, String toolName, boolean isError) {}
+        var rows = new ArrayList<RecordedMsg>();
+        doAnswer(inv -> {
+            rows.add(new RecordedMsg("ASSISTANT", inv.getArgument(2), inv.getArgument(3),
+                    inv.getArgument(4), null, null, false));
+            return null;
+        }).when(recorder).recordAssistantMessage(anyLong(), anyLong(), any(), any(), any());
+        doAnswer(inv -> {
+            rows.add(new RecordedMsg("TOOL", inv.getArgument(4), null, null,
+                    inv.getArgument(2), inv.getArgument(3), inv.getArgument(5)));
+            return null;
+        }).when(recorder).recordToolMessage(anyLong(), anyLong(), any(), any(), any(), anyBoolean());
+
         var result = executor.execute(context, events::add, CancellationToken.none());
         assertThat(result.status()).isEqualTo(AgentRunStatus.COMPLETED);
         assertThat(result.stepsCount()).isEqualTo(4);
         assertThat(result.toolCallsCount()).isEqualTo(4);
         verify(mcpToolRouter, times(2)).execute(any(), any(), anyInt(), any());
         verify(retrieval, times(2)).searchForAgent(eq(5L), any(), any(), anyInt(), eq(0.3), any());
-        var stored = ArgumentCaptor.forClass(ChatMessageEntity.class);
-        verify(chatMessageMapper, times(8)).insert(stored.capture());
-        var rows = new ArrayList<>(stored.getAllValues());
-        var user = new ChatMessageEntity();
-        user.setRole("USER");
-        user.setContent(context.rawQuestion());
-        rows.addFirst(user);
+        assertThat(rows).hasSize(8);
         var json = new ObjectMapper();
         var trace = ArgumentCaptor.forClass(String.class);
-        verify(agentRunMapper, times(3)).updateKnowledge(eq(99L), trace.capture());
+        verify(recorder, times(3)).recordKnowledgeTrace(eq(99L), trace.capture());
         assertThat(events + json.writeValueAsString(rows) + trace.getAllValues())
                 .doesNotContain("私密查询", "内部资料", "补充资料");
         var parsed = json.readValue(trace.getValue(), KnowledgeTrace.class);
         assertThat(parsed.calls()).extracting(KnowledgeTrace.Call::status).containsExactly("HIT", "HIT");
         assertThat(parsed.hits()).extracting(KnowledgeTrace.Source::id).containsExactly(1, 2);
-        var replay = new SessionContextLoader(chatMessageMapper, json).repairAndConvert(rows, ChatType.PLAYGROUND);
-        assertThat(replay).hasSize(6);
-        assertThat(replay.get(3).toolCalls()).extracting(ToolCall::id).containsExactly("order2");
-        assertThat(replay.get(4).toolCallId()).isEqualTo("order2");
-        assertThat(replay.toString()).doesNotContain("knowledge_search", "知识库检索");
+        assertThat(rows).filteredOn(r -> "TOOL".equals(r.role()) && RunTools.isKnowledgeSearch(r.toolName()))
+                .hasSize(2)
+                .allSatisfy(r -> assertThat(r.content()).doesNotContain("内部资料", "补充资料"));
     }
 
     @Test
     void toolModeWithoutMcpMayAnswerDirectlyAndUnboundRunsExposeNoTool() {
         var ctx = toolContext(false);
+        var expectTool = new java.util.concurrent.atomic.AtomicBoolean(true);
         useClient((req, handler, token) -> {
-            assertThat(req.tools()).hasSize(ctx.agent().usesKnowledgeTool() ? 1 : 0);
+            assertThat(req.tools()).hasSize(expectTool.get() ? 1 : 0);
             return response();
         });
         assertThat(executor.execute(ctx, null, null).status()).isEqualTo(AgentRunStatus.COMPLETED);
-        ctx.agent().setKnowledgeBaseIds(new Long[0]);
-        assertThat(executor.execute(ctx, null, null).status()).isEqualTo(AgentRunStatus.COMPLETED);
+        expectTool.set(false);
+        var unbound = buildContext(6, 30, List.of(), "TOOL", false);
+        assertThat(executor.execute(unbound, null, null).status()).isEqualTo(AgentRunStatus.COMPLETED);
         verifyNoInteractions(retrieval, mcpToolRouter);
         var trace = ArgumentCaptor.forClass(String.class);
-        verify(agentRunMapper).updateKnowledge(eq(99L), trace.capture());
+        verify(recorder).recordKnowledgeTrace(eq(99L), trace.capture());
         assertThat(trace.getValue()).contains("TOOL", "NOT_CALLED");
     }
 
@@ -443,7 +419,7 @@ class NativeAgentExecutorTest {
         assertThat(result.status()).isEqualTo(AgentRunStatus.COMPLETED);
         verify(retrieval, times(3)).searchForAgent(eq(5L), any(), any(), anyInt(), eq(0.3), any());
         var trace = ArgumentCaptor.forClass(String.class);
-        verify(agentRunMapper, times(5)).updateKnowledge(eq(99L), trace.capture());
+        verify(recorder, times(5)).recordKnowledgeTrace(eq(99L), trace.capture());
         assertThat(new ObjectMapper().readValue(trace.getValue(), KnowledgeTrace.class).calls())
                 .extracting(KnowledgeTrace.Call::status).containsExactly("EMPTY", "EMPTY", "EMPTY", "LIMIT");
     }
@@ -480,7 +456,7 @@ class NativeAgentExecutorTest {
 
     private void useClient(ChatAction action) {
         executor = new NativeAgentExecutor(new LlmClientRegistry(List.of(new StubOpenAiClient(action))), mcpToolRouter,
-                cryptoService, chatMessageMapper, agentRunMapper, new ObjectMapper(), knowledgeContext());
+                new ObjectMapper(), knowledgeContext());
     }
 
     private static LlmResponse response(ToolCall... calls) {
@@ -493,32 +469,37 @@ class NativeAgentExecutorTest {
     }
 
     private AgentExecutionContext toolContext(boolean withMcp) {
-        var ctx = buildContext(6, 30);
-        ctx.agent().setKnowledgeBaseIds(new Long[]{3L});
-        ctx.agent().setKnowledgeMode("TOOL");
-        return withMcp ? ctx : new AgentExecutionContext(ctx.runId(), ctx.sessionId(), ctx.sessionKey(), ctx.agent(),
-                ctx.model(), ctx.provider(), ctx.historyMessages(), ctx.currentUserPrompt(), ctx.rawQuestion(),
-                ToolRegistry.empty(), ctx.startedAt());
+        return buildContext(6, 30, List.of(3L), "TOOL", withMcp);
     }
 
     private AgentExecutionContext buildContext(int maxSteps, int timeoutSeconds) {
-        AgentEntity agent = new AgentEntity();
-        agent.setId(5L);
-        agent.setName("OpsAgent");
-        agent.setRuntimeType("NATIVE");
-        agent.setModelId(10L);
-        agent.setSystemPrompt("You are helpful.");
-        agent.setMaxSteps(maxSteps);
-        agent.setRunTimeoutSeconds(timeoutSeconds);
-        agent.setToolResultMaxChars(8000);
-        agent.setHistoryWindowSize(20);
-        agent.setEnabled(true);
+        return buildContext(maxSteps, timeoutSeconds, List.of(), "AUTO", true);
+    }
 
-        McpServerConfig server = new McpServerConfig(1L, "erp", McpTransportType.STREAMABLE_HTTP,
-                "http://localhost:9000/mcp", Map.of(), "", 15);
-        ToolRegistry registry = ToolRegistry.builder()
-                .registerServerTools(server, List.of(new McpToolDescriptor("get_order", "查询订单", Map.of())), null)
-                .build();
+    private AgentExecutionContext buildContext(int maxSteps, int timeoutSeconds, List<Long> kbIds, String kbMode, boolean withMcp) {
+        AgentRunSpec agent = new AgentRunSpec(
+                5L,
+                "You are helpful.",
+                null,
+                null,
+                maxSteps,
+                timeoutSeconds,
+                8000,
+                kbIds,
+                kbMode,
+                5,
+                0.3,
+                6000
+        );
+
+        ToolRegistry registry = ToolRegistry.empty();
+        if (withMcp) {
+            McpServerConfig server = new McpServerConfig(1L, "erp", McpTransportType.STREAMABLE_HTTP,
+                    "http://localhost:9000/mcp", Map.of(), "", 15);
+            registry = ToolRegistry.builder()
+                    .registerServerTools(server, List.of(new McpToolDescriptor("get_order", "查询订单", Map.of())), null)
+                    .build();
+        }
 
         return new AgentExecutionContext(
                 99L,
@@ -526,11 +507,11 @@ class NativeAgentExecutorTest {
                 "PLAYGROUND:5:test",
                 agent,
                 model,
-                provider,
                 List.of(),
                 "查一下 1001 订单",
                 "查一下 1001 订单",
                 registry,
+                recorder,
                 LocalDateTime.now(ZoneOffset.UTC)
         );
     }

@@ -1,12 +1,10 @@
 package com.agentfoundry.runtime;
 
-import com.agentfoundry.common.crypto.CryptoService;
 import com.agentfoundry.common.concurrent.CancellationToken;
 import com.agentfoundry.gateway.LlmApiException;
 import com.agentfoundry.gateway.LlmClient;
 import com.agentfoundry.gateway.LlmClientRegistry;
 import com.agentfoundry.gateway.LlmMessage;
-import com.agentfoundry.gateway.LlmProtocol;
 import com.agentfoundry.gateway.LlmRequest;
 import com.agentfoundry.gateway.LlmResponse;
 import com.agentfoundry.gateway.LlmStreamHandler;
@@ -14,24 +12,16 @@ import com.agentfoundry.gateway.ToolCall;
 import com.agentfoundry.mcp.McpToolRouter;
 import com.agentfoundry.mcp.ToolRegistry;
 import com.agentfoundry.mcp.ToolResultTruncator;
-import com.agentfoundry.persistence.entity.AgentEntity;
-import com.agentfoundry.persistence.entity.ChatMessageEntity;
-import com.agentfoundry.persistence.entity.LlmModelEntity;
-import com.agentfoundry.persistence.entity.LlmProviderEntity;
-import com.agentfoundry.persistence.mapper.AgentRunMapper;
-import com.agentfoundry.persistence.mapper.ChatMessageMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.stereotype.Component;
-import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -48,9 +38,6 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
 
     private final LlmClientRegistry llmClientRegistry;
     private final McpToolRouter mcpToolRouter;
-    private final CryptoService cryptoService;
-    private final ChatMessageMapper chatMessageMapper;
-    private final AgentRunMapper agentRunMapper;
     private final ObjectMapper objectMapper;
     private final KnowledgeContext knowledge;
     private final ScheduledExecutorService timeoutScheduler;
@@ -58,17 +45,11 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
     public NativeAgentExecutor(
             LlmClientRegistry llmClientRegistry,
             McpToolRouter mcpToolRouter,
-            CryptoService cryptoService,
-            ChatMessageMapper chatMessageMapper,
-            AgentRunMapper agentRunMapper,
             ObjectMapper objectMapper,
             KnowledgeContext knowledge
     ) {
         this.llmClientRegistry = llmClientRegistry;
         this.mcpToolRouter = mcpToolRouter;
-        this.cryptoService = cryptoService;
-        this.chatMessageMapper = chatMessageMapper;
-        this.agentRunMapper = agentRunMapper;
         this.objectMapper = objectMapper;
         this.knowledge = knowledge;
         this.timeoutScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -91,18 +72,16 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
     ) {
         AgentEventListener effectiveListener = listener != null ? listener : AgentEventListener.NOOP;
         CancellationToken token = cancellationToken != null ? cancellationToken : CancellationToken.none();
+        RunRecorder recorder = context.recorder();
 
         long startNanos = System.nanoTime();
-        AgentEntity agent = context.agent();
-        LlmModelEntity model = context.model();
-        LlmProviderEntity provider = context.provider();
+        AgentRunSpec agent = context.agent();
+        ModelEndpoint model = context.model();
 
-        int maxSteps = agent.getMaxSteps() != null && agent.getMaxSteps() > 0 ? agent.getMaxSteps() : 10;
-        int runTimeoutSeconds = agent.getRunTimeoutSeconds() != null && agent.getRunTimeoutSeconds() > 0
-                ? agent.getRunTimeoutSeconds()
-                : 180;
-        int toolResultMaxChars = agent.getToolResultMaxChars() != null && agent.getToolResultMaxChars() > 0
-                ? agent.getToolResultMaxChars()
+        int maxSteps = agent.maxSteps() > 0 ? agent.maxSteps() : 10;
+        int runTimeoutSeconds = agent.runTimeoutSeconds() > 0 ? agent.runTimeoutSeconds() : 180;
+        int toolResultMaxChars = agent.toolResultMaxChars() > 0
+                ? agent.toolResultMaxChars()
                 : ToolResultTruncator.DEFAULT_MAX_CHARS;
 
         AtomicBoolean timedOut = new AtomicBoolean(false);
@@ -117,19 +96,14 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
         int totalCompletionTokens = 0;
 
         try {
-            LlmProtocol protocol = LlmProtocol.fromCode(provider.getProtocol());
-            LlmClient llmClient = llmClientRegistry.getClient(protocol);
-            String apiKey = cryptoService.decrypt(provider.getApiKeyEncrypted());
-            Map<String, String> extraHeaders = decryptHeaders(provider.getExtraHeadersEnc());
-            Integer effectiveMaxTokens = agent.getMaxTokens() != null ? agent.getMaxTokens() : model.getMaxOutputTokens();
-            int providerTimeout = provider.getTimeoutSeconds() != null && provider.getTimeoutSeconds() > 0
-                    ? provider.getTimeoutSeconds()
-                    : 120;
-            boolean allowTools = Boolean.TRUE.equals(model.getSupportTools());
+            LlmClient llmClient = llmClientRegistry.getClient(model.protocol());
+            Integer effectiveMaxTokens = agent.maxTokens() != null ? agent.maxTokens() : model.maxOutputTokens();
+            int providerTimeout = model.timeoutSeconds() > 0 ? model.timeoutSeconds() : 120;
+            boolean allowTools = model.supportTools();
             if (agent.usesKnowledgeTool() && !allowTools) {
                 String reason = "工具检索需要支持工具调用的对话模型";
-                return finishFailed(context.runId(), RunFailureCode.KNOWLEDGE_ERROR, reason, reason, 0, 0, 0, 0,
-                        startNanos, effectiveListener);
+                return finishFailed(recorder, context.runId(), RunFailureCode.KNOWLEDGE_ERROR, reason, reason,
+                        0, 0, 0, 0, startNanos, effectiveListener);
             }
 
             List<LlmMessage> workingMessages = new ArrayList<>(context.historyMessages());
@@ -138,21 +112,22 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                 prompt = knowledge.prepare(context, token);
             } catch (RuntimeException ex) {
                 if (token.isCancelled()) {
-                    return finishCancelledOrTimedOut(context.runId(), timedOut.get(), 0, 0, 0, 0, startNanos, effectiveListener);
+                    return finishCancelledOrTimedOut(recorder, context.runId(), timedOut.get(),
+                            0, 0, 0, 0, startNanos, effectiveListener);
                 }
                 log.warn("Knowledge retrieval failed: runId={}, type={}", context.runId(), ex.getClass().getName());
                 String reason = "知识库检索失败，请稍后重试或检查知识库配置";
-                return finishFailed(context.runId(), RunFailureCode.KNOWLEDGE_ERROR, reason, reason, 0, 0, 0, 0,
-                        startNanos, effectiveListener);
+                return finishFailed(recorder, context.runId(), RunFailureCode.KNOWLEDGE_ERROR, reason, reason,
+                        0, 0, 0, 0, startNanos, effectiveListener);
             }
             workingMessages.add(LlmMessage.user(prompt.user()));
             var tools = new RunTools(allowTools ? context.toolRegistry() : ToolRegistry.empty(), mcpToolRouter,
-                    prompt.search(), trace -> knowledge.record(context.runId(), trace));
+                    prompt.search(), trace -> knowledge.record(recorder, context.runId(), trace));
 
             for (int step = 1; step <= maxSteps; step++) {
                 if (token.isCancelled()) {
                     return finishCancelledOrTimedOut(
-                            context.runId(), timedOut.get(), stepsExecuted, toolCallsExecuted,
+                            recorder, context.runId(), timedOut.get(), stepsExecuted, toolCallsExecuted,
                             totalPromptTokens, totalCompletionTokens, startNanos, effectiveListener
                     );
                 }
@@ -161,14 +136,14 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                 safeEmit(effectiveListener, new AgentEvent.StepStarted(step));
 
                 LlmRequest request = new LlmRequest(
-                        provider.getBaseUrl(),
-                        apiKey,
-                        extraHeaders,
-                        model.getModelCode(),
+                        model.baseUrl(),
+                        model.apiKey(),
+                        model.extraHeaders(),
+                        model.modelCode(),
                         prompt.system(),
                         workingMessages,
                         tools.definitions(),
-                        agent.getTemperature(),
+                        agent.temperature(),
                         effectiveMaxTokens,
                         Math.min(providerTimeout, runTimeoutSeconds)
                 );
@@ -180,23 +155,23 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
 
                 if (token.isCancelled()) {
                     return finishCancelledOrTimedOut(
-                            context.runId(), timedOut.get(), stepsExecuted, toolCallsExecuted,
+                            recorder, context.runId(), timedOut.get(), stepsExecuted, toolCallsExecuted,
                             totalPromptTokens, totalCompletionTokens, startNanos, effectiveListener
                     );
                 }
 
                 if (response.toolCalls().isEmpty()) {
-                    persistAssistantMessage(
+                    recorder.recordAssistantMessage(
                             context.sessionId(),
                             context.runId(),
                             response.text(),
-                            response.reasoningContent(),
+                            emptyToNull(response.reasoningContent()),
                             null
                     );
                     long durationMs = nanosToMs(System.nanoTime() - startNanos);
-                    agentRunMapper.updateFinished(
+                    recorder.recordRunFinished(
                             context.runId(),
-                            AgentRunStatus.COMPLETED.name(),
+                            AgentRunStatus.COMPLETED,
                             stepsExecuted,
                             toolCallsExecuted,
                             totalPromptTokens,
@@ -227,7 +202,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
 
                 String toolCallsJson = objectMapper.writeValueAsString(
                         response.toolCalls().stream().map(RunTools::forHistory).toList());
-                persistAssistantMessage(
+                recorder.recordAssistantMessage(
                         context.sessionId(),
                         context.runId(),
                         emptyToNull(response.text()),
@@ -243,7 +218,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                 for (ToolCall toolCall : response.toolCalls()) {
                     if (token.isCancelled()) {
                         return finishCancelledOrTimedOut(
-                                context.runId(), timedOut.get(), stepsExecuted, toolCallsExecuted,
+                                recorder, context.runId(), timedOut.get(), stepsExecuted, toolCallsExecuted,
                                 totalPromptTokens, totalCompletionTokens, startNanos, effectiveListener
                         );
                     }
@@ -259,14 +234,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                     var toolResult = outcome.result();
                     toolCallsExecuted++;
 
-                    if (token.isCancelled()) {
-                        return finishCancelledOrTimedOut(
-                                context.runId(), timedOut.get(), stepsExecuted, toolCallsExecuted,
-                                totalPromptTokens, totalCompletionTokens, startNanos, effectiveListener
-                        );
-                    }
-
-                    persistToolMessage(
+                    recorder.recordToolMessage(
                             context.sessionId(),
                             context.runId(),
                             toolCall.id(),
@@ -292,11 +260,11 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
             }
 
             String fallbackText = "任务执行步数已达到上限（" + maxSteps + " 步），请拆解问题或稍后重试。";
-            persistAssistantMessage(context.sessionId(), context.runId(), fallbackText, null, null);
+            recorder.recordAssistantMessage(context.sessionId(), context.runId(), fallbackText, null, null);
             long durationMs = nanosToMs(System.nanoTime() - startNanos);
-            agentRunMapper.updateFinished(
+            recorder.recordRunFinished(
                     context.runId(),
-                    AgentRunStatus.MAX_STEPS_EXCEEDED.name(),
+                    AgentRunStatus.MAX_STEPS_EXCEEDED,
                     stepsExecuted,
                     toolCallsExecuted,
                     totalPromptTokens,
@@ -324,32 +292,32 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
         } catch (LlmApiException ex) {
             if (token.isCancelled()) {
                 return finishCancelledOrTimedOut(
-                        context.runId(), timedOut.get(), stepsExecuted, toolCallsExecuted,
+                        recorder, context.runId(), timedOut.get(), stepsExecuted, toolCallsExecuted,
                         totalPromptTokens, totalCompletionTokens, startNanos, effectiveListener
                 );
             }
             // A provider error can echo the submitted prompt, including retrieval queries and excerpts.
-            String detail = agent.getKnowledgeBaseIds().length == 0 ? ex.safeMessage()
+            String detail = agent.knowledgeBaseIds().isEmpty() ? ex.safeMessage()
                     : "对话模型请求失败（状态码 " + ex.statusCode() + "）";
             String userMsg = ex.retryable()
                     ? "模型服务暂时繁忙，请稍后重试（" + detail + "）"
                     : "模型调用失败：" + detail;
             return finishFailed(
-                    context.runId(), RunFailureCode.LLM_ERROR, userMsg, detail,
+                    recorder, context.runId(), RunFailureCode.LLM_ERROR, userMsg, detail,
                     stepsExecuted, toolCallsExecuted, totalPromptTokens, totalCompletionTokens,
                     startNanos, effectiveListener
             );
         } catch (RuntimeException ex) {
             if (token.isCancelled()) {
                 return finishCancelledOrTimedOut(
-                        context.runId(), timedOut.get(), stepsExecuted, toolCallsExecuted,
+                        recorder, context.runId(), timedOut.get(), stepsExecuted, toolCallsExecuted,
                         totalPromptTokens, totalCompletionTokens, startNanos, effectiveListener
                 );
             }
             log.error("Agent run failed unexpectedly: runId={}, type={}", context.runId(), ex.getClass().getName());
             String safeErr = "任务执行异常，请稍后重试";
             return finishFailed(
-                    context.runId(), RunFailureCode.INTERNAL_ERROR, safeErr, safeErr,
+                    recorder, context.runId(), RunFailureCode.INTERNAL_ERROR, safeErr, safeErr,
                     stepsExecuted, toolCallsExecuted, totalPromptTokens, totalCompletionTokens,
                     startNanos, effectiveListener
             );
@@ -403,6 +371,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
     }
 
     private AgentRunResult finishCancelledOrTimedOut(
+            RunRecorder recorder,
             long runId,
             boolean isTimeout,
             int steps,
@@ -417,9 +386,9 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
         RunFailureCode errorCode = isTimeout ? RunFailureCode.TIMEOUT : RunFailureCode.CANCELLED;
         String userMessage = isTimeout ? "任务执行超时，请缩小查询范围重试" : "运行已停止";
 
-        agentRunMapper.updateFinished(
+        recorder.recordRunFinished(
                 runId,
-                status.name(),
+                status,
                 steps,
                 toolCalls,
                 promptTokens,
@@ -435,6 +404,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
     }
 
     private AgentRunResult finishFailed(
+            RunRecorder recorder,
             long runId,
             RunFailureCode errorCode,
             String userMessage,
@@ -447,9 +417,9 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
             AgentEventListener listener
     ) {
         long durationMs = nanosToMs(System.nanoTime() - startNanos);
-        agentRunMapper.updateFinished(
+        recorder.recordRunFinished(
                 runId,
-                AgentRunStatus.FAILED.name(),
+                AgentRunStatus.FAILED,
                 steps,
                 toolCalls,
                 promptTokens,
@@ -462,51 +432,6 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
         return new AgentRunResult(
                 runId, AgentRunStatus.FAILED, "", steps, toolCalls, promptTokens, completionTokens, errorMessage, durationMs
         );
-    }
-
-    private void persistAssistantMessage(
-            long sessionId,
-            long runId,
-            String content,
-            String reasoningContent,
-            String toolCallsJson
-    ) {
-        ChatMessageEntity msg = new ChatMessageEntity();
-        msg.setSessionId(sessionId);
-        msg.setRunId(runId);
-        msg.setRole("ASSISTANT");
-        msg.setContent(content);
-        msg.setReasoningContent(emptyToNull(reasoningContent));
-        msg.setToolCallsJson(toolCallsJson);
-        msg.setIsToolError(false);
-        chatMessageMapper.insert(msg);
-    }
-
-    private void persistToolMessage(
-            long sessionId,
-            long runId,
-            String toolCallId,
-            String toolName,
-            String content,
-            boolean isError
-    ) {
-        ChatMessageEntity msg = new ChatMessageEntity();
-        msg.setSessionId(sessionId);
-        msg.setRunId(runId);
-        msg.setRole("TOOL");
-        msg.setToolCallId(toolCallId);
-        msg.setToolName(toolName);
-        msg.setContent(content);
-        msg.setIsToolError(isError);
-        chatMessageMapper.insert(msg);
-    }
-
-    private Map<String, String> decryptHeaders(String encrypted) {
-        if (encrypted == null || encrypted.isBlank()) {
-            return Map.of();
-        }
-        String json = cryptoService.decrypt(encrypted);
-        return objectMapper.readValue(json, new TypeReference<>() {});
     }
 
     private static void safeEmit(AgentEventListener listener, AgentEvent event) {

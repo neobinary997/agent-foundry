@@ -1,6 +1,5 @@
 package com.agentfoundry.auth;
 
-import com.agentfoundry.persistence.mapper.SysUserMapper;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.io.Resources;
 import org.apache.ibatis.session.Configuration;
@@ -27,7 +26,7 @@ class SysUserMapperTest {
         }
         for (String statement : new String[]{"updateLoginState", "updatePassword"}) {
             String sql = configuration.getMappedStatement(namespace + statement)
-                    .getBoundSql(new com.agentfoundry.persistence.entity.SysUserEntity()).getSql();
+                    .getBoundSql(new com.agentfoundry.auth.SysUserEntity()).getSql();
             assertThat(sql).contains("WHERE id = ?").doesNotContain("${");
         }
         assertThat(configuration.hasStatement(namespace + "findById")).isTrue();
@@ -36,6 +35,6 @@ class SysUserMapperTest {
                 .getBoundSql(java.util.Map.of("username", "example")).getSql())
                 .contains("username = ?").doesNotContain("example");
         assertThat(configuration.getMappedStatement(namespace + "insert").getBoundSql(
-                new com.agentfoundry.persistence.entity.SysUserEntity()).getParameterMappings()).hasSize(6);
+                new com.agentfoundry.auth.SysUserEntity()).getParameterMappings()).hasSize(6);
     }
 }

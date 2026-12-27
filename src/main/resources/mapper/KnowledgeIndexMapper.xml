@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.agentfoundry.persistence.mapper.KnowledgeIndexMapper">
+<mapper namespace="com.agentfoundry.knowledge.KnowledgeIndexMapper">
     <select id="hasWork" resultType="boolean">
         SELECT EXISTS(SELECT 1 FROM knowledge_index_job WHERE knowledge_base_id = #{baseId}
             AND storage_key IS NULL AND status IN ('PENDING', 'PROCESSING'))
@@ -18,7 +18,7 @@
     <update id="recover">
         UPDATE knowledge_index_job SET status = 'PENDING', progress = 0 WHERE status = 'PROCESSING'
     </update>
-    <select id="claim" resultType="com.agentfoundry.persistence.entity.KnowledgeIndexJob" affectData="true" flushCache="true">
+    <select id="claim" resultType="com.agentfoundry.knowledge.KnowledgeIndexJob" affectData="true" flushCache="true">
         UPDATE knowledge_index_job SET status = 'PROCESSING', attempts = attempts + 1
         WHERE id = (SELECT id FROM knowledge_index_job WHERE status = 'PENDING'
             AND available_at &lt;= (statement_timestamp() AT TIME ZONE 'UTC')
@@ -26,7 +26,7 @@
         RETURNING id, knowledge_base_id, document_id, model_id, chunk_size, chunk_overlap, storage_key,
                   chunk_strategy, chunk_config_json::text, max_input_tokens
     </select>
-    <select id="sources" resultType="com.agentfoundry.persistence.mapper.KnowledgeIndexMapper$Source">
+    <select id="sources" resultType="com.agentfoundry.knowledge.KnowledgeIndexMapper$Source">
         SELECT id, source_id, source_version, source_updated_at, storage_key, file_name FROM knowledge_document
         WHERE knowledge_base_id = #{knowledgeBaseId}
         <if test="documentId != null">AND id = #{documentId} AND latest_job_id = #{id}</if>
@@ -35,7 +35,7 @@
     <select id="running" resultType="boolean">
         SELECT EXISTS(SELECT 1 FROM knowledge_index_job WHERE id = #{id} AND status = 'PROCESSING')
     </select>
-    <select id="insertChunks" resultType="com.agentfoundry.persistence.mapper.KnowledgeIndexMapper$InsertedChunk"
+    <select id="insertChunks" resultType="com.agentfoundry.knowledge.KnowledgeIndexMapper$InsertedChunk"
             affectData="true" flushCache="true">
         INSERT INTO knowledge_chunk (knowledge_base_id, document_id, version, chunk_index, content, location) VALUES
         <foreach collection="chunks" item="c" index="i" separator=",">

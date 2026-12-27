@@ -1,8 +1,6 @@
 package com.agentfoundry.channel;
 
 import com.agentfoundry.common.crypto.CryptoService;
-import com.agentfoundry.persistence.entity.ChannelEntity;
-import com.agentfoundry.persistence.mapper.ChannelMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;

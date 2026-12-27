@@ -2,8 +2,8 @@
 <!DOCTYPE mapper
         PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.agentfoundry.persistence.mapper.SysLoginLogMapper">
-    <resultMap id="LoginLogResultMap" type="com.agentfoundry.persistence.entity.SysLoginLogEntity">
+<mapper namespace="com.agentfoundry.auth.SysLoginLogMapper">
+    <resultMap id="LoginLogResultMap" type="com.agentfoundry.auth.SysLoginLogEntity">
         <constructor>
             <idArg column="id" javaType="java.lang.Long"/>
             <arg column="user_id" javaType="java.lang.Long"/>

@@ -1,7 +1,5 @@
 package com.agentfoundry.auth;
 
-import com.agentfoundry.persistence.entity.SysUserEntity;
-import com.agentfoundry.persistence.mapper.SysUserMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;

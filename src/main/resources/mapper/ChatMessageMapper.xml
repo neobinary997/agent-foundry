@@ -2,9 +2,9 @@
 <!DOCTYPE mapper
         PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.agentfoundry.persistence.mapper.ChatMessageMapper">
+<mapper namespace="com.agentfoundry.session.ChatMessageMapper">
 
-    <resultMap id="ChatMessageResultMap" type="com.agentfoundry.persistence.entity.ChatMessageEntity">
+    <resultMap id="ChatMessageResultMap" type="com.agentfoundry.session.ChatMessageEntity">
         <id property="id" column="id"/>
         <result property="sessionId" column="session_id"/>
         <result property="runId" column="run_id"/>
@@ -83,7 +83,7 @@
         ORDER BY id ASC
     </select>
 
-    <insert id="insert" parameterType="com.agentfoundry.persistence.entity.ChatMessageEntity"
+    <insert id="insert" parameterType="com.agentfoundry.session.ChatMessageEntity"
             useGeneratedKeys="true" keyProperty="id" keyColumn="id">
         INSERT INTO chat_message (
             session_id,

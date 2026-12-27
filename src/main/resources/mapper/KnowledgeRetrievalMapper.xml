@@ -1,24 +1,14 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.agentfoundry.persistence.mapper.KnowledgeRetrievalMapper">
-    <!-- 工具查询同时受本轮快照和实时绑定限制，读取正文时再确认一次。 -->
-    <sql id="currentBinding">
-        <if test="agentId != null">
-            AND EXISTS (
-                SELECT 1 FROM agent_knowledge_binding k JOIN agent a ON a.id = k.agent_id
-                WHERE k.agent_id = #{agentId} AND k.knowledge_base_id = b.id AND a.enabled
-            )
-        </if>
-    </sql>
-    <select id="targets" resultType="com.agentfoundry.persistence.mapper.KnowledgeRetrievalMapper$Target">
-        SELECT b.id, b.embedding_model_id, m.embedding_dimension, b.active_version
-        FROM knowledge_base b JOIN llm_model m ON b.embedding_model_id = m.id
-        WHERE b.enabled AND m.model_type = 'EMBEDDING' AND b.id IN
+<mapper namespace="com.agentfoundry.knowledge.KnowledgeRetrievalMapper">
+    <select id="targets" resultType="com.agentfoundry.knowledge.KnowledgeRetrievalMapper$Target">
+        SELECT b.id, b.embedding_model_id, b.active_version
+        FROM knowledge_base b
+        WHERE b.enabled AND b.id IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
-        <include refid="currentBinding"/>
         ORDER BY b.id
     </select>
-    <select id="sources" resultType="com.agentfoundry.persistence.mapper.KnowledgeRetrievalMapper$Source">
+    <select id="sources" resultType="com.agentfoundry.knowledge.KnowledgeRetrievalMapper$Source">
         SELECT c.id AS chunk_id, b.name AS base_name, d.id AS document_id, d.name AS document_name, c.chunk_index, c.location, c.content
         FROM knowledge_chunk c JOIN knowledge_document d ON d.id = c.document_id
             AND c.version = d.active_version AND d.knowledge_base_id = c.knowledge_base_id
@@ -26,6 +16,5 @@
         WHERE b.id = #{scope.baseId} AND b.enabled AND b.active_version = #{scope.activeVersion}
             AND b.embedding_model_id = #{scope.modelId} AND c.id IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
-        <include refid="currentBinding"/>
     </select>
 </mapper>

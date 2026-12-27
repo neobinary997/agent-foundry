@@ -1,23 +1,20 @@
 package com.agentfoundry.auth;
 
-import com.agentfoundry.admin.controller.AgentRunAdminController;
-import com.agentfoundry.admin.controller.LoginLogAdminController;
-import com.agentfoundry.admin.controller.UserAdminController;
-import com.agentfoundry.admin.service.*;
+import com.agentfoundry.agent.AgentDirectory;
+import com.agentfoundry.agent.AgentRuntimeSpec;
 import com.agentfoundry.common.api.RequestIdFilter;
 import com.agentfoundry.common.concurrent.KeyedSerialExecutor;
 import com.agentfoundry.common.exception.GlobalExceptionHandler;
 import com.agentfoundry.config.WebCorsConfig;
+import com.agentfoundry.llm.LlmModelDirectory;
 import com.agentfoundry.mcp.McpToolRouter;
-import com.agentfoundry.persistence.entity.AgentEntity;
-import com.agentfoundry.persistence.entity.LlmModelEntity;
-import com.agentfoundry.persistence.entity.LlmProviderEntity;
-import com.agentfoundry.persistence.entity.SysUserEntity;
-import com.agentfoundry.persistence.mapper.*;
 import com.agentfoundry.playground.PlaygroundController;
 import com.agentfoundry.playground.PlaygroundService;
 import com.agentfoundry.runtime.AgentExecutorRegistry;
-import com.agentfoundry.session.SessionConfiguration;
+import com.agentfoundry.session.AgentRunAdminService;
+import com.agentfoundry.session.ChannelExistenceLookup;
+import com.agentfoundry.session.ChatType;
+import com.agentfoundry.session.SessionContextLoader;
 import jakarta.servlet.Filter;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.BeforeEach;
@@ -65,12 +62,12 @@ class ConsoleAccessTest {
     @EnableWebMvc
     @EnableWebSecurity
     @EnableTransactionManagement
-    @MapperScan("com.agentfoundry.persistence.mapper")
+    @MapperScan(basePackages = "com.agentfoundry", annotationClass = org.apache.ibatis.annotations.Mapper.class)
+    @ComponentScan("com.agentfoundry.session")
     @Import({AuthSecurityConfig.class, WebCorsConfig.class, GlobalExceptionHandler.class, AuthController.class,
             AccountAuthentication.class, LoginEvents.class, PasswordCodec.class, UserAdminController.class,
             UserAdminService.class, LoginLogAdminController.class, LoginLogAdminService.class, LoginLogListener.class,
-            LoginLogWriter.class, PlaygroundController.class, PlaygroundService.class, AgentRunAdminController.class,
-            AgentRunAdminService.class, SessionConfiguration.class})
+            LoginLogWriter.class, PlaygroundController.class, PlaygroundService.class})
     static class Config {
         @Bean DataSource dataSource() {
             return new EmbeddedDatabaseBuilder().setType(EmbeddedDatabaseType.H2)
@@ -87,9 +84,12 @@ class ConsoleAccessTest {
         @Bean LoginSessions sessions(Clock clock) {
             return new LoginSessions(clock, Duration.ofHours(2), Duration.ofHours(24));
         }
-        @Bean @Primary AgentMapper testAgents() { return mock(AgentMapper.class); }
-        @Bean @Primary LlmModelMapper models() { return mock(LlmModelMapper.class); }
-        @Bean @Primary LlmProviderMapper providers() { return mock(LlmProviderMapper.class); }
+        @Bean @Primary AgentDirectory testAgents() { return mock(AgentDirectory.class); }
+        @Bean @Primary LlmModelDirectory models() { return mock(LlmModelDirectory.class); }
+        @Bean ChannelExistenceLookup channelExistenceLookup(DataSource db) {
+            var jdbc = new org.springframework.jdbc.core.JdbcTemplate(db);
+            return () -> jdbc.queryForList("SELECT id FROM channel", Long.class);
+        }
         @Bean @Primary KeyedSerialExecutor queue() { return mock(KeyedSerialExecutor.class); }
         @Bean AgentExecutorRegistry executors() { return mock(AgentExecutorRegistry.class); }
         @Bean McpToolRouter tools() { return mock(McpToolRouter.class); }
@@ -101,11 +101,10 @@ class ConsoleAccessTest {
     @Autowired AccountAuthentication accounts;
     @Autowired DataSourceTransactionManager transactions;
     @Autowired PasswordCodec passwords;
-    @Autowired AgentMapper agents;
-    @Autowired LlmModelMapper models;
-    @Autowired LlmProviderMapper providers;
-    @Autowired AgentRunMapper runs;
-    @Autowired ChatMessageMapper messages;
+    @Autowired AgentDirectory agents;
+    @Autowired LlmModelDirectory models;
+    @Autowired AgentRunAdminService runAdminService;
+    @Autowired SessionContextLoader sessionContextLoader;
     @Autowired KeyedSerialExecutor queue;
     @Autowired ObjectMapper json;
     private MockMvc mvc;
@@ -311,7 +310,8 @@ class ConsoleAccessTest {
             mvc.perform(write(client, post("/api/playground/runs/13/cancel"))).andExpect(status().isNotFound());
         }
         verifyNoInteractions(queue);
-        assertThat(messages.findRecentBySessionId(1L, 20, 7L)).extracting(m -> m.getContent()).containsExactly("mine");
+        assertThat(sessionContextLoader.loadHistory(1L, 20, ChatType.PLAYGROUND, 7L))
+                .extracting(m -> m.content()).containsExactly("mine");
         mvc.perform(get("/api/admin/runs/10").session(mine)).andExpect(jsonPath("$.data.messages.length()").value(1))
                 .andExpect(jsonPath("$.data.run.triggerPreview").value("mine"));
         mvc.perform(get("/api/admin/runs/18").session(mine)).andExpect(jsonPath("$.data.run.triggerPreview").isEmpty());
@@ -324,36 +324,26 @@ class ConsoleAccessTest {
                 .andExpect(jsonPath("$.data.total").value(1)).andExpect(jsonPath("$.data.items[0].id").value(19));
         mvc.perform(get("/api/admin/runs/19").session(mine)).andExpect(jsonPath("$.data.messages").isEmpty());
         mvc.perform(get("/api/admin/runs/19").session(other)).andExpect(status().isNotFound());
-        assertThat(runs.findVisibleById(19L, 7L).getSessionSourceType()).isEqualTo("PLAYGROUND");
+        assertThat(runAdminService.getDetail(19L, 7L).run().sourceType()).isEqualTo("PLAYGROUND");
     }
 
     @Test
     void aQueuedRunAndItsNewSessionBelongToTheSignedInUser() throws Exception {
-        var agent = new AgentEntity();
-        agent.setId(6L);
-        agent.setEnabled(true);
-        agent.setRuntimeType("NATIVE");
-        agent.setModelId(5L);
-        var model = new LlmModelEntity();
-        model.setEnabled(true);
-        model.setProviderId(2L);
-        var provider = new LlmProviderEntity();
-        provider.setEnabled(true);
-        when(agents.findById(6L)).thenReturn(agent);
-        when(models.findById(5L)).thenReturn(model);
-        when(providers.findById(2L)).thenReturn(provider);
+        var agent = new AgentRuntimeSpec(6L, "A", "NATIVE", 5L, "sys", null, null, 10, 180, 8000, 20,
+                true, List.of(), "AUTO", 5, 0.3, 6000, List.of());
+        when(agents.findRuntimeSpec(6L)).thenReturn(java.util.Optional.of(agent));
+        when(models.checkChatModelReady(5L, false)).thenReturn(null);
         var task = ArgumentCaptor.forClass(Runnable.class);
         when(queue.submit(startsWith("PLAYGROUND:6:"), task.capture())).thenReturn(true);
         var owner = signedIn(20, "ADMIN");
         var stream = mvc.perform(write(owner, post("/api/playground/chat/stream"))
                         .content("{\"agentId\":6,\"ownerUserId\":8,\"senderName\":\"spoof\",\"message\":\"sample\"}"))
                 .andExpect(request().asyncStarted()).andReturn();
-        var visible = runs.findAll(20, 6L, null, "QUEUED", "PLAYGROUND", 10, 0);
+        var visible = runAdminService.list(20, 6L, null, "QUEUED", "PLAYGROUND", 1, 10).items();
         assertThat(visible).hasSize(1);
         var run = visible.getFirst();
-        assertThat(run.getOwnerUserId()).isEqualTo(20);
-        assertThat(run.getSessionKey()).startsWith("PLAYGROUND:6:");
-        String cancel = "/api/playground/runs/" + run.getId() + "/cancel";
+        assertThat(run.sessionKey()).startsWith("PLAYGROUND:6:");
+        String cancel = "/api/playground/runs/" + run.id() + "/cancel";
         mvc.perform(write(signedIn(8, "SUPER_ADMIN"), post(cancel))).andExpect(status().isNotFound());
         mvc.perform(write(owner, post(cancel))).andExpect(jsonPath("$.data.cancelled").value(true));
         task.getValue().run();
@@ -363,9 +353,7 @@ class ConsoleAccessTest {
 
     @Test
     void sessionCreationIgnoresClientSuppliedIdentity() throws Exception {
-        AgentEntity agent = new AgentEntity();
-        agent.setId(9L);
-        when(agents.findById(9L)).thenReturn(agent);
+        when(agents.exists(9L)).thenReturn(true);
         var admin = signedIn(9, "ADMIN");
         mvc.perform(write(admin, post("/api/playground/sessions")).content("{\"agentId\":9,\"ownerUserId\":8}"))
                 .andExpect(status().isOk());

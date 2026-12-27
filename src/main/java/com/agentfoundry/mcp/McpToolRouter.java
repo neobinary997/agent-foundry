@@ -3,10 +3,6 @@ package com.agentfoundry.mcp;
 import com.agentfoundry.common.crypto.CryptoService;
 import com.agentfoundry.common.concurrent.CancellationToken;
 import com.agentfoundry.gateway.ToolCall;
-import com.agentfoundry.persistence.entity.AgentMcpBindingEntity;
-import com.agentfoundry.persistence.entity.McpServerEntity;
-import com.agentfoundry.persistence.mapper.AgentMcpBindingMapper;
-import com.agentfoundry.persistence.mapper.McpServerMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -27,41 +23,37 @@ public class McpToolRouter {
 
     private static final Logger log = LoggerFactory.getLogger(McpToolRouter.class);
 
-    private final AgentMcpBindingMapper bindingMapper;
     private final McpServerMapper mcpServerMapper;
     private final McpClientManager clientManager;
     private final CryptoService cryptoService;
     private final ObjectMapper objectMapper;
 
     public McpToolRouter(
-            AgentMcpBindingMapper bindingMapper,
             McpServerMapper mcpServerMapper,
             McpClientManager clientManager,
             CryptoService cryptoService,
             ObjectMapper objectMapper
     ) {
-        this.bindingMapper = bindingMapper;
         this.mcpServerMapper = mcpServerMapper;
         this.clientManager = clientManager;
         this.cryptoService = cryptoService;
         this.objectMapper = objectMapper;
     }
 
-    public ToolRegistry buildRegistryForAgent(long agentId) {
-        List<AgentMcpBindingEntity> bindings = bindingMapper.findByAgentId(agentId);
+    public ToolRegistry buildRegistry(List<McpBindingSpec> bindings) {
         if (bindings == null || bindings.isEmpty()) {
             return ToolRegistry.empty();
         }
         List<Long> serverIds = bindings.stream()
-                .map(AgentMcpBindingEntity::getMcpServerId)
+                .map(McpBindingSpec::mcpServerId)
                 .distinct()
                 .toList();
         Map<Long, McpServerEntity> serverMap = mcpServerMapper.findByIds(serverIds).stream()
                 .collect(Collectors.toMap(McpServerEntity::getId, Function.identity()));
 
         ToolRegistry.Builder builder = ToolRegistry.builder();
-        for (AgentMcpBindingEntity binding : bindings) {
-            McpServerEntity server = serverMap.get(binding.getMcpServerId());
+        for (McpBindingSpec binding : bindings) {
+            McpServerEntity server = serverMap.get(binding.mcpServerId());
             if (server == null || !Boolean.TRUE.equals(server.getEnabled())) {
                 continue;
             }
@@ -69,9 +61,8 @@ public class McpToolRouter {
             if (cachedTools.isEmpty()) {
                 continue;
             }
-            Set<String> allowedTools = parseAllowedTools(binding.getAllowedToolsJson());
             McpServerConfig config = toConfig(server);
-            builder.registerServerTools(config, cachedTools, allowedTools);
+            builder.registerServerTools(config, cachedTools, binding.allowedTools());
         }
         return builder.build();
     }

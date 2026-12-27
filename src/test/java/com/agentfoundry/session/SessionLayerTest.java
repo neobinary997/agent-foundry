@@ -4,8 +4,6 @@ import com.agentfoundry.common.concurrent.InMemoryKeyedSerialExecutor;
 import com.agentfoundry.gateway.LlmMessage;
 import com.agentfoundry.gateway.LlmRole;
 import com.agentfoundry.gateway.ToolCall;
-import com.agentfoundry.persistence.entity.ChatMessageEntity;
-import com.agentfoundry.persistence.mapper.ChatMessageMapper;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
 
@@ -56,6 +54,33 @@ class SessionLayerTest {
         assertThat(repaired.get(3).content()).isEqualTo("订单 1001 正常");
         assertThat(repaired.get(4).role()).isEqualTo(LlmRole.USER);
         assertThat(repaired.get(4).content()).isEqualTo("[李四]: 再查一下物流");
+    }
+
+    @Test
+    void contextLoaderStripsKnowledgeSearchCallsWhilePreservingRemoteToolCalls() {
+        SessionContextLoader loader = new SessionContextLoader(mock(ChatMessageMapper.class), objectMapper);
+        ChatMessageEntity user = msg("USER", null, "上海差旅标准", null, null, null, false);
+        String mixedCalls = objectMapper.writeValueAsString(List.of(
+                new ToolCall("s1", "knowledge_search", "{}"),
+                new ToolCall("order2", "mcp_1__get_order", "{}")
+        ));
+        ChatMessageEntity asstMixed = msg("ASSISTANT", null, null, mixedCalls, null, null, false);
+        ChatMessageEntity kbTool = msg("TOOL", null, "知识库检索：命中 1 条", null, "s1", "knowledge_search", false);
+        ChatMessageEntity mcpTool = msg("TOOL", null, "上海", null, "order2", "mcp_1__get_order", false);
+        String onlyKbCalls = objectMapper.writeValueAsString(List.of(new ToolCall("s2", "knowledge_search", "{}")));
+        ChatMessageEntity asstOnlyKb = msg("ASSISTANT", null, null, onlyKbCalls, null, null, false);
+        ChatMessageEntity kbTool2 = msg("TOOL", null, "知识库检索：命中 1 条", null, "s2", "knowledge_search", false);
+        ChatMessageEntity finalAsst = msg("ASSISTANT", null, "完成", null, null, null, false);
+
+        List<LlmMessage> replay = loader.repairAndConvert(
+                List.of(user, asstMixed, kbTool, mcpTool, asstOnlyKb, kbTool2, finalAsst),
+                ChatType.PLAYGROUND
+        );
+
+        assertThat(replay).hasSize(4);
+        assertThat(replay.get(1).toolCalls()).extracting(ToolCall::id).containsExactly("order2");
+        assertThat(replay.get(2).toolCallId()).isEqualTo("order2");
+        assertThat(replay.toString()).doesNotContain("knowledge_search", "知识库检索");
     }
 
     @Test

@@ -2,8 +2,6 @@ package com.agentfoundry.auth;
 
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
-import com.agentfoundry.persistence.entity.SysUserEntity;
-import com.agentfoundry.persistence.mapper.SysUserMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 

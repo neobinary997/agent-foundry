@@ -2,9 +2,8 @@ package com.agentfoundry.runtime;
 
 import com.agentfoundry.common.concurrent.CancellationToken;
 import com.agentfoundry.gateway.ToolCall;
-import com.agentfoundry.knowledge.retrieval.KnowledgeHit;
-import com.agentfoundry.knowledge.retrieval.KnowledgeRetrievalService;
-import com.agentfoundry.persistence.entity.AgentEntity;
+import com.agentfoundry.knowledge.KnowledgeHit;
+import com.agentfoundry.knowledge.KnowledgeRetrievalService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -22,16 +21,13 @@ import static org.mockito.Mockito.*;
 class KnowledgeSearchToolTest {
     private final ObjectMapper json = new ObjectMapper();
     private final KnowledgeRetrievalService retrieval = mock(KnowledgeRetrievalService.class);
-    private final AgentEntity agent = new AgentEntity();
+    private AgentRunSpec agent = spec(6000);
     private final CancellationToken token = new CancellationToken();
     private final ToolCall call = new ToolCall("1", KnowledgeSearchTool.NAME, "{\"query\":\" 上海住宿费 \"}");
 
-    KnowledgeSearchToolTest() {
-        agent.setId(11L);
-        agent.setKnowledgeMode("TOOL");
-        agent.setKnowledgeBaseIds(new Long[]{42L});
-        agent.setKnowledgeTopK(2);
-        agent.setKnowledgeMinScore(0.7);
+    private static AgentRunSpec spec(int maxChars) {
+        return new AgentRunSpec(11L, "sys", null, null, 10, 180, 8000,
+                List.of(42L), "TOOL", 2, 0.7, maxChars);
     }
 
     @ParameterizedTest
@@ -63,7 +59,7 @@ class KnowledgeSearchToolTest {
 
     @Test
     void repeatedResultsKeepTheirIdsAndOnlyNewContentConsumesBudget() {
-        agent.setKnowledgeMaxChars(5);
+        agent = spec(5);
         var tool = new KnowledgeSearchTool(agent, retrieval, json);
         var first = hit(5, "标准");
         when(retrieval.searchForAgent(anyLong(), any(), any(), anyInt(), anyDouble(), any()))

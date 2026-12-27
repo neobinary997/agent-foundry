@@ -1,6 +1,6 @@
 package com.agentfoundry.runtime;
 
-import com.agentfoundry.knowledge.retrieval.KnowledgeHit;
+import com.agentfoundry.knowledge.KnowledgeHit;
 
 import java.util.ArrayList;
 import java.util.List;

@@ -1,6 +1,6 @@
 package com.agentfoundry.playground;
 
-import com.agentfoundry.persistence.entity.ChatSessionEntity;
+import com.agentfoundry.session.PlaygroundSessionSummary;
 
 import java.time.LocalDateTime;
 
@@ -12,14 +12,14 @@ public record PlaygroundSessionView(
         LocalDateTime lastActiveAt,
         LocalDateTime createdAt
 ) {
-    public static PlaygroundSessionView from(ChatSessionEntity entity) {
+    public static PlaygroundSessionView from(PlaygroundSessionSummary summary) {
         return new PlaygroundSessionView(
-                entity.getId(),
-                entity.getSessionKey(),
-                entity.getAgentId(),
-                entity.getTitle(),
-                entity.getLastActiveAt(),
-                entity.getCreatedAt()
+                summary.id(),
+                summary.sessionKey(),
+                summary.agentId(),
+                summary.title(),
+                summary.lastActiveAt(),
+                summary.createdAt()
         );
     }
 }
