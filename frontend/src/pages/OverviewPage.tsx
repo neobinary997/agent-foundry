@@ -68,6 +68,14 @@ function formatRelativeTime(iso: string | null) {
   return date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
+function isTransitionalChannel(channel: ChannelView) {
+  return (
+    channel.runtimeStatus === 'CONNECTING' ||
+    (channel.enabled && channel.runtimeStatus === 'STOPPED') ||
+    (!channel.enabled && channel.runtimeStatus !== 'STOPPED')
+  )
+}
+
 export function OverviewPage() {
   const { user } = useAuth()
   const navigate = useNavigate()
@@ -115,21 +123,58 @@ export function OverviewPage() {
     return () => controller.abort()
   }, [revision])
 
-  const hasTransitionalChannel =
-    snapshot?.channels.some(
-      (c) =>
-        c.runtimeStatus === 'CONNECTING' ||
-        (c.enabled && c.runtimeStatus === 'STOPPED') ||
-        (!c.enabled && c.runtimeStatus !== 'STOPPED'),
-    ) ?? false
+  const hasTransitionalChannel = snapshot?.channels.some(isTransitionalChannel) ?? false
 
+  // 自动轮询只请求渠道列表（该接口不续期登录空闲超时），避免后台刷新延长会话有效期。
   useEffect(() => {
     if (!hasTransitionalChannel || loading) return
-    const timer = window.setTimeout(() => {
-      if (document.visibilityState === 'visible') reload()
-    }, 2000)
-    return () => window.clearTimeout(timer)
-  }, [hasTransitionalChannel, loading, reload])
+    let active = true
+    let controller: AbortController | null = null
+    let timer = 0
+
+    const schedule = () => {
+      window.clearTimeout(timer)
+      if (!active || document.visibilityState !== 'visible') return
+      timer = window.setTimeout(pollChannels, 2000)
+    }
+
+    const pollChannels = () => {
+      if (!active || document.visibilityState !== 'visible') return
+      controller?.abort()
+      const current = new AbortController()
+      controller = current
+      listChannels('', '', current.signal).then(
+        (channels) => {
+          if (!active || current.signal.aborted) return
+          setSnapshot((prev) => (prev ? { ...prev, channels } : prev))
+          if (channels.some(isTransitionalChannel)) {
+            schedule()
+          }
+        },
+        () => {
+          if (!active || current.signal.aborted) return
+          schedule()
+        },
+      )
+    }
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        pollChannels()
+      } else {
+        window.clearTimeout(timer)
+      }
+    }
+
+    schedule()
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      controller?.abort()
+    }
+  }, [hasTransitionalChannel, loading])
 
   const metrics = useMemo(() => {
     if (!snapshot) return null
