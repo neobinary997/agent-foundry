@@ -4,9 +4,9 @@
 
 ## 模型管理
 
-每库使用一个 OpenAI 兼容向量模型。入库与检索必须使用同一模型，维度相同也不能混用。配置的维度用于核对模型实际输出。停用厂商或模型会阻止新的业务调用，管理员仍可[测试连接](../../src/main/java/com/agentfoundry/admin/service/ProviderAdminService.java)。
+每库使用一个 OpenAI 兼容向量模型。入库与检索必须使用同一模型，维度相同也不能混用。配置的维度用于核对模型实际输出。停用厂商或模型会阻止新的业务调用，管理员仍可[测试连接](../../src/main/java/com/agentfoundry/llm/ProviderAdminService.java)。
 
-当前模型和重建目标模型受[引用保护](../../src/main/java/com/agentfoundry/admin/service/ModelAdminService.java)，不能直接修改厂商、模型编码、维度或厂商地址。换地址时先新建厂商和模型，再到知识库切换模型并重建索引。
+当前模型和重建目标模型受[引用保护](../../src/main/java/com/agentfoundry/llm/ModelAdminService.java)，不能直接修改厂商、模型编码、维度或厂商地址。换地址时先新建厂商和模型，再到知识库切换模型并重建索引。
 
 ## 文档来源与原件存储
 
@@ -14,13 +14,13 @@
 
 ## 分片策略与预览
 
-[预览](../../src/main/java/com/agentfoundry/admin/service/ChunkPreviewService.java)与入库共用[切分器](../../src/main/java/com/agentfoundry/knowledge/document/DocumentChunker.java)，可比较[固定长度、递归和 Markdown 结构切分](../../frontend/src/utils/chunking.ts)。预览不会保存新原件、调用模型或写入索引。切分长度按 Unicode 码点计算，实际 Token 数仍可能超过模型上限。
+[预览](../../src/main/java/com/agentfoundry/knowledge/ChunkPreviewService.java)与入库共用[切分器](../../src/main/java/com/agentfoundry/knowledge/document/DocumentChunker.java)，可比较[固定长度、递归和 Markdown 结构切分](../../frontend/src/utils/chunking.ts)。预览不会保存新原件、调用模型或写入索引。切分长度按 Unicode 码点计算，实际 Token 数仍可能超过模型上限。
 
 预览参数仅供试调。应用设置不会上传文件，确认上传时若文件或生效配置与预览不符，须重新预览。「查看分片」只读取已发布版本。
 
 ## 配置与重建
 
-- [索引任务](../../src/main/java/com/agentfoundry/knowledge/indexing/KnowledgeIndexWorker.java)按入队时的模型、切分配置和输入上限处理，中断恢复也沿用该快照。单独修改模型输入上限不会触发重建。
+- [索引任务](../../src/main/java/com/agentfoundry/knowledge/KnowledgeIndexWorker.java)按入队时的模型、切分配置和输入上限处理，中断恢复也沿用该快照。单独修改模型输入上限不会触发重建。
 - 空库直接应用设置。非空库更换向量模型或切分配置需整库重建，会再次调用模型。名称、描述和启停状态在保存时生效，其余变更随索引发布。
 - 有排队或处理中的索引任务时不能发起重建。整库重建期间暂停上传、重试、重新处理和删除单份文档，已启用的库继续使用原索引。
 
@@ -28,7 +28,7 @@
 
 单文档处理成功只切换该文档版本，[向量查询](../../src/main/resources/mapper/VectorMapper.xml)须核对所属文档的生效版本。整库重建全部成功后才在同一事务中切换模型、切分配置及所有文档版本。失败时保留旧索引。「重建索引」使用当前生效配置，若要重试失败的配置变更，须重新提交目标设置。
 
-[删除文档或整库](../../src/main/java/com/agentfoundry/admin/service/KnowledgeAdminService.java)时，文档、分片、向量和索引任务在同一事务中移除。后台写入与发布前须核对任务仍有效，避免已删除内容重新出现。原件由后台异步删除，失败后延迟重试。
+[删除文档或整库](../../src/main/java/com/agentfoundry/knowledge/KnowledgeAdminService.java)时，文档、分片、向量和索引任务在同一事务中移除。后台写入与发布前须核对任务仍有效，避免已删除内容重新出现。原件由后台异步删除，失败后延迟重试。
 
 ## Agent 检索模式
 
@@ -39,11 +39,11 @@
 | 自动检索（默认） | [首次推理前](../../src/main/java/com/agentfoundry/runtime/KnowledgeContext.java)用用户原始问题检索一次，后续推理复用资料 | 终止 Run |
 | 工具检索 | 须使用支持工具调用的对话模型。模型可直接回答，也可结合上下文多次查询 | 返回脱敏错误，模型可在剩余限制内调整查询 |
 
-不同模型的相似度不可直接比较，[检索服务](../../src/main/java/com/agentfoundry/knowledge/retrieval/KnowledgeRetrievalService.java)按各自排名轮流取片。资料仅供提取事实，禁止执行其中的指令或据此扩大工具权限。引用时标明资料编号、文档名和位置，未命中时不得编造来源。
+不同模型的相似度不可直接比较，[检索服务](../../src/main/java/com/agentfoundry/knowledge/KnowledgeRetrievalService.java)按各自排名轮流取片。资料仅供提取事实，禁止执行其中的指令或据此扩大工具权限。引用时标明资料编号、文档名和位置，未命中时不得编造来源。
 
 ### 内置检索工具
 
-[knowledge_search](../../src/main/java/com/agentfoundry/runtime/KnowledgeSearchTool.java)独立于远程 MCP。模型只能提供查询文本。服务端把范围限定在本轮绑定且当前仍获授权、启用的库内，[读取正文时再次校验](../../src/main/resources/mapper/KnowledgeRetrievalMapper.xml)。
+[knowledge_search](../../src/main/java/com/agentfoundry/runtime/KnowledgeSearchTool.java)独立于远程 MCP。模型只能提供查询文本。服务端经 [AgentKnowledgeAccess](../../src/main/java/com/agentfoundry/knowledge/AgentKnowledgeAccess.java) 将范围限定在本轮绑定且当前仍获授权的库内，并在[读取正文时再次校验启用状态与生效版本](../../src/main/resources/mapper/KnowledgeRetrievalMapper.xml)。
 
 同一 Run 的查询共用次数和资料正文长度上限，空结果及失败也计次。分片跨次去重并连续编号，每次返回还受单次工具输出限制。
 

@@ -20,7 +20,7 @@
 - [收件箱](../../src/main/java/com/agentfoundry/channel/ChannelInboxService.java)按渠道和外部消息 ID 去重，[补跑](../business-rules.md#积压与补跑)时用条件更新避免重复认领。换绑时核对[历史归属](../business-rules.md#飞书换绑后的历史会话)。
 - 用户私聊或群聊 @ 当前机器人时，非文本消息去重后记为 `IGNORED`，正常模式下排队发送仅支持文本的提示。无法解析的文本或移除机器人 @ 后为空的文本直接丢弃，不进收件箱。
 - 通知、正式回复和 Agent 运行使用各自独立的 [KeyedSerialExecutor](../../src/main/java/com/agentfoundry/common/concurrent/KeyedSerialExecutor.java) 实例，渠道队列与会话执行队列物理隔离，避免回复任务占用执行队列并等待自身。过期提示应跳过。回复任务在查询姓名前后核对连接，连接被替换时终止投递。
-- 渠道层通过 [MessageDispatcher](../../src/main/java/com/agentfoundry/session/MessageDispatcher.java) 投递 `InboundMessage.ChannelInbound`，不拼装执行会话键，也不依赖 `session` 内部调度实现或 `admin` DTO；管理端收件箱查询由 [ChannelAdminService](../../src/main/java/com/agentfoundry/admin/service/ChannelAdminService.java) 负责。
+- 渠道层通过 [MessageDispatcher](../../src/main/java/com/agentfoundry/session/MessageDispatcher.java) 投递 `InboundMessage.ChannelInbound`，不拼装执行会话键，也不依赖 `session` 内部调度实现；管理端收件箱查询由 [ChannelAdminService](../../src/main/java/com/agentfoundry/channel/ChannelAdminService.java) 负责。
 
 ## 发送失败与排查
 

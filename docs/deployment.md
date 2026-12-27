@@ -84,7 +84,7 @@ docker compose up -d --wait
 docker compose ps
 ```
 
-打开[控制台](http://127.0.0.1:8080/channels)并完成[入口检查](#开放入口前的检查)。停止服务用 `docker compose stop`。源码目录的 `make deploy` 和 `make upgrade` 会按当前配置[拉取镜像并启动](../scripts/deploy.sh)。
+打开[控制台](http://127.0.0.1:8080)并完成[入口检查](#开放入口前的检查)。停止服务用 `docker compose stop`。源码目录的 `make deploy` 和 `make upgrade` 会按当前配置[拉取镜像并启动](../scripts/deploy.sh)。
 
 ## 手动部署
 

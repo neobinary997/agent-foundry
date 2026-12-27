@@ -4,6 +4,7 @@
 
 - [0001　控制台登录使用服务端 Session](0001-login-session.md)
 - [0002　统一使用 PostgreSQL](0002-postgresql.md)
+- [0003　后端按限界上下文竖切与单域数据归属](0003-bounded-context-modular-monolith.md)
 
 ## 新增决策
 

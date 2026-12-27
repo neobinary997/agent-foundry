@@ -23,8 +23,9 @@
 
 - 仅当模型错误可重试、尚未发出思考或正文增量且未取消时，执行器才可重试。已展示的输出无法撤回。
 - Playground 停止生成时断开 SSE，已有 Run ID 时通过 [PlaygroundRunCanceller](../../src/main/java/com/agentfoundry/session/PlaygroundRunCanceller.java) 另发取消请求。断开输出无法证明后端已经停止。取消生效时 Run 为 `FAILED`，事件错误码为 [RunFailureCode.CANCELLED](../../src/main/java/com/agentfoundry/runtime/RunFailureCode.java)。查运行记录确认终态，远端工具或计费仍可能继续。
+- 管理端的在途模型连通性测试与 MCP 同步同样复用 [CancellationToken](../../src/main/java/com/agentfoundry/common/concurrent/CancellationToken.java)，经 [OperationRegistry](../../src/main/java/com/agentfoundry/operation/OperationRegistry.java) 按操作键取消。
 - 调度异常时即使落库失败也要发出 `run_failed`。会话活跃时间更新失败不能改写已完成的 Run。
 
 ## 扩展执行器
 
-新增 [AgentExecutor](../../src/main/java/com/agentfoundry/runtime/AgentExecutor.java) 时复用 [AgentEvent](../../src/main/java/com/agentfoundry/runtime/AgentEvent.java) 和 [CancellationToken](../../src/main/java/com/agentfoundry/common/concurrent/CancellationToken.java) 取消机制。外部执行器须隔离工作目录、限制工具与参数，不得继承数据库凭据和主密钥。
+`runtime` 保持纯执行内核定位，不访问数据库、不接触加解密。新增 [AgentExecutor](../../src/main/java/com/agentfoundry/runtime/AgentExecutor.java) 时复用 [AgentRunSpec](../../src/main/java/com/agentfoundry/runtime/AgentRunSpec.java)、[ModelEndpoint](../../src/main/java/com/agentfoundry/runtime/ModelEndpoint.java)、[RunRecorder](../../src/main/java/com/agentfoundry/runtime/RunRecorder.java)、[AgentEvent](../../src/main/java/com/agentfoundry/runtime/AgentEvent.java) 和 [CancellationToken](../../src/main/java/com/agentfoundry/common/concurrent/CancellationToken.java)。外部执行器须隔离工作目录、限制工具与参数，不得继承数据库凭据和主密钥。

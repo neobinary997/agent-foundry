@@ -72,7 +72,7 @@
 
 1. [会话](../src/main/resources/mapper/ChatSessionMapper.xml)须来自 `PLAYGROUND`、渠道为空、属主为本人，且会话键与会话的 Agent 一致。列表可按 Agent 筛选。[查看、加载历史和清空消息](../src/main/resources/mapper/ChatMessageMapper.xml)还要核对消息所属 Run 的归属。
 2. 流式请求省略会话键时创建新会话。指定的键必须对应所选 Agent 下的现有会话，不能借此重建已删除的会话。取消还要核对 Run 与在途任务的归属，禁止取消飞书任务。
-3. 管理端运行列表、计数、预览和详情使用[相同可见范围](../src/main/resources/mapper/AgentRunMapper.xml)，先过滤再分页或读取内容。渠道 Run 与会话均须无控制台属主，且渠道和 Agent 分别一致。渠道删除后相应 Run 不再可见。Playground Run 需无渠道且自身属主为本人，若会话仍在，来源、Agent 和属主必须一致。
+3. 管理端运行列表、计数、预览和详情在 [AgentRunAdminService](../src/main/java/com/agentfoundry/session/AgentRunAdminService.java) 与 [AgentRunMapper.xml](../src/main/resources/mapper/AgentRunMapper.xml) 中使用相同可见范围，先过滤再分页或读取内容。渠道 Run 与会话均须无控制台属主，且渠道和 Agent 分别一致；经 [ChannelExistenceLookup](../src/main/java/com/agentfoundry/session/ChannelExistenceLookup.java) 核对现存渠道，渠道删除后相应 Run 不再可见。Playground Run 需无渠道且自身属主为本人，若会话仍在，来源、Agent 和属主必须一致。
 4. 清空消息或删除会话均保留 Run 和检索摘要。会话删除后仅凭独立保存的 Run 归属确认本人权限。若删除会使原本存在属主或 Agent 冲突的 Run 重新可见，则拒绝删除并保留消息。
 
 来源或归属无法确认、相互冲突的记录一律不可读。对不可见的私有会话或 Run 返回 404，避免泄露其存在。归属校验失败时不创建 Run、不调用模型或工具、不改变数据。
