@@ -1,7 +1,7 @@
 package com.agentfoundry.mcp;
 
 import com.agentfoundry.config.HttpProperties;
-import com.agentfoundry.gateway.CancellationToken;
+import com.agentfoundry.common.concurrent.CancellationToken;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientSseClientTransport;

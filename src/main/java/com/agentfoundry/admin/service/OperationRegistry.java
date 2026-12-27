@@ -3,7 +3,7 @@ package com.agentfoundry.admin.service;
 import com.agentfoundry.auth.CurrentUser;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
-import com.agentfoundry.gateway.CancellationToken;
+import com.agentfoundry.common.concurrent.CancellationToken;
 import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Component;
 

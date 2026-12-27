@@ -1,7 +1,7 @@
 package com.agentfoundry.runtime;
 
 import com.agentfoundry.common.crypto.CryptoService;
-import com.agentfoundry.gateway.CancellationToken;
+import com.agentfoundry.common.concurrent.CancellationToken;
 import com.agentfoundry.gateway.LlmApiException;
 import com.agentfoundry.gateway.LlmClient;
 import com.agentfoundry.gateway.LlmClientRegistry;
@@ -128,7 +128,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
             boolean allowTools = Boolean.TRUE.equals(model.getSupportTools());
             if (agent.usesKnowledgeTool() && !allowTools) {
                 String reason = "工具检索需要支持工具调用的对话模型";
-                return finishFailed(context.runId(), "KNOWLEDGE_ERROR", reason, reason, 0, 0, 0, 0,
+                return finishFailed(context.runId(), RunFailureCode.KNOWLEDGE_ERROR, reason, reason, 0, 0, 0, 0,
                         startNanos, effectiveListener);
             }
 
@@ -142,7 +142,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                 }
                 log.warn("Knowledge retrieval failed: runId={}, type={}", context.runId(), ex.getClass().getName());
                 String reason = "知识库检索失败，请稍后重试或检查知识库配置";
-                return finishFailed(context.runId(), "KNOWLEDGE_ERROR", reason, reason, 0, 0, 0, 0,
+                return finishFailed(context.runId(), RunFailureCode.KNOWLEDGE_ERROR, reason, reason, 0, 0, 0, 0,
                         startNanos, effectiveListener);
             }
             workingMessages.add(LlmMessage.user(prompt.user()));
@@ -250,6 +250,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
 
                     safeEmit(effectiveListener, new AgentEvent.ToolCallStarted(
                             toolCall.id(),
+                            tools.toolName(toolCall),
                             tools.displayName(toolCall),
                             RunTools.forHistory(toolCall).argumentsJson()
                     ));
@@ -306,7 +307,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
             );
             safeEmit(effectiveListener, new AgentEvent.RunFailed(
                     context.runId(),
-                    AgentRunStatus.MAX_STEPS_EXCEEDED.name(),
+                    RunFailureCode.MAX_STEPS_EXCEEDED,
                     fallbackText
             ));
             return new AgentRunResult(
@@ -334,7 +335,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                     ? "模型服务暂时繁忙，请稍后重试（" + detail + "）"
                     : "模型调用失败：" + detail;
             return finishFailed(
-                    context.runId(), "LLM_ERROR", userMsg, detail,
+                    context.runId(), RunFailureCode.LLM_ERROR, userMsg, detail,
                     stepsExecuted, toolCallsExecuted, totalPromptTokens, totalCompletionTokens,
                     startNanos, effectiveListener
             );
@@ -348,7 +349,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
             log.error("Agent run failed unexpectedly: runId={}, type={}", context.runId(), ex.getClass().getName());
             String safeErr = "任务执行异常，请稍后重试";
             return finishFailed(
-                    context.runId(), "INTERNAL_ERROR", safeErr, safeErr,
+                    context.runId(), RunFailureCode.INTERNAL_ERROR, safeErr, safeErr,
                     stepsExecuted, toolCallsExecuted, totalPromptTokens, totalCompletionTokens,
                     startNanos, effectiveListener
             );
@@ -413,7 +414,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
     ) {
         long durationMs = nanosToMs(System.nanoTime() - startNanos);
         AgentRunStatus status = isTimeout ? AgentRunStatus.TIMEOUT : AgentRunStatus.FAILED;
-        String errorCode = isTimeout ? "TIMEOUT" : "CANCELLED";
+        RunFailureCode errorCode = isTimeout ? RunFailureCode.TIMEOUT : RunFailureCode.CANCELLED;
         String userMessage = isTimeout ? "任务执行超时，请缩小查询范围重试" : "运行已停止";
 
         agentRunMapper.updateFinished(
@@ -435,7 +436,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
 
     private AgentRunResult finishFailed(
             long runId,
-            String errorCode,
+            RunFailureCode errorCode,
             String userMessage,
             String errorMessage,
             int steps,

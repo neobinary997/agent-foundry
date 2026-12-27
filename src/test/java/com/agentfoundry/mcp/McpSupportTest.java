@@ -1,7 +1,7 @@
 package com.agentfoundry.mcp;
 
 import com.agentfoundry.config.HttpProperties;
-import com.agentfoundry.gateway.CancellationToken;
+import com.agentfoundry.common.concurrent.CancellationToken;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;

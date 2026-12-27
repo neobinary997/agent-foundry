@@ -1,6 +1,6 @@
 package com.agentfoundry.knowledge.retrieval;
 
-import com.agentfoundry.gateway.CancellationToken;
+import com.agentfoundry.common.concurrent.CancellationToken;
 import com.agentfoundry.knowledge.EmbeddingService;
 import com.agentfoundry.knowledge.store.VectorStore;
 import com.agentfoundry.persistence.mapper.KnowledgeRetrievalMapper;

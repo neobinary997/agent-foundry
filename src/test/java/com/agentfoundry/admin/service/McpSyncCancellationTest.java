@@ -1,7 +1,7 @@
 package com.agentfoundry.admin.service;
 
 import com.agentfoundry.common.crypto.CryptoService;
-import com.agentfoundry.gateway.CancellationToken;
+import com.agentfoundry.common.concurrent.CancellationToken;
 import com.agentfoundry.mcp.McpClientManager;
 import com.agentfoundry.mcp.McpServerConfig;
 import com.agentfoundry.mcp.McpToolRouter;

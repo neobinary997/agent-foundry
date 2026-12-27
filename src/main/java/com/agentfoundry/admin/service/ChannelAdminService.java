@@ -1,6 +1,8 @@
 package com.agentfoundry.admin.service;
 
 import com.agentfoundry.admin.dto.ChannelView;
+import com.agentfoundry.admin.dto.InboxView;
+import com.agentfoundry.admin.dto.PageResult;
 import com.agentfoundry.admin.dto.SaveChannelRequest;
 import com.agentfoundry.channel.ChannelChanged;
 import com.agentfoundry.channel.ChannelCredentials;
@@ -17,9 +19,12 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.List;
+import java.util.Set;
 
 @Service
 public class ChannelAdminService {
+    private static final Set<String> INBOX_STATUSES = Set.of("PENDING_AGENT", "QUEUED", "PROCESSING",
+            "COMPLETED", "FAILED", "EXPIRED", "IGNORED");
     private final ChannelMapper channels;
     private final ChannelInboxMapper inbox;
     private final AgentMapper agents;
@@ -43,6 +48,21 @@ public class ChannelAdminService {
 
     public ChannelView getById(Long id) {
         return ChannelView.from(requireChannel(id));
+    }
+
+    public PageResult<InboxView> listInbox(long channelId, String status, int page, int pageSize) {
+        requireChannel(channelId);
+        String filter = status == null || status.isBlank() ? null : status.trim();
+        if (filter != null && !INBOX_STATUSES.contains(filter)) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "收件箱状态无效");
+        }
+        if (page < 1 || pageSize < 1 || pageSize > 100) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "分页参数无效");
+        }
+        List<InboxView> items = inbox.list(channelId, filter, pageSize, (long) (page - 1) * pageSize).stream()
+                .map(InboxView::from)
+                .toList();
+        return new PageResult<>(items, inbox.count(channelId, filter), page, pageSize);
     }
 
     @Transactional

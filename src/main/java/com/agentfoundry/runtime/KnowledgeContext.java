@@ -1,6 +1,6 @@
 package com.agentfoundry.runtime;
 
-import com.agentfoundry.gateway.CancellationToken;
+import com.agentfoundry.common.concurrent.CancellationToken;
 import com.agentfoundry.knowledge.retrieval.KnowledgeHit;
 import com.agentfoundry.knowledge.retrieval.KnowledgeRetrievalService;
 import com.agentfoundry.persistence.mapper.AgentRunMapper;

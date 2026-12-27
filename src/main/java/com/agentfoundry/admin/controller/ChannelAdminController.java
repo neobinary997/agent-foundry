@@ -66,7 +66,7 @@ public class ChannelAdminController {
             @RequestParam(name = "status", required = false) String status,
             @RequestParam(name = "page", defaultValue = "1") int page,
             @RequestParam(name = "pageSize", defaultValue = "20") int pageSize) {
-        return ApiResponse.ok(inbox.list(id, status, page, pageSize));
+        return ApiResponse.ok(channels.listInbox(id, status, page, pageSize));
     }
 
     @PostMapping("/{id}/inbox/replay")

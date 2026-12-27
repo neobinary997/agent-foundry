@@ -1,7 +1,7 @@
 package com.agentfoundry.channel.feishu;
 
+import com.agentfoundry.channel.ChannelChatType;
 import com.agentfoundry.channel.ChannelMessage;
-import com.agentfoundry.session.ChatType;
 import com.lark.oapi.service.im.v1.model.P2MessageReceiveV1;
 import tools.jackson.databind.ObjectMapper;
 
@@ -28,11 +28,11 @@ final class FeishuMessageMapper {
         if (blank(senderId) || senderId.equals(botOpenId)) {
             return null;
         }
-        ChatType type;
+        ChannelChatType type;
         if ("p2p".equals(message.getChatType())) {
-            type = ChatType.DM;
+            type = ChannelChatType.DM;
         } else if ("group".equals(message.getChatType())) {
-            type = ChatType.GROUP;
+            type = ChannelChatType.GROUP;
         } else {
             return null;
         }
@@ -44,7 +44,7 @@ final class FeishuMessageMapper {
                 return null;
             }
         }
-        if (type == ChatType.GROUP) {
+        if (type == ChannelChatType.GROUP) {
             boolean mentioned = false;
             if (message.getMentions() != null) {
                 for (var mention : message.getMentions()) {

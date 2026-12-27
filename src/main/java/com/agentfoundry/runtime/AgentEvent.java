@@ -32,7 +32,7 @@ public sealed interface AgentEvent {
         }
     }
 
-    record ToolCallStarted(String toolCallId, String displayName, String argumentsJson) implements AgentEvent {
+    record ToolCallStarted(String toolCallId, String toolName, String displayName, String argumentsJson) implements AgentEvent {
         @Override
         public String eventType() {
             return "tool_call_started";
@@ -65,7 +65,7 @@ public sealed interface AgentEvent {
         }
     }
 
-    record RunFailed(long runId, String errorCode, String userMessage) implements AgentEvent {
+    record RunFailed(long runId, RunFailureCode errorCode, String userMessage) implements AgentEvent {
         @Override
         public String eventType() {
             return "run_failed";

@@ -1,7 +1,6 @@
 package com.agentfoundry.channel.feishu;
 
 import com.agentfoundry.channel.StreamingReplySink;
-import com.agentfoundry.runtime.AgentEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,46 +34,45 @@ public final class FeishuStreamingCardSink implements StreamingReplySink {
     }
 
     @Override
-    public synchronized void onEvent(AgentEvent event) {
+    public synchronized void onTextDelta(String delta) {
+        if (finished || delta == null || delta.isEmpty()) {
+            return;
+        }
+        body.append(delta);
+        progress = "";
+        dirty = true;
+        notifyAll();
+    }
+
+    @Override
+    public synchronized void onToolProgress(String safeToolName) {
         if (finished) {
             return;
         }
-        switch (event) {
-            case AgentEvent.TextDelta delta -> {
-                body.append(delta.delta());
-                progress = "";
-                dirty = true;
-            }
-            case AgentEvent.ToolCallStarted tool -> {
-                String name = tool.displayName();
-                if (name != null && name.length() <= 160) {
-                    String[] parts = name.split(" / ", -1);
-                    name = parts[parts.length - 1];
-                } else {
-                    name = null;
-                }
-                pendingTool = name != null && name.matches("[a-zA-Z0-9_.-]{1,64}")
-                        ? "🔧 正在调用工具：`" + name + "`…" : TOOL_PROGRESS;
-                progress = pendingTool;
-                dirty = true;
-            }
-            case AgentEvent.RunCompleted completed -> {
-                finalText = completed.finalText();
-                finished = true;
-            }
-            case AgentEvent.RunFailed failed -> {
-                finalText = switch (failed.errorCode() == null ? "" : failed.errorCode()) {
-                    case "MAX_STEPS_EXCEEDED" -> "任务步骤已达到上限，请拆分问题后重试。";
-                    case "TIMEOUT" -> "任务处理超时，请稍后重试。";
-                    case "CANCELLED" -> "任务已取消。";
-                    default -> FAILED;
-                };
-                finished = true;
-            }
-            default -> {
-                // Reasoning and tool payloads must never reach the channel.
-            }
+        pendingTool = safeToolName != null && safeToolName.matches("[a-zA-Z0-9_.-]{1,64}")
+                ? "🔧 正在调用工具：`" + safeToolName + "`…" : TOOL_PROGRESS;
+        progress = pendingTool;
+        dirty = true;
+        notifyAll();
+    }
+
+    @Override
+    public synchronized void onCompleted(String text) {
+        if (finished) {
+            return;
         }
+        finalText = text;
+        finished = true;
+        notifyAll();
+    }
+
+    @Override
+    public synchronized void onFailed(String safeUserMessage) {
+        if (finished) {
+            return;
+        }
+        finalText = safeUserMessage == null || safeUserMessage.isBlank() ? FAILED : safeUserMessage;
+        finished = true;
         notifyAll();
     }
 

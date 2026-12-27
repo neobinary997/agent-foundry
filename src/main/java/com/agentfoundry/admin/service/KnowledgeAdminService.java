@@ -5,7 +5,7 @@ import com.agentfoundry.admin.dto.PageResult;
 import com.agentfoundry.admin.dto.SaveKnowledgeBaseRequest;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
-import com.agentfoundry.gateway.CancellationToken;
+import com.agentfoundry.common.concurrent.CancellationToken;
 import com.agentfoundry.knowledge.document.ChunkingConfig;
 import com.agentfoundry.knowledge.retrieval.KnowledgeHit;
 import com.agentfoundry.knowledge.retrieval.KnowledgeRetrievalService;

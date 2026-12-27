@@ -1,24 +1,18 @@
 package com.agentfoundry.channel;
 
+import com.agentfoundry.common.concurrent.InMemoryKeyedSerialExecutor;
 import com.agentfoundry.persistence.entity.ChannelEntity;
+import com.agentfoundry.persistence.entity.ChannelInboxEntity;
 import com.agentfoundry.persistence.mapper.ChannelInboxMapper;
 import com.agentfoundry.persistence.mapper.ChannelMapper;
-import com.agentfoundry.session.ChatType;
-import com.agentfoundry.session.InboundMessage;
-import com.agentfoundry.session.SessionDispatcher;
-import com.agentfoundry.session.SessionSerialExecutor;
-import org.junit.jupiter.api.AfterEach;
-import com.agentfoundry.session.SessionExecutionHandle;
-import com.agentfoundry.admin.dto.InboxView;
 import com.agentfoundry.runtime.AgentEvent;
 import com.agentfoundry.runtime.AgentEventListener;
-import com.agentfoundry.runtime.AgentRunResult;
-import com.agentfoundry.runtime.AgentRunStatus;
-import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import com.agentfoundry.session.ChatType;
+import com.agentfoundry.session.DispatchHandle;
+import com.agentfoundry.session.DispatchOutcome;
+import com.agentfoundry.session.InboundMessage;
+import com.agentfoundry.session.MessageDispatcher;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -26,30 +20,52 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DuplicateKeyException;
 
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 class ChannelInboxServiceTest {
     private final ChannelInboxMapper inbox = mock(ChannelInboxMapper.class);
     private final ChannelMapper channels = mock(ChannelMapper.class);
     private final ChannelConnections connections = mock(ChannelConnections.class);
     private final ChannelConnection connection = mock(ChannelConnection.class);
-    private final SessionDispatcher dispatcher = mock(SessionDispatcher.class);
-    private final SessionSerialExecutor sessions = new SessionSerialExecutor();
+    private final MessageDispatcher dispatcher = mock(MessageDispatcher.class);
+    private final InMemoryKeyedSerialExecutor noticeExecutor = new InMemoryKeyedSerialExecutor();
+    private final InMemoryKeyedSerialExecutor replyExecutor = new InMemoryKeyedSerialExecutor();
     private ChannelInboxService service;
     private ChannelEntity channel;
 
     @BeforeEach
     void setUp() {
-        service = new ChannelInboxService(inbox, channels, connections, dispatcher, sessions, false);
+        service = new ChannelInboxService(inbox, channels, connections, dispatcher, noticeExecutor, replyExecutor, false);
         channel = new ChannelEntity();
         channel.setEnabled(true);
         when(channels.findById(1L)).thenReturn(channel);
         when(connections.current(1L, connection)).thenReturn(true);
-        var inserted = new java.util.concurrent.ConcurrentHashMap<String, InboxView>();
+        var inserted = new java.util.concurrent.ConcurrentHashMap<String, ChannelInboxEntity>();
         when(inbox.insert(any())).thenAnswer(call -> {
-            InboxView row = call.getArgument(0);
+            ChannelInboxEntity row = call.getArgument(0);
             inserted.put(row.externalMessageId(), row);
             return 1;
         });
@@ -58,15 +74,16 @@ class ChannelInboxServiceTest {
 
     @AfterEach
     void shutdown() {
-        sessions.destroy();
+        noticeExecutor.close();
+        replyExecutor.close();
     }
 
     @Test
     void receiveOnlyPersistsWithoutDispatchOrReply() {
         channel.setAgentId(3L);
         channel.setAgentEnabled(true);
-        var probe = new ChannelInboxService(inbox, channels, connections, dispatcher, sessions, true);
-        probe.receive(1, connection, new ChannelMessage("m1", "chat", "user", ChatType.DM, "hello"));
+        var probe = new ChannelInboxService(inbox, channels, connections, dispatcher, noticeExecutor, replyExecutor, true);
+        probe.receive(1, connection, new ChannelMessage("m1", "chat", "user", ChannelChatType.DM, "hello"));
         verify(inbox).insert(argThat(row -> row.status().equals("IGNORED") && row.content().equals("hello")));
         assertEquals(0, probe.replay(1));
         verifyNoInteractions(connection, dispatcher);
@@ -82,13 +99,13 @@ class ChannelInboxServiceTest {
             return null;
         }).when(connection).sendText(eq("one"), any(), any());
         var first = Thread.startVirtualThread(() -> service.receive(1, connection,
-                new ChannelMessage("one", "chat", "a", ChatType.DM, "hello")));
+                new ChannelMessage("one", "chat", "a", ChannelChatType.DM, "hello")));
         try {
             assertTrue(slow.await(2, TimeUnit.SECONDS));
             first.join(500);
             assertTrue(!first.isAlive(), "接收线程不应等待飞书回复");
-            service.receive(1, connection, new ChannelMessage("two", "chat", "a", ChatType.DM, "again"));
-            service.receive(1, connection, new ChannelMessage("three", "other", "b", ChatType.DM, "hey"));
+            service.receive(1, connection, new ChannelMessage("two", "chat", "a", ChannelChatType.DM, "again"));
+            service.receive(1, connection, new ChannelMessage("three", "other", "b", ChannelChatType.DM, "hey"));
             verify(connection, timeout(1500)).sendText(eq("three"), any(), any());
             verify(connection, never()).sendText(eq("two"), any(), any());
         } finally {
@@ -107,9 +124,9 @@ class ChannelInboxServiceTest {
             return "成员甲";
         });
         try {
-            service.receive(1, connection, new ChannelMessage("first", "chat", "a", ChatType.DM, "hello"));
+            service.receive(1, connection, new ChannelMessage("first", "chat", "a", ChannelChatType.DM, "hello"));
             assertTrue(lookup.await(1500, TimeUnit.MILLISECONDS));
-            service.receive(1, connection, new ChannelMessage("other", "group", "b", ChatType.GROUP, "hello"));
+            service.receive(1, connection, new ChannelMessage("other", "group", "b", ChannelChatType.GROUP, "hello"));
             verify(connection, timeout(1000)).sendText(eq("other"), any(), any());
         } finally {
             release.countDown();
@@ -121,7 +138,7 @@ class ChannelInboxServiceTest {
     @Test
     void duplicateDoesNotSendAnotherNotice() {
         doThrow(new DuplicateKeyException("duplicate")).when(inbox).insert(any());
-        service.receive(1, connection, new ChannelMessage("m1", "chat", "user", ChatType.DM, "hello"));
+        service.receive(1, connection, new ChannelMessage("m1", "chat", "user", ChannelChatType.DM, "hello"));
         verify(connection, never()).sendText(any(), any(), any());
         verifyNoInteractions(dispatcher);
     }
@@ -129,7 +146,7 @@ class ChannelInboxServiceTest {
     @Test
     void pendingLimitIgnoresAndNotifies() {
         when(inbox.countPendingSession("1:DM:user")).thenReturn(10L);
-        service.receive(1, connection, new ChannelMessage("m1", "chat", "user", ChatType.DM, "hello"));
+        service.receive(1, connection, new ChannelMessage("m1", "chat", "user", ChannelChatType.DM, "hello"));
         verify(inbox).insert(argThat(row -> row.status().equals("IGNORED")
                 && row.statusReason().equals("PENDING_LIMIT_EXCEEDED")));
         verify(connection, timeout(2000)).sendText(eq("m1"), eq("chat"), contains("10"));
@@ -138,7 +155,7 @@ class ChannelInboxServiceTest {
 
     @Test
     void unsupportedMessageIsDeduplicatedBeforeNotice() {
-        service.receive(1, connection, new ChannelMessage("m1", "chat", "user", ChatType.DM, null));
+        service.receive(1, connection, new ChannelMessage("m1", "chat", "user", ChannelChatType.DM, null));
         verify(inbox).insert(argThat(row -> row.status().equals("IGNORED")));
         verify(connection, timeout(2000)).sendText(eq("m1"), eq("chat"), contains("文本"));
     }
@@ -170,25 +187,30 @@ class ChannelInboxServiceTest {
         if (!delivered) {
             doThrow(new IllegalStateException("delivery failed")).when(sink).close();
         }
-        var row = new InboxView(10L, 1L, "m1", "1:GROUP:g", null, "GROUP", "g", "u", "成员",
+        var row = new ChannelInboxEntity(10L, 1L, "m1", "1:GROUP:g", null, "GROUP", "g", "u", "成员",
                 "hello", "PENDING_AGENT", null, null, null, null, null);
         when(connections.connected(1L)).thenReturn(connection);
         when(inbox.pending(1L)).thenReturn(List.of(row));
         when(inbox.queue(10L, 3L)).thenReturn(1, 0);
         when(connection.reply("m1", "g")).thenReturn(sink);
-        var future = new CompletableFuture<AgentRunResult>();
-        when(dispatcher.dispatch(any(), any(), isNull())).thenAnswer(call -> {
+        var future = new CompletableFuture<DispatchOutcome>();
+        when(dispatcher.dispatch(any(), any())).thenAnswer(call -> {
             AgentEventListener listener = call.getArgument(1);
             listener.onEvent(new AgentEvent.RunStarted(12L, 15L));
-            return new SessionExecutionHandle(12L, 15L, call.<InboundMessage>getArgument(0).sessionKey(), null, future);
+            return stubHandle(12L, 15L, "1:3:GROUP:g", future);
         });
         assertEquals(1, service.replay(1L));
         assertEquals(0, service.replay(1L));
-        verify(dispatcher, timeout(2000)).dispatch(argThat(message -> message.sessionKey().equals("1:3:GROUP:g")
-                && message.inboundMessageId() == 10L && message.agentId() == 3L), any(), isNull());
+        verify(dispatcher, timeout(2000)).dispatch(argThat(message ->
+                message instanceof InboundMessage.ChannelInbound ch
+                        && ch.channelId() == 1L
+                        && ch.agentId() == 3L
+                        && ch.chatType() == ChatType.GROUP
+                        && ch.externalChatId().equals("g")
+                        && ch.inboundMessageId() == 10L), any());
         verify(inbox, timeout(2000)).processing(10L, 12L);
         verify(sink, never()).close();
-        future.complete(new AgentRunResult(12L, AgentRunStatus.COMPLETED, "ok", 1, 0, 1, 1, null, 15));
+        future.complete(DispatchOutcome.completed(12L, "ok"));
         verify(sink, timeout(3000)).close();
         verify(inbox, timeout(3000)).finish(10L, delivered ? "COMPLETED" : "FAILED", summary);
     }
@@ -197,13 +219,13 @@ class ChannelInboxServiceTest {
     void queuedRunsKeepTheirAgentAndReplyOrderAcrossRebindingWhileOtherSessionsProceed() throws Exception {
         channel.setAgentId(3L);
         channel.setAgentEnabled(true);
-        var first = new CompletableFuture<AgentRunResult>();
-        var done = new AgentRunResult(12, AgentRunStatus.COMPLETED, "ok", 1, 0, 0, 0, null, 1);
+        var first = new CompletableFuture<DispatchOutcome>();
+        var done = DispatchOutcome.completed(12L, "ok");
         var started = new CountDownLatch(1);
         when(inbox.findByExternalId(eq(1L), anyString())).thenAnswer(call -> {
             String id = call.getArgument(1);
             String user = id.equals("3") ? "b" : "a";
-            return new InboxView(Long.valueOf(id), 1L, id, "1:DM:" + user, null, "DM", "chat", user, "成员",
+            return new ChannelInboxEntity(Long.valueOf(id), 1L, id, "1:DM:" + user, null, "DM", "chat", user, "成员",
                     "hello", "PENDING_AGENT", null, null, null, null, null);
         });
         when(inbox.queue(anyLong(), anyLong())).thenReturn(1);
@@ -212,21 +234,22 @@ class ChannelInboxServiceTest {
             when(reply.deliverySummary()).thenReturn("流式卡片，关流成功");
             return reply;
         });
-        when(dispatcher.dispatch(any(), any(), isNull())).thenAnswer(call -> {
-            InboundMessage msg = call.getArgument(0);
+        when(dispatcher.dispatch(any(), any())).thenAnswer(call -> {
+            InboundMessage.ChannelInbound msg = call.getArgument(0);
             boolean blocking = msg.inboundMessageId() == 1;
             if (blocking) started.countDown();
-            return new SessionExecutionHandle(12L, 15L, msg.sessionKey(), null,
-                    blocking ? first : CompletableFuture.completedFuture(done));
+            String key = InboundMessage.channelSessionKey(
+                    msg.channelId(), msg.agentId(), msg.chatType(), msg.senderId(), msg.externalChatId());
+            return stubHandle(12L, 15L, key, blocking ? first : CompletableFuture.completedFuture(done));
         });
         try {
-            service.receive(1, connection, new ChannelMessage("1", "chat", "a", ChatType.DM, "hello"));
+            service.receive(1, connection, new ChannelMessage("1", "chat", "a", ChannelChatType.DM, "hello"));
             assertTrue(started.await(2, TimeUnit.SECONDS));
             channel.setAgentId(4L);
-            service.receive(1, connection, new ChannelMessage("2", "chat", "a", ChatType.DM, "again"));
+            service.receive(1, connection, new ChannelMessage("2", "chat", "a", ChannelChatType.DM, "again"));
             channel.setAgentId(3L);
-            service.receive(1, connection, new ChannelMessage("3", "chat", "b", ChatType.DM, "other"));
-            service.receive(1, connection, new ChannelMessage("4", "chat", "a", ChatType.DM, "back"));
+            service.receive(1, connection, new ChannelMessage("3", "chat", "b", ChannelChatType.DM, "other"));
+            service.receive(1, connection, new ChannelMessage("4", "chat", "a", ChannelChatType.DM, "back"));
             verify(inbox, timeout(2000)).finish(eq(3L), eq("COMPLETED"), anyString());
             verify(connection, never()).reply("2", "chat");
         } finally {
@@ -238,9 +261,13 @@ class ChannelInboxServiceTest {
         order.verify(inbox).finish(eq(2L), eq("COMPLETED"), anyString());
         order.verify(inbox).finish(eq(4L), eq("COMPLETED"), anyString());
         var received = ArgumentCaptor.forClass(InboundMessage.class);
-        verify(dispatcher, times(4)).dispatch(received.capture(), any(), isNull());
+        verify(dispatcher, times(4)).dispatch(received.capture(), any());
         assertEquals(List.of("1:3:DM:a", "1:3:DM:b", "1:4:DM:a", "1:3:DM:a"),
-                received.getAllValues().stream().map(InboundMessage::sessionKey).toList());
+                received.getAllValues().stream()
+                        .map(msg -> (InboundMessage.ChannelInbound) msg)
+                        .map(ch -> InboundMessage.channelSessionKey(
+                                ch.channelId(), ch.agentId(), ch.chatType(), ch.senderId(), ch.externalChatId()))
+                        .toList());
         assertEquals(4L, received.getAllValues().get(2).agentId());
         verify(inbox).queue(2L, 4L);
     }
@@ -264,11 +291,11 @@ class ChannelInboxServiceTest {
             return null;
         }).when(connection).sendText(eq("one"), any(), any());
         try {
-            service.receive(1, connection, new ChannelMessage("one", "chat", "a", ChatType.DM, "hello"));
+            service.receive(1, connection, new ChannelMessage("one", "chat", "a", ChannelChatType.DM, "hello"));
             assertTrue(entered.await(2, TimeUnit.SECONDS));
-            service.receive(1, connection, new ChannelMessage("two", "chat", "a", ChatType.DM, "again"));
+            service.receive(1, connection, new ChannelMessage("two", "chat", "a", ChannelChatType.DM, "again"));
             assertEquals(2, service.ignore(1));
-            assertTrue(sessions.submit("notice:1:DM:a", drained::countDown));
+            assertTrue(noticeExecutor.submit("1:DM:a", drained::countDown));
         } finally {
             release.countDown();
         }
@@ -276,8 +303,8 @@ class ChannelInboxServiceTest {
         verify(connection, never()).sendText(eq("two"), any(), any());
     }
 
-    private static InboxView noticeRow(String id, String status) {
-        return new InboxView(1L, 1L, id, "1:DM:a", null, "DM", "chat", "a", null,
+    private static ChannelInboxEntity noticeRow(String id, String status) {
+        return new ChannelInboxEntity(1L, 1L, id, "1:DM:a", null, "DM", "chat", "a", null,
                 "hello", status, null, null, "未绑定可用 Agent", null, null);
     }
 
@@ -285,7 +312,7 @@ class ChannelInboxServiceTest {
     void replacementDuringSenderLookupDoesNotDispatchToOldConnection() throws Exception {
         channel.setAgentId(3L);
         channel.setAgentEnabled(true);
-        var row = new InboxView(10L, 1L, "m1", "1:GROUP:g", null, "GROUP", "g", "u", null,
+        var row = new ChannelInboxEntity(10L, 1L, "m1", "1:GROUP:g", null, "GROUP", "g", "u", null,
                 "hello", "PENDING_AGENT", null, null, null, null, null);
         when(connections.connected(1L)).thenReturn(connection);
         when(inbox.pending(1L)).thenReturn(List.of(row));
@@ -312,7 +339,41 @@ class ChannelInboxServiceTest {
     @Test
     void staleConnectionDoesNotInsert() {
         when(connections.current(1L, connection)).thenReturn(false);
-        service.receive(1, connection, new ChannelMessage("m1", "chat", "user", ChatType.DM, "hello"));
+        service.receive(1, connection, new ChannelMessage("m1", "chat", "user", ChannelChatType.DM, "hello"));
         verifyNoInteractions(inbox, dispatcher);
+    }
+
+    private static DispatchHandle stubHandle(
+            long runId,
+            long sessionId,
+            String sessionKey,
+            CompletableFuture<DispatchOutcome> future
+    ) {
+        return new DispatchHandle() {
+            @Override
+            public long runId() {
+                return runId;
+            }
+
+            @Override
+            public long sessionId() {
+                return sessionId;
+            }
+
+            @Override
+            public String sessionKey() {
+                return sessionKey;
+            }
+
+            @Override
+            public void cancel() {
+                future.cancel(false);
+            }
+
+            @Override
+            public CompletionStage<DispatchOutcome> completion() {
+                return future;
+            }
+        };
     }
 }

@@ -1,6 +1,5 @@
 package com.agentfoundry.channel.feishu;
 
-import com.agentfoundry.runtime.AgentEvent;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -8,25 +7,22 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FeishuStreamingCardSinkTest {
     @Test
     void sendsFinalTextAndClosesOnlyOnce() {
         var api = new RecordingApi();
         var sink = new FeishuStreamingCardSink(api, "message", "chat");
-        sink.onEvent(new AgentEvent.ReasoningDelta("private reasoning"));
-        sink.onEvent(new AgentEvent.ToolCallStarted("id", "tool", "secret"));
-        sink.onEvent(new AgentEvent.TextDelta("partial"));
-        sink.onEvent(new AgentEvent.RunCompleted(1, "final answer", 1, 0, 0));
+        sink.onToolProgress("tool");
+        sink.onTextDelta("partial");
+        sink.onCompleted("final answer");
         sink.close();
         sink.close();
         assertEquals("create", api.calls.getFirst());
         assertEquals("send", api.calls.get(1));
         assertEquals(List.of("update:final answer", "close"), api.calls.subList(api.calls.size() - 2, api.calls.size()));
-        assertFalse(api.calls.toString().contains("private reasoning"));
-        assertFalse(api.calls.toString().contains("secret"));
         assertEquals(1, api.calls.stream().filter("close"::equals).count());
     }
 
@@ -39,7 +35,7 @@ class FeishuStreamingCardSinkTest {
             }
         };
         var sink = new FeishuStreamingCardSink(api, "message", "chat");
-        sink.onEvent(new AgentEvent.RunCompleted(1, "answer", 1, 0, 0));
+        sink.onCompleted("answer");
         sink.close();
         sink.close();
         assertEquals(List.of("text:answer"), api.calls);
@@ -49,7 +45,7 @@ class FeishuStreamingCardSinkTest {
     void closesWithoutTerminalEventUsingAccumulatedText() {
         var api = new RecordingApi();
         var sink = new FeishuStreamingCardSink(api, "message", "chat");
-        sink.onEvent(new AgentEvent.TextDelta("partial"));
+        sink.onTextDelta("partial");
         sink.close();
         assertTrue(api.calls.contains("update:partial"));
         assertEquals("close", api.calls.getLast());
@@ -64,7 +60,7 @@ class FeishuStreamingCardSinkTest {
             }
         };
         var sink = new FeishuStreamingCardSink(api, "message", "chat");
-        sink.onEvent(new AgentEvent.RunCompleted(1, "answer", 1, 0, 0));
+        sink.onCompleted("answer");
         sink.close();
         assertEquals(List.of("create", "send", "close", "text:answer"), api.calls);
     }
@@ -73,10 +69,9 @@ class FeishuStreamingCardSinkTest {
     void presentsSafeFailureMessage() {
         var api = new RecordingApi();
         var sink = new FeishuStreamingCardSink(api, "message", "chat");
-        sink.onEvent(new AgentEvent.RunFailed(1, "TIMEOUT", "raw secret"));
+        sink.onFailed("任务处理超时，请稍后重试。");
         sink.close();
         assertTrue(api.calls.contains("update:任务处理超时，请稍后重试。"));
-        assertFalse(api.calls.toString().contains("raw secret"));
     }
 
     @Test
@@ -93,7 +88,7 @@ class FeishuStreamingCardSinkTest {
             }
         };
         var sink = new FeishuStreamingCardSink(api, "message", "chat");
-        sink.onEvent(new AgentEvent.RunCompleted(1, "answer", 1, 0, 0));
+        sink.onCompleted("answer");
         assertEquals("飞书回复发送失败", assertThrows(IllegalStateException.class, sink::close).getMessage());
     }
 
@@ -101,18 +96,25 @@ class FeishuStreamingCardSinkTest {
     void showsSafeToolNameEvenWhenToolFinishesImmediately() {
         var api = new RecordingApi();
         var sink = new FeishuStreamingCardSink(api, "message", "chat");
-        sink.onEvent(new AgentEvent.ToolCallStarted("id", "DBX Desktop / dbx_list_tables", "secret"));
-        sink.onEvent(new AgentEvent.ToolCallFinished("id", "DBX Desktop / dbx_list_tables", false, 1, "private"));
-        sink.onEvent(new AgentEvent.TextDelta("answer"));
-        sink.onEvent(new AgentEvent.RunCompleted(1, "answer", 1, 0, 0));
+        sink.onToolProgress("dbx_list_tables");
+        sink.onTextDelta("answer");
+        sink.onCompleted("answer");
         sink.close();
         assertTrue(api.calls.stream().anyMatch(call -> call.contains("dbx_list_tables")));
-        assertFalse(api.calls.toString().contains("secret"));
-        assertFalse(api.calls.toString().contains("private"));
         assertTrue(sink.deliverySummary().contains("流式卡片"));
         assertTrue(sink.deliverySummary().contains("工具进度 1 次"));
         assertTrue(sink.deliverySummary().contains("关流成功"));
-        assertFalse(sink.deliverySummary().contains("secret"));
+    }
+
+    @Test
+    void fallsBackToGenericToolProgressWhenNameIsBlankOrUnsafe() {
+        var api = new RecordingApi();
+        var sink = new FeishuStreamingCardSink(api, "message", "chat");
+        sink.onToolProgress("bad / name");
+        sink.onCompleted("answer");
+        sink.close();
+        assertTrue(api.calls.stream().anyMatch(call -> call.contains("🔧 正在调用工具…")));
+        assertFalse(api.calls.toString().contains("bad / name"));
     }
 
     @Test
@@ -129,7 +131,7 @@ class FeishuStreamingCardSinkTest {
             }
         };
         var sink = new FeishuStreamingCardSink(api, "message", "chat");
-        sink.onEvent(new AgentEvent.RunCompleted(1, "answer", 1, 0, 0));
+        sink.onCompleted("answer");
         assertThrows(IllegalStateException.class, sink::close);
         assertTrue(sink.deliverySummary().contains("发送失败"));
         assertTrue(sink.deliverySummary().contains("123"));
@@ -145,7 +147,7 @@ class FeishuStreamingCardSinkTest {
             }
         };
         var sink = new FeishuStreamingCardSink(api, "message", "chat");
-        sink.onEvent(new AgentEvent.RunCompleted(1, "answer", 1, 0, 0));
+        sink.onCompleted("answer");
         assertThrows(IllegalStateException.class, sink::close);
         assertEquals(List.of("create", "close"), api.calls);
         assertTrue(sink.deliverySummary().contains("未重复发送"));
@@ -160,7 +162,7 @@ class FeishuStreamingCardSinkTest {
             }
         };
         var sink = new FeishuStreamingCardSink(api, "message", "chat");
-        sink.onEvent(new AgentEvent.RunCompleted(1, "answer", 1, 0, 0));
+        sink.onCompleted("answer");
         sink.close();
         assertTrue(sink.deliverySummary().contains("关流失败"));
         assertTrue(sink.deliverySummary().contains("456"));

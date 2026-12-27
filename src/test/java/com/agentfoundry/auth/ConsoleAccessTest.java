@@ -5,6 +5,7 @@ import com.agentfoundry.admin.controller.LoginLogAdminController;
 import com.agentfoundry.admin.controller.UserAdminController;
 import com.agentfoundry.admin.service.*;
 import com.agentfoundry.common.api.RequestIdFilter;
+import com.agentfoundry.common.concurrent.KeyedSerialExecutor;
 import com.agentfoundry.common.exception.GlobalExceptionHandler;
 import com.agentfoundry.config.WebCorsConfig;
 import com.agentfoundry.mcp.McpToolRouter;
@@ -16,9 +17,7 @@ import com.agentfoundry.persistence.mapper.*;
 import com.agentfoundry.playground.PlaygroundController;
 import com.agentfoundry.playground.PlaygroundService;
 import com.agentfoundry.runtime.AgentExecutorRegistry;
-import com.agentfoundry.session.SessionContextLoader;
-import com.agentfoundry.session.SessionDispatcher;
-import com.agentfoundry.session.SessionSerialExecutor;
+import com.agentfoundry.session.SessionConfiguration;
 import jakarta.servlet.Filter;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.BeforeEach;
@@ -71,7 +70,7 @@ class ConsoleAccessTest {
             AccountAuthentication.class, LoginEvents.class, PasswordCodec.class, UserAdminController.class,
             UserAdminService.class, LoginLogAdminController.class, LoginLogAdminService.class, LoginLogListener.class,
             LoginLogWriter.class, PlaygroundController.class, PlaygroundService.class, AgentRunAdminController.class,
-            AgentRunAdminService.class, SessionDispatcher.class, SessionContextLoader.class})
+            AgentRunAdminService.class, SessionConfiguration.class})
     static class Config {
         @Bean DataSource dataSource() {
             return new EmbeddedDatabaseBuilder().setType(EmbeddedDatabaseType.H2)
@@ -91,7 +90,7 @@ class ConsoleAccessTest {
         @Bean @Primary AgentMapper testAgents() { return mock(AgentMapper.class); }
         @Bean @Primary LlmModelMapper models() { return mock(LlmModelMapper.class); }
         @Bean @Primary LlmProviderMapper providers() { return mock(LlmProviderMapper.class); }
-        @Bean SessionSerialExecutor queue() { return mock(SessionSerialExecutor.class); }
+        @Bean @Primary KeyedSerialExecutor queue() { return mock(KeyedSerialExecutor.class); }
         @Bean AgentExecutorRegistry executors() { return mock(AgentExecutorRegistry.class); }
         @Bean McpToolRouter tools() { return mock(McpToolRouter.class); }
     }
@@ -107,7 +106,7 @@ class ConsoleAccessTest {
     @Autowired LlmProviderMapper providers;
     @Autowired AgentRunMapper runs;
     @Autowired ChatMessageMapper messages;
-    @Autowired SessionSerialExecutor queue;
+    @Autowired KeyedSerialExecutor queue;
     @Autowired ObjectMapper json;
     private MockMvc mvc;
 

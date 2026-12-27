@@ -6,7 +6,7 @@ import com.agentfoundry.admin.dto.SaveMcpServerRequest;
 import com.agentfoundry.common.crypto.CryptoService;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
-import com.agentfoundry.gateway.CancellationToken;
+import com.agentfoundry.common.concurrent.CancellationToken;
 import com.agentfoundry.mcp.McpClientManager;
 import com.agentfoundry.mcp.McpEndpointUriParser;
 import com.agentfoundry.mcp.McpServerConfig;

@@ -1,6 +1,6 @@
 package com.agentfoundry.runtime;
 
-import com.agentfoundry.gateway.CancellationToken;
+import com.agentfoundry.common.concurrent.CancellationToken;
 import com.agentfoundry.gateway.ToolCall;
 import com.agentfoundry.gateway.ToolDefinition;
 import com.agentfoundry.mcp.McpServerConfig;

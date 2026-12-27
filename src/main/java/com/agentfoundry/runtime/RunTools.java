@@ -1,6 +1,6 @@
 package com.agentfoundry.runtime;
 
-import com.agentfoundry.gateway.CancellationToken;
+import com.agentfoundry.common.concurrent.CancellationToken;
 import com.agentfoundry.gateway.ToolCall;
 import com.agentfoundry.gateway.ToolDefinition;
 import com.agentfoundry.mcp.McpToolRouter;
@@ -41,6 +41,11 @@ public final class RunTools {
 
     static ToolCall forHistory(ToolCall call) {
         return isKnowledgeSearch(call.name()) ? new ToolCall(call.id(), call.name(), "{}") : call;
+    }
+
+    String toolName(ToolCall call) {
+        if (isKnowledgeSearch(call.name())) return KnowledgeSearchTool.NAME;
+        return remote.resolve(call.name()).map(ToolRegistry.RegisteredTool::originalToolName).orElse(call.name());
     }
 
     String displayName(ToolCall call) {

@@ -2,7 +2,7 @@ package com.agentfoundry.knowledge.indexing;
 
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
-import com.agentfoundry.gateway.CancellationToken;
+import com.agentfoundry.common.concurrent.CancellationToken;
 import com.agentfoundry.knowledge.EmbeddingService;
 import com.agentfoundry.knowledge.document.DocumentChunk;
 import com.agentfoundry.knowledge.document.DocumentChunker;

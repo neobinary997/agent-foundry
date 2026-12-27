@@ -19,11 +19,12 @@
 - SDK 回调只做[解析过滤](../../src/main/java/com/agentfoundry/channel/feishu/FeishuMessageMapper.java)和异步投递，返回后即可 ACK。**ACK 不保证落库**，此时若进程退出，尚未写入收件箱的消息可能丢失。
 - [收件箱](../../src/main/java/com/agentfoundry/channel/ChannelInboxService.java)按渠道和外部消息 ID 去重，[补跑](../business-rules.md#积压与补跑)时用条件更新避免重复认领。换绑时核对[历史归属](../business-rules.md#飞书换绑后的历史会话)。
 - 用户私聊或群聊 @ 当前机器人时，非文本消息去重后记为 `IGNORED`，正常模式下排队发送仅支持文本的提示。无法解析的文本或移除机器人 @ 后为空的文本直接丢弃，不进收件箱。
-- 通知、正式回复和 Agent 运行使用独立队列，避免回复任务占用执行队列并等待自身。过期提示应跳过。回复任务在查询姓名前后核对连接，连接被替换时终止投递。
+- 通知、正式回复和 Agent 运行使用各自独立的 [KeyedSerialExecutor](../../src/main/java/com/agentfoundry/common/concurrent/KeyedSerialExecutor.java) 实例，渠道队列与会话执行队列物理隔离，避免回复任务占用执行队列并等待自身。过期提示应跳过。回复任务在查询姓名前后核对连接，连接被替换时终止投递。
+- 渠道层通过 [MessageDispatcher](../../src/main/java/com/agentfoundry/session/MessageDispatcher.java) 投递 `InboundMessage.ChannelInbound`，不拼装执行会话键，也不依赖 `session` 内部调度实现或 `admin` DTO；管理端收件箱查询由 [ChannelAdminService](../../src/main/java/com/agentfoundry/admin/service/ChannelAdminService.java) 负责。
 
 ## 发送失败与排查
 
-[流式卡片](../../src/main/java/com/agentfoundry/channel/feishu/FeishuStreamingCardSink.java)合并增量，保留最近的工具进度。只展示安全的工具名和正文，隐藏思考、参数和结果。
+[ChannelEventBridge](../../src/main/java/com/agentfoundry/channel/ChannelEventBridge.java) 统一将 [AgentEvent](../../src/main/java/com/agentfoundry/runtime/AgentEvent.java) 翻译为面向渠道的 [StreamingReplySink](../../src/main/java/com/agentfoundry/channel/StreamingReplySink.java) 回调：只转发安全工具短名、正文增量和按 [RunFailureCode](../../src/main/java/com/agentfoundry/runtime/RunFailureCode.java) 映射的对外失败提示，拦截思考、参数与工具结果。[流式卡片](../../src/main/java/com/agentfoundry/channel/feishu/FeishuStreamingCardSink.java)仅依赖 `channel` 契约，专注合并增量、工具进度展示与降级发送。
 
 | 现象 | 判断与处理 |
 | --- | --- |

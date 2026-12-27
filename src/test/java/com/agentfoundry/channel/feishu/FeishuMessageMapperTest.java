@@ -1,6 +1,6 @@
 package com.agentfoundry.channel.feishu;
 
-import com.agentfoundry.session.ChatType;
+import com.agentfoundry.channel.ChannelChatType;
 import com.lark.oapi.service.im.v1.model.EventMessage;
 import com.lark.oapi.service.im.v1.model.EventSender;
 import com.lark.oapi.service.im.v1.model.MentionEvent;
@@ -22,7 +22,7 @@ class FeishuMessageMapperTest {
         event.getEvent().getMessage().setMentions(new MentionEvent[]{
                 mention("@_user_1", "bot"), mention("@_user_10", "other")});
         var result = mapper.map(event, "bot");
-        assertEquals(ChatType.GROUP, result.chatType());
+        assertEquals(ChannelChatType.GROUP, result.chatType());
         assertEquals("ask @_user_10", result.content());
     }
 
@@ -38,7 +38,7 @@ class FeishuMessageMapperTest {
     @Test
     void acceptsUnsupportedDirectMessageWithoutContent() {
         var result = mapper.map(event("p2p", "image", "{}"), "bot");
-        assertEquals(ChatType.DM, result.chatType());
+        assertEquals(ChannelChatType.DM, result.chatType());
         assertNull(result.content());
     }
 

@@ -5,6 +5,7 @@ import com.agentfoundry.channel.ChannelChanged;
 import com.agentfoundry.common.crypto.CryptoService;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.persistence.entity.ChannelEntity;
+import com.agentfoundry.persistence.entity.ChannelInboxEntity;
 import com.agentfoundry.persistence.mapper.AgentMapper;
 import com.agentfoundry.persistence.mapper.ChannelMapper;
 import com.agentfoundry.persistence.mapper.ChannelInboxMapper;
@@ -87,5 +88,26 @@ class ChannelAdminServiceTest {
         when(channels.findById(1L)).thenReturn(entity);
         assertThrows(BizException.class, () -> service.toggleEnabled(1L, true, null));
         verify(channels, never()).updateEnabled(anyLong(), anyBoolean());
+    }
+
+    @Test
+    void listsInboxWithValidationAndEntityMapping() {
+        ChannelEntity entity = new ChannelEntity();
+        entity.setId(1L);
+        when(channels.findById(1L)).thenReturn(entity);
+        var row = new ChannelInboxEntity(10L, 1L, "m1", "1:DM:u", "1:3:DM:u", "DM", "c1", "u", "甲",
+                "hello", "COMPLETED", 3L, 99L, "流式卡片", null, null);
+        when(inbox.list(1L, "COMPLETED", 20, 0L)).thenReturn(java.util.List.of(row));
+        when(inbox.count(1L, "COMPLETED")).thenReturn(1L);
+
+        var page = service.listInbox(1L, " COMPLETED ", 1, 20);
+        assertEquals(1L, page.total());
+        assertEquals(1, page.items().size());
+        assertEquals("m1", page.items().getFirst().externalMessageId());
+        assertEquals("1:3:DM:u", page.items().getFirst().executionSessionKey());
+
+        assertThrows(BizException.class, () -> service.listInbox(1L, "INVALID", 1, 20));
+        assertThrows(BizException.class, () -> service.listInbox(1L, null, 0, 20));
+        assertThrows(BizException.class, () -> service.listInbox(1L, null, 1, 101));
     }
 }

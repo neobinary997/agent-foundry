@@ -1,7 +1,7 @@
 package com.agentfoundry.runtime;
 
 import com.agentfoundry.common.crypto.CryptoService;
-import com.agentfoundry.gateway.CancellationToken;
+import com.agentfoundry.common.concurrent.CancellationToken;
 import com.agentfoundry.gateway.LlmApiException;
 import com.agentfoundry.gateway.LlmClient;
 import com.agentfoundry.gateway.LlmClientRegistry;
@@ -174,6 +174,9 @@ class NativeAgentExecutorTest {
                 "text_delta",
                 "run_completed"
         );
+        AgentEvent.ToolCallStarted startedTool = (AgentEvent.ToolCallStarted) events.get(2);
+        assertThat(startedTool.toolName()).isEqualTo("get_order");
+        assertThat(startedTool.displayName()).isEqualTo("erp / get_order");
         verify(chatMessageMapper, atLeastOnce()).insert(any(ChatMessageEntity.class));
         verify(agentRunMapper).updateFinished(
                 eq(99L), eq("COMPLETED"), eq(2), eq(1), eq(250), eq(50), eq(null), any(), any()
@@ -209,7 +212,7 @@ class NativeAgentExecutorTest {
         assertThat(result.stepsCount()).isEqualTo(2);
         assertThat(result.toolCallsCount()).isEqualTo(2);
         assertThat(events.getLast()).isInstanceOf(AgentEvent.RunFailed.class);
-        assertThat(((AgentEvent.RunFailed) events.getLast()).errorCode()).isEqualTo("MAX_STEPS_EXCEEDED");
+        assertThat(((AgentEvent.RunFailed) events.getLast()).errorCode()).isEqualTo(RunFailureCode.MAX_STEPS_EXCEEDED);
     }
 
     @Test
@@ -245,7 +248,7 @@ class NativeAgentExecutorTest {
         List<AgentEvent> cancelEvents = new ArrayList<>();
         AgentRunResult stopped = executor.execute(buildContext(3, 30), cancelEvents::add, cancelled);
         assertThat(stopped.status()).isEqualTo(AgentRunStatus.FAILED);
-        assertThat(((AgentEvent.RunFailed) cancelEvents.getLast()).errorCode()).isEqualTo("CANCELLED");
+        assertThat(((AgentEvent.RunFailed) cancelEvents.getLast()).errorCode()).isEqualTo(RunFailureCode.CANCELLED);
     }
 
     @Test
@@ -268,7 +271,7 @@ class NativeAgentExecutorTest {
             assertThat(result.status()).isEqualTo(AgentRunStatus.FAILED);
             assertThat(events.toString()).doesNotContain("private");
             assertThat(((AgentEvent.RunFailed) events.getLast()).errorCode())
-                    .isEqualTo(cancel ? "CANCELLED" : "KNOWLEDGE_ERROR");
+                    .isEqualTo(cancel ? RunFailureCode.CANCELLED : RunFailureCode.KNOWLEDGE_ERROR);
         }
     }
 
@@ -317,7 +320,7 @@ class NativeAgentExecutorTest {
         assertThat(result.status()).isEqualTo(AgentRunStatus.FAILED);
         assertThat(requests.get()).isEqualTo(1);
         verify(mcpToolRouter).execute(any(), any(), anyInt(), any());
-        assertThat(((AgentEvent.RunFailed) events.getLast()).errorCode()).isEqualTo("CANCELLED");
+        assertThat(((AgentEvent.RunFailed) events.getLast()).errorCode()).isEqualTo(RunFailureCode.CANCELLED);
     }
 
     @Test
@@ -340,7 +343,7 @@ class NativeAgentExecutorTest {
         List<AgentEvent> events = new ArrayList<>();
         AgentRunResult result = executor.execute(buildContext(5, 1), events::add, CancellationToken.none());
         assertThat(result.status()).isEqualTo(AgentRunStatus.TIMEOUT);
-        assertThat(((AgentEvent.RunFailed) events.getLast()).errorCode()).isEqualTo("TIMEOUT");
+        assertThat(((AgentEvent.RunFailed) events.getLast()).errorCode()).isEqualTo(RunFailureCode.TIMEOUT);
         verify(agentRunMapper).updateFinished(eq(99L), eq("TIMEOUT"), eq(1), eq(0), eq(0), eq(0),
                 any(), any(), any());
     }
@@ -459,7 +462,7 @@ class NativeAgentExecutorTest {
         });
         var events = new ArrayList<AgentEvent>();
         executor.execute(toolContext(true), events::add, token);
-        assertThat(((AgentEvent.RunFailed) events.getLast()).errorCode()).isEqualTo("CANCELLED");
+        assertThat(((AgentEvent.RunFailed) events.getLast()).errorCode()).isEqualTo(RunFailureCode.CANCELLED);
         assertThat(requests).hasValue(1);
         verifyNoInteractions(mcpToolRouter);
     }

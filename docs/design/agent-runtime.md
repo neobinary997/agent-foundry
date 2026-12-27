@@ -2,7 +2,7 @@
 
 ## 会话与上下文
 
-[同一会话](../business-rules.md#消息触发与会话隔离)按入队顺序串行执行，不同会话可以并发。[执行队列](../../src/main/java/com/agentfoundry/session/SessionSerialExecutor.java)满时直接失败。上轮结束后、本轮用户消息写入前加载历史，避免遗漏上轮回答或重复本轮输入。
+[同一会话](../business-rules.md#消息触发与会话隔离)通过 [MessageDispatcher](../../src/main/java/com/agentfoundry/session/MessageDispatcher.java) 入队并由 `session` 内部生成与校验会话键，按入队顺序串行执行，不同会话可以并发。[执行队列](../../src/main/java/com/agentfoundry/common/concurrent/InMemoryKeyedSerialExecutor.java)（由 [SessionConfiguration](../../src/main/java/com/agentfoundry/session/SessionConfiguration.java) 独立装配）满时直接失败。上轮结束后、本轮用户消息写入前加载历史，避免遗漏上轮回答或重复本轮输入。
 
 [历史窗口](../../src/main/java/com/agentfoundry/session/SessionContextLoader.java)可能截断工具调用。从首条用户消息开始回放，排除[内置检索调用及其结果](knowledge-base.md#历史与运行记录)。同一步的 MCP 结果齐全时保留整组，缺失时只保留非空的助手正文。跳过孤立的工具结果。
 
@@ -22,9 +22,9 @@
 ## 重试与取消
 
 - 仅当模型错误可重试、尚未发出思考或正文增量且未取消时，执行器才可重试。已展示的输出无法撤回。
-- Playground 停止生成时断开 SSE，已有 Run ID 时另发取消请求。断开输出无法证明后端已经停止。取消生效时 Run 为 `FAILED`，事件错误码为 `CANCELLED`。查运行记录确认终态，远端工具或计费仍可能继续。
+- Playground 停止生成时断开 SSE，已有 Run ID 时通过 [PlaygroundRunCanceller](../../src/main/java/com/agentfoundry/session/PlaygroundRunCanceller.java) 另发取消请求。断开输出无法证明后端已经停止。取消生效时 Run 为 `FAILED`，事件错误码为 [RunFailureCode.CANCELLED](../../src/main/java/com/agentfoundry/runtime/RunFailureCode.java)。查运行记录确认终态，远端工具或计费仍可能继续。
 - 调度异常时即使落库失败也要发出 `run_failed`。会话活跃时间更新失败不能改写已完成的 Run。
 
 ## 扩展执行器
 
-新增 [AgentExecutor](../../src/main/java/com/agentfoundry/runtime/AgentExecutor.java) 时复用 [AgentEvent](../../src/main/java/com/agentfoundry/runtime/AgentEvent.java) 和取消机制。外部执行器须隔离工作目录、限制工具与参数，不得继承数据库凭据和主密钥。
+新增 [AgentExecutor](../../src/main/java/com/agentfoundry/runtime/AgentExecutor.java) 时复用 [AgentEvent](../../src/main/java/com/agentfoundry/runtime/AgentEvent.java) 和 [CancellationToken](../../src/main/java/com/agentfoundry/common/concurrent/CancellationToken.java) 取消机制。外部执行器须隔离工作目录、限制工具与参数，不得继承数据库凭据和主密钥。

@@ -1,5 +1,6 @@
 package com.agentfoundry.session;
 
+import com.agentfoundry.common.concurrent.InMemoryKeyedSerialExecutor;
 import com.agentfoundry.gateway.LlmMessage;
 import com.agentfoundry.gateway.LlmRole;
 import com.agentfoundry.gateway.ToolCall;
@@ -59,7 +60,7 @@ class SessionLayerTest {
 
     @Test
     void serialExecutorEnforcesFifoPerSessionConcurrencyAcrossSessionsAndQueueLimit() throws Exception {
-        SessionSerialExecutor executor = new SessionSerialExecutor(3, Duration.ofMillis(10), false);
+        InMemoryKeyedSerialExecutor executor = new InMemoryKeyedSerialExecutor(3, Duration.ofMillis(10), false);
         try {
             // 1. Strict FIFO serial execution within the same sessionKey
             List<Integer> order = new CopyOnWriteArrayList<>();
@@ -120,7 +121,7 @@ class SessionLayerTest {
             int evicted = executor.evictIdleActors();
             assertThat(evicted).isGreaterThanOrEqualTo(2);
         } finally {
-            executor.destroy();
+            executor.close();
         }
     }
 

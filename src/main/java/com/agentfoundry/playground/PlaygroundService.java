@@ -5,7 +5,7 @@ import com.agentfoundry.admin.service.AgentRunAdminService;
 import com.agentfoundry.auth.CurrentUser;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
-import com.agentfoundry.gateway.CancellationToken;
+import com.agentfoundry.common.concurrent.CancellationToken;
 import com.agentfoundry.persistence.entity.AgentEntity;
 import com.agentfoundry.persistence.entity.ChatSessionEntity;
 import com.agentfoundry.persistence.mapper.AgentMapper;
@@ -14,9 +14,10 @@ import com.agentfoundry.persistence.mapper.ChatSessionMapper;
 import com.agentfoundry.runtime.AgentEvent;
 import com.agentfoundry.runtime.AgentEventListener;
 import com.agentfoundry.session.ChatType;
+import com.agentfoundry.session.DispatchHandle;
 import com.agentfoundry.session.InboundMessage;
-import com.agentfoundry.session.SessionDispatcher;
-import com.agentfoundry.session.SessionExecutionHandle;
+import com.agentfoundry.session.MessageDispatcher;
+import com.agentfoundry.session.PlaygroundRunCanceller;
 import com.agentfoundry.session.SessionSourceType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,7 +39,8 @@ public class PlaygroundService {
 
     private static final Logger log = LoggerFactory.getLogger(PlaygroundService.class);
 
-    private final SessionDispatcher sessionDispatcher;
+    private final MessageDispatcher messageDispatcher;
+    private final PlaygroundRunCanceller runCanceller;
     private final AgentMapper agentMapper;
     private final ChatSessionMapper sessionMapper;
     private final ChatMessageMapper messageMapper;
@@ -46,14 +48,16 @@ public class PlaygroundService {
     private final ObjectMapper objectMapper;
 
     public PlaygroundService(
-            SessionDispatcher sessionDispatcher,
+            MessageDispatcher messageDispatcher,
+            PlaygroundRunCanceller runCanceller,
             AgentMapper agentMapper,
             ChatSessionMapper sessionMapper,
             ChatMessageMapper messageMapper,
             AgentRunAdminService runAdminService,
             ObjectMapper objectMapper
     ) {
-        this.sessionDispatcher = sessionDispatcher;
+        this.messageDispatcher = messageDispatcher;
+        this.runCanceller = runCanceller;
         this.agentMapper = agentMapper;
         this.sessionMapper = sessionMapper;
         this.messageMapper = messageMapper;
@@ -145,23 +149,15 @@ public class PlaygroundService {
             }
         };
 
-        InboundMessage inbound = new InboundMessage(
+        InboundMessage inbound = new InboundMessage.PlaygroundInbound(
                 sessionKey,
-                SessionSourceType.PLAYGROUND,
-                ChatType.PLAYGROUND,
-                null,
                 req.agentId(),
-                null,
-                null,
-                Long.toString(user.id()),
+                user.id(),
                 user.displayName(),
-                req.message().trim(),
-                null,
-                null,
-                user.id()
+                req.message().trim()
         );
 
-        SessionExecutionHandle handle = sessionDispatcher.dispatch(inbound, listener, token);
+        DispatchHandle handle = messageDispatcher.dispatch(inbound, listener, token);
         sendSse(emitter, sendLock, completed, token, "session_info", Map.of(
                 "runId", handle.runId(),
                 "sessionId", handle.sessionId(),
@@ -171,7 +167,7 @@ public class PlaygroundService {
     }
 
     public PlaygroundCancelResponse cancelRun(CurrentUser user, long runId) {
-        return new PlaygroundCancelResponse(sessionDispatcher.cancelPlaygroundRun(runId, user.id()));
+        return new PlaygroundCancelResponse(runCanceller.cancelPlaygroundRun(runId, user.id()));
     }
 
     private void sendSse(

@@ -1,5 +1,6 @@
 package com.agentfoundry.session;
 
+import com.agentfoundry.common.concurrent.InMemoryKeyedSerialExecutor;
 import com.agentfoundry.common.crypto.CryptoService;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.gateway.LlmClient;
@@ -34,6 +35,7 @@ import com.agentfoundry.runtime.AgentRunStatus;
 import com.agentfoundry.runtime.AgentRuntimeType;
 import com.agentfoundry.runtime.KnowledgeContext;
 import com.agentfoundry.runtime.NativeAgentExecutor;
+import com.agentfoundry.runtime.RunFailureCode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -62,7 +64,7 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class SessionDispatcherTest {
-    private final SessionSerialExecutor queue = new SessionSerialExecutor();
+    private final InMemoryKeyedSerialExecutor queue = new InMemoryKeyedSerialExecutor();
     private final AgentMapper agents = mock(AgentMapper.class);
     private final ChatSessionMapper sessions = mock(ChatSessionMapper.class);
     private final ChatMessageMapper messages = mock(ChatMessageMapper.class);
@@ -73,7 +75,7 @@ class SessionDispatcherTest {
     private final AgentEntity agent = new AgentEntity();
     private final LlmModelEntity model = new LlmModelEntity();
     private final LlmProviderEntity provider = new LlmProviderEntity();
-    private SessionDispatcher dispatcher;
+    private DefaultSessionDispatcher dispatcher;
 
     @BeforeEach
     void setUp() {
@@ -101,29 +103,26 @@ class SessionDispatcherTest {
             return 1;
         });
         when(executor.runtimeType()).thenReturn(AgentRuntimeType.NATIVE);
-        dispatcher = new SessionDispatcher(queue, new SessionContextLoader(messages, new ObjectMapper()),
+        dispatcher = new DefaultSessionDispatcher(queue, new SessionContextLoader(messages, new ObjectMapper()),
                 new AgentExecutorRegistry(List.of(executor)), tools, agents, models, providers, sessions, messages, runs);
     }
 
     @AfterEach
     void tearDown() {
-        queue.destroy();
+        queue.close();
     }
 
     private InboundMessage message(String key) {
-        return new InboundMessage(key, SessionSourceType.PLAYGROUND, ChatType.PLAYGROUND, null,
-                1L, null, null, "7", "示例用户", "hello", null, null, 7L);
+        return new InboundMessage.PlaygroundInbound(key, 1L, 7L, "示例用户", "hello");
     }
 
     @ParameterizedTest
     @CsvSource({"PLAYGROUND, 住宿能报多少", "GROUP, '[甲]: 住宿能报多少'"})
     void playgroundAndFeishuGroupShareNativeKnowledgeToolLoop(ChatType type, String expectedPrompt) throws Exception {
         String question = "住宿能报多少";
-        var inbound = type == ChatType.GROUP
-                ? new InboundMessage("7:1:GROUP:g", SessionSourceType.CHANNEL, type, 7L,
-                        1L, "g", null, "u", "甲", question, null, null, null)
-                : new InboundMessage(session.getSessionKey(), SessionSourceType.PLAYGROUND, type, null,
-                        1L, null, null, "7", "甲", question, null, null, 7L);
+        InboundMessage inbound = type == ChatType.GROUP
+                ? new InboundMessage.ChannelInbound(7L, 1L, type, "g", "u", "甲", question, null)
+                : new InboundMessage.PlaygroundInbound(session.getSessionKey(), 1L, 7L, "甲", question);
         when(sessions.insert(any())).thenAnswer(call -> {
             call.<ChatSessionEntity>getArgument(0).setId(6L);
             return 1;
@@ -149,10 +148,10 @@ class SessionDispatcherTest {
         try {
             when(executor.execute(any(), any(), any())).thenAnswer(call -> nativeExecutor.execute(
                     call.getArgument(0), call.getArgument(1), call.getArgument(2)));
-            var result = dispatcher.dispatch(inbound, null, null).completionFuture().get(5, TimeUnit.SECONDS);
-            assertThat(result.status()).isEqualTo(AgentRunStatus.COMPLETED);
-            assertThat(result.toolCallsCount()).isOne();
-            assertThat(result.finalText()).contains("500 元", "资料 1");
+            var outcome = dispatcher.dispatch(inbound, null, null).completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            assertThat(outcome.succeeded()).isTrue();
+            assertThat(outcome.statusCode()).isEqualTo("COMPLETED");
+            assertThat(outcome.finalText()).contains("500 元", "资料 1");
             var context = ArgumentCaptor.forClass(AgentExecutionContext.class);
             verify(executor).execute(context.capture(), any(), any());
             assertThat(context.getValue().rawQuestion()).isEqualTo(question);
@@ -188,10 +187,12 @@ class SessionDispatcherTest {
         var handle = dispatcher.dispatch(message(session.getSessionKey()), events::add, null);
         model.setSupportTools(false);
         release.complete(null);
-        var result = handle.completionFuture().get(3, TimeUnit.SECONDS);
-        assertThat(result.status()).isEqualTo(AgentRunStatus.FAILED);
-        assertThat(result.errorMessage()).contains("工具调用");
-        assertThat(events).containsExactly(new AgentEvent.RunFailed(5L, "CONFIGURATION_ERROR", result.errorMessage()));
+        var outcome = handle.completion().toCompletableFuture().get(3, TimeUnit.SECONDS);
+        assertThat(outcome.succeeded()).isFalse();
+        assertThat(outcome.statusCode()).isEqualTo("FAILED");
+        assertThat(outcome.errorMessage()).contains("工具调用");
+        assertThat(events).containsExactly(
+                new AgentEvent.RunFailed(5L, RunFailureCode.CONFIGURATION_ERROR, outcome.errorMessage()));
         verifyNoInteractions(messages, tools);
         verify(executor, never()).execute(any(), any(), any());
     }
@@ -200,7 +201,8 @@ class SessionDispatcherTest {
     void cancellationRejectsConflictsBetweenPersistedAndQueuedOwnership() throws Exception {
         var release = new CompletableFuture<Void>();
         queue.submit(session.getSessionKey(), release::join);
-        var handle = dispatcher.dispatch(message(session.getSessionKey()), null, null);
+        List<AgentEvent> events = new ArrayList<>();
+        var handle = dispatcher.dispatch(message(session.getSessionKey()), events::add, null);
         try {
             var conflicting = new AgentRunEntity();
             conflicting.setId(5L);
@@ -210,12 +212,13 @@ class SessionDispatcherTest {
             conflicting.setSessionSourceType("PLAYGROUND");
             when(runs.findVisibleById(5L, 8L)).thenReturn(conflicting);
             assertThatThrownBy(() -> dispatcher.cancelPlaygroundRun(5L, 8L)).isInstanceOf(BizException.class);
-            assertThat(handle.cancellationToken().isCancelled()).isFalse();
         } finally {
-            handle.cancellationToken().cancel();
+            handle.cancel();
             release.complete(null);
         }
-        handle.completionFuture().get(3, TimeUnit.SECONDS);
+        var outcome = handle.completion().toCompletableFuture().get(3, TimeUnit.SECONDS);
+        assertThat(outcome.succeeded()).isFalse();
+        assertThat(events).containsExactly(new AgentEvent.RunFailed(5L, RunFailureCode.CANCELLED, "运行已停止"));
         verifyNoInteractions(messages, tools);
         verify(executor, never()).execute(any(), any(), any());
     }
@@ -225,13 +228,13 @@ class SessionDispatcherTest {
         when(tools.buildRegistryForAgent(1L)).thenThrow(new IllegalStateException("internal detail"));
         List<AgentEvent> events = new ArrayList<>();
         var handle = dispatcher.dispatch(message(session.getSessionKey()), events::add, null);
-        var result = handle.completionFuture().get(3, TimeUnit.SECONDS);
-        assertThat(result.status()).isEqualTo(AgentRunStatus.FAILED);
-        assertThat(result.errorMessage()).doesNotContain("internal detail");
+        var outcome = handle.completion().toCompletableFuture().get(3, TimeUnit.SECONDS);
+        assertThat(outcome.succeeded()).isFalse();
+        assertThat(outcome.errorMessage()).doesNotContain("internal detail");
         assertThat(events).containsExactly(new AgentEvent.RunStarted(5L, 4L),
-                new AgentEvent.RunFailed(5L, "INTERNAL_ERROR", result.errorMessage()));
+                new AgentEvent.RunFailed(5L, RunFailureCode.INTERNAL_ERROR, outcome.errorMessage()));
         verify(runs).updateFinished(eq(5L), eq("FAILED"), eq(0), eq(0), eq(0), eq(0),
-                eq(result.errorMessage()), any(), anyLong());
+                eq(outcome.errorMessage()), any(), anyLong());
     }
 
     @Test
@@ -241,9 +244,10 @@ class SessionDispatcherTest {
                 .thenThrow(new IllegalStateException("offline"));
         List<AgentEvent> events = new ArrayList<>();
         var handle = dispatcher.dispatch(message(session.getSessionKey()), events::add, null);
-        var result = handle.completionFuture().get(3, TimeUnit.SECONDS);
-        assertThat(result.status()).isEqualTo(AgentRunStatus.FAILED);
-        assertThat(events).containsExactly(new AgentEvent.RunFailed(5L, "INTERNAL_ERROR", result.errorMessage()));
+        var outcome = handle.completion().toCompletableFuture().get(3, TimeUnit.SECONDS);
+        assertThat(outcome.succeeded()).isFalse();
+        assertThat(events).containsExactly(
+                new AgentEvent.RunFailed(5L, RunFailureCode.INTERNAL_ERROR, outcome.errorMessage()));
     }
 
     @Test
@@ -256,7 +260,7 @@ class SessionDispatcherTest {
         });
         List<AgentEvent> events = new ArrayList<>();
         var handle = dispatcher.dispatch(message(session.getSessionKey()), events::add, null);
-        assertThat(handle.completionFuture().get(3, TimeUnit.SECONDS).status()).isEqualTo(AgentRunStatus.COMPLETED);
+        assertThat(handle.completion().toCompletableFuture().get(3, TimeUnit.SECONDS).succeeded()).isTrue();
         assertThat(events).containsExactly(new AgentEvent.RunStarted(5L, 4L), completed);
     }
 
@@ -303,6 +307,8 @@ class SessionDispatcherTest {
         var second = dispatchGroup(2L, "甲", "B 的消息");
         var back = dispatchGroup(1L, "乙", "继续");
 
+        assertThat(first.sessionKey()).isEqualTo("7:1:GROUP:g");
+        assertThat(second.sessionKey()).isEqualTo("7:2:GROUP:g");
         assertThat(second.sessionId()).isNotEqualTo(first.sessionId());
         assertThat(back.sessionId()).isEqualTo(first.sessionId());
         assertThat(contexts.getFirst().rawQuestion()).isEqualTo("查询");
@@ -312,26 +318,35 @@ class SessionDispatcherTest {
                 .containsExactly("[甲]: 查询", null, "仅 A 可见");
     }
 
-    private SessionExecutionHandle dispatchGroup(long agentId, String sender, String content) throws Exception {
-        var inbound = new InboundMessage("7:" + agentId + ":GROUP:g", SessionSourceType.CHANNEL, ChatType.GROUP,
-                7L, agentId, "g", null, sender, sender, content, null, null, null);
+    private DispatchHandle dispatchGroup(long agentId, String sender, String content) throws Exception {
+        InboundMessage inbound = new InboundMessage.ChannelInbound(
+                7L, agentId, ChatType.GROUP, "g", sender, sender, content, null);
         var handle = dispatcher.dispatch(inbound, null, null);
-        assertThat(handle.completionFuture().get(3, TimeUnit.SECONDS).status()).isEqualTo(AgentRunStatus.COMPLETED);
+        assertThat(handle.completion().toCompletableFuture().get(3, TimeUnit.SECONDS).succeeded()).isTrue();
         return handle;
     }
 
     @ParameterizedTest
-    @CsvSource({"7:DM:u, 1", "7:2:DM:u, 1", "7:1:DM:u, 2", "7:1:DM:other, 1", "8:1:DM:u, 1"})
-    void rejectsLegacyChannelKeysAndMismatchedOwnersBeforeLoadingHistory(String key, long storedAgentId) {
-        var inbound = new InboundMessage(key, SessionSourceType.CHANNEL, ChatType.DM,
-                7L, 1L, "chat", "u", "u", null, "hello", null, null, null);
+    @CsvSource({"2, 7, CHANNEL", "1, 8, CHANNEL", "1, 7, PLAYGROUND"})
+    void rejectsMismatchedStoredChannelSessionOwnersBeforeLoadingHistory(
+            long storedAgentId, long storedChannelId, String storedSourceType) {
+        InboundMessage inbound = new InboundMessage.ChannelInbound(
+                7L, 1L, ChatType.DM, "chat", "u", null, "hello", null);
         var existing = new ChatSessionEntity();
         existing.setId(10L);
-        existing.setSourceType("CHANNEL");
-        existing.setChannelId(7L);
-        existing.setSessionKey(key);
+        existing.setSourceType(storedSourceType);
+        existing.setChannelId(storedChannelId);
+        existing.setSessionKey("7:1:DM:u");
         existing.setAgentId(storedAgentId);
-        when(sessions.findBySessionKey(key)).thenReturn(existing);
+        when(sessions.findBySessionKey("7:1:DM:u")).thenReturn(existing);
+        assertThatThrownBy(() -> dispatcher.dispatch(inbound, null, null)).isInstanceOf(BizException.class);
+        verifyNoInteractions(runs, messages);
+    }
+
+    @Test
+    void rejectsInvalidChannelChatTypeBeforeLoadingHistory() {
+        InboundMessage inbound = new InboundMessage.ChannelInbound(
+                7L, 1L, ChatType.PLAYGROUND, "chat", "u", null, "hello", null);
         assertThatThrownBy(() -> dispatcher.dispatch(inbound, null, null)).isInstanceOf(BizException.class);
         verifyNoInteractions(runs, messages);
     }

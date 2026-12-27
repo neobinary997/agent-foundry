@@ -1,5 +1,7 @@
 package com.agentfoundry.gateway;
 
+
+import com.agentfoundry.common.concurrent.CancellationToken;
 public interface LlmClient {
 
     LlmProtocol protocol();

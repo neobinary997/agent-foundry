@@ -6,7 +6,7 @@ import com.agentfoundry.admin.service.AgentAdminService;
 import com.agentfoundry.admin.service.ChunkPreviewService;
 import com.agentfoundry.admin.service.KnowledgeAdminService;
 import com.agentfoundry.common.exception.BizException;
-import com.agentfoundry.gateway.CancellationToken;
+import com.agentfoundry.common.concurrent.CancellationToken;
 import com.agentfoundry.knowledge.EmbeddingService;
 import com.agentfoundry.knowledge.document.DocumentChunker;
 import com.agentfoundry.knowledge.document.OfficeDocumentParser;
