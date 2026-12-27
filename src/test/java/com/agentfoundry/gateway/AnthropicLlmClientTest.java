@@ -108,6 +108,7 @@ class AnthropicLlmClientTest {
 
         List<String> thinkingDeltas = new ArrayList<>();
         List<String> textDeltas = new ArrayList<>();
+        CancellationToken token = new CancellationToken();
         LlmResponse response = client.streamChat(request, new LlmStreamHandler() {
             @Override
             public void onReasoningDelta(String delta) {
@@ -118,7 +119,8 @@ class AnthropicLlmClientTest {
             public void onTextDelta(String delta) {
                 textDeltas.add(delta);
             }
-        }, CancellationToken.none());
+        }, token);
+        assertThat(token.listenerCount()).isZero();
 
         RecordedRequest recorded = server.takeRequest(2, TimeUnit.SECONDS);
         assertThat(recorded).isNotNull();
@@ -181,5 +183,38 @@ class AnthropicLlmClientTest {
                     assertThat(apiEx.safeMessage()).doesNotContain(key);
                     assertThat(apiEx.safeMessage()).contains("[REDACTED]");
                 });
+    }
+
+    @Test
+    void streamClosedWithoutMessageStopOrStopReasonMarksIncomplete() {
+        String truncatedSse = """
+                event: message_start
+                data: {"type":"message_start","message":{"usage":{"input_tokens":10,"output_tokens":0}}}
+
+                event: content_block_delta
+                data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"未完成内容"}}
+
+                """;
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(truncatedSse));
+
+        LlmRequest request = new LlmRequest(
+                server.url("/").toString(),
+                "sk-ant-test",
+                Map.of(),
+                "claude-sonnet-4-5",
+                null,
+                List.of(LlmMessage.user("Hi")),
+                List.of(),
+                null,
+                64,
+                10
+        );
+
+        LlmResponse response = client.streamChat(request, LlmStreamHandler.NOOP, CancellationToken.none());
+        assertThat(response.text()).isEqualTo("未完成内容");
+        assertThat(response.isIncompleteStream()).isTrue();
     }
 }

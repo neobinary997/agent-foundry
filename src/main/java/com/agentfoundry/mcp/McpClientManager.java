@@ -130,11 +130,12 @@ public class McpClientManager implements DisposableBean {
         }
         Thread callerThread = Thread.currentThread();
         AtomicBoolean finished = new AtomicBoolean(false);
-        token.onCancel(() -> {
+        Runnable cancelAction = () -> {
             if (finished.compareAndSet(false, true)) {
                 callerThread.interrupt();
             }
-        });
+        };
+        token.onCancel(cancelAction);
         try {
             McpSchema.CallToolRequest request = new McpSchema.CallToolRequest(
                     originalToolName, arguments != null ? arguments : Map.of());
@@ -149,6 +150,7 @@ public class McpClientManager implements DisposableBean {
             throw ex;
         } finally {
             finished.set(true);
+            token.removeOnCancel(cancelAction);
             if (Thread.interrupted() && !token.isCancelled()) {
                 Thread.currentThread().interrupt();
             }

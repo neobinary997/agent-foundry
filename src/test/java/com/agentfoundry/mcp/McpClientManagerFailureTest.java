@@ -43,8 +43,10 @@ class McpClientManagerFailureTest {
         doReturn(client).when(manager).getOrCreateClient(config);
         when(client.callTool(any())).thenThrow(new IllegalStateException("Connection closed"));
 
-        assertThatThrownBy(() -> manager.callTool(config, "write", Map.of(), CancellationToken.none()))
+        var token = new CancellationToken();
+        assertThatThrownBy(() -> manager.callTool(config, "write", Map.of(), token))
                 .isInstanceOf(IllegalStateException.class);
+        assertThat(token.listenerCount()).isZero();
         verify(client, times(1)).callTool(any());
     }
 
@@ -90,5 +92,55 @@ class McpClientManagerFailureTest {
                 .hasMessageContaining("已取消");
         verify(client, atLeastOnce()).close();
         assertThat(Thread.currentThread().isInterrupted()).isFalse();
+    }
+
+    @Test
+    void routerValidatesJsonAndSchemaBeforeCallingRemoteServer() {
+        var manager = mock(McpClientManager.class);
+        var router = new McpToolRouter(null, manager, null, new ObjectMapper());
+        var config = new McpServerConfig(1L, "erp", McpTransportType.STREAMABLE_HTTP,
+                "http://localhost/mcp", Map.of(), "", 5);
+        Map<String, Object> schema = Map.of(
+                "type", "object",
+                "required", List.of("orderId"),
+                "additionalProperties", false,
+                "properties", Map.of(
+                        "orderId", Map.of("type", "string"),
+                        "limit", Map.of("type", "integer")
+                )
+        );
+        var registry = ToolRegistry.builder().registerServerTools(config,
+                List.of(new McpToolDescriptor("get_order", "查询订单", schema)), null).build();
+
+        var badJson = router.execute(registry, new ToolCall("1", "mcp_1__get_order", "{bad"), 1024, CancellationToken.none());
+        assertThat(badJson.isError()).isTrue();
+        assertThat(badJson.content()).contains("JSON 格式无效");
+
+        var nonObject = router.execute(registry, new ToolCall("2", "mcp_1__get_order", "[1,2]"), 1024, CancellationToken.none());
+        assertThat(nonObject.isError()).isTrue();
+        assertThat(nonObject.content()).contains("JSON 对象");
+
+        var missingReq = router.execute(registry, new ToolCall("3", "mcp_1__get_order", "{}"), 1024, CancellationToken.none());
+        assertThat(missingReq.isError()).isTrue();
+        assertThat(missingReq.content()).contains("缺少必填字段").contains("orderId");
+
+        var extraField = router.execute(registry, new ToolCall("4", "mcp_1__get_order", "{\"orderId\":\"A1\",\"foo\":1}"),
+                1024, CancellationToken.none());
+        assertThat(extraField.isError()).isTrue();
+        assertThat(extraField.content()).contains("未定义字段").contains("foo");
+
+        var wrongType = router.execute(registry, new ToolCall("5", "mcp_1__get_order", "{\"orderId\":\"A1\",\"limit\":\"ten\"}"),
+                1024, CancellationToken.none());
+        assertThat(wrongType.isError()).isTrue();
+        assertThat(wrongType.content()).contains("类型不匹配").contains("limit");
+
+        verifyNoInteractions(manager);
+
+        when(manager.callTool(any(), eq("get_order"), eq(Map.of("orderId", "A1", "limit", 10)), any()))
+                .thenReturn(new McpClientManager.RawCallResult(false, "{\"ok\":true}"));
+        var valid = router.execute(registry, new ToolCall("6", "mcp_1__get_order", "{\"orderId\":\"A1\",\"limit\":10}"),
+                1024, CancellationToken.none());
+        assertThat(valid.isError()).isFalse();
+        assertThat(valid.content()).isEqualTo("{\"ok\":true}");
     }
 }

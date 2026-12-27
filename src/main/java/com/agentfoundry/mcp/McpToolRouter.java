@@ -27,6 +27,7 @@ public class McpToolRouter {
     private final McpClientManager clientManager;
     private final CryptoService cryptoService;
     private final ObjectMapper objectMapper;
+    private final ToolArgumentValidator argumentValidator;
 
     public McpToolRouter(
             McpServerMapper mcpServerMapper,
@@ -38,6 +39,7 @@ public class McpToolRouter {
         this.clientManager = clientManager;
         this.cryptoService = cryptoService;
         this.objectMapper = objectMapper;
+        this.argumentValidator = new ToolArgumentValidator(objectMapper);
     }
 
     public ToolRegistry buildRegistry(List<McpBindingSpec> bindings) {
@@ -85,17 +87,17 @@ public class McpToolRouter {
         }
         ToolRegistry.RegisteredTool target = resolved.get();
 
-        Map<String, Object> arguments;
-        try {
-            arguments = parseArguments(toolCall.argumentsJson());
-        } catch (RuntimeException ex) {
+        ToolArgumentValidator.ValidationResult validation =
+                argumentValidator.parseAndValidate(toolCall.argumentsJson(), target.inputSchema());
+        if (!validation.isValid()) {
             return new ToolExecutionResult(
                     true,
-                    "工具参数 JSON 解析失败，请检查参数格式后重试",
+                    validation.errorMessage(),
                     nanosToMs(System.nanoTime() - startNanos),
                     target.displayName()
             );
         }
+        Map<String, Object> arguments = validation.arguments();
 
         try {
             McpClientManager.RawCallResult raw = clientManager.callTool(
@@ -163,14 +165,6 @@ public class McpToolRouter {
         }
         String json = cryptoService.decrypt(encrypted);
         return objectMapper.readValue(json, new TypeReference<>() {});
-    }
-
-    private Map<String, Object> parseArguments(String argumentsJson) {
-        if (argumentsJson == null || argumentsJson.isBlank()) {
-            return Map.of();
-        }
-        Map<String, Object> parsed = objectMapper.readValue(argumentsJson, new TypeReference<>() {});
-        return parsed == null ? Map.of() : new LinkedHashMap<>(parsed);
     }
 
     private static long nanosToMs(long nanos) {

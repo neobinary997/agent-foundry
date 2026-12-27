@@ -59,6 +59,9 @@ public final class RunTools {
         if (isKnowledgeSearch(call.name()) && search != null) {
             // Multiple calls can arrive in the same step. The tool enforces the remaining budget per call.
             var response = search.execute(call, maxChars, token);
+            if (token.isCancelled()) {
+                return new Outcome(response.tool(), "");
+            }
             var entry = KnowledgeTrace.Call.of(response.status(), response.tool().durationMs(), response.hits(), sourceCount);
             sourceCount += entry.hits().size();
             calls.add(entry);

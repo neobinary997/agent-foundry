@@ -9,7 +9,9 @@ import com.agentfoundry.gateway.LlmRequest;
 import com.agentfoundry.gateway.LlmResponse;
 import com.agentfoundry.gateway.LlmStreamHandler;
 import com.agentfoundry.gateway.ToolCall;
+import com.agentfoundry.gateway.ToolDefinition;
 import com.agentfoundry.mcp.McpToolRouter;
+import com.agentfoundry.mcp.ToolExecutionResult;
 import com.agentfoundry.mcp.ToolRegistry;
 import com.agentfoundry.mcp.ToolResultTruncator;
 import org.slf4j.Logger;
@@ -27,6 +29,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.IntFunction;
 
 @Component
 public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
@@ -35,6 +38,12 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
     private static final int MAX_PRE_STREAM_RETRIES = 2;
     private static final long[] RETRY_BACKOFF_MS = {500L, 1500L};
     private static final int TOOL_PREVIEW_MAX_CHARS = 400;
+    private static final String FINAL_STEP_SYSTEM_HINT =
+            "\n当前已达到最后一步推理上限，不可再调用工具。请直接基于已有信息总结回答；若有未完成项或缺少的数据，请明确说明。";
+    private static final String TRUNCATED_OUTPUT_NOTICE =
+            "\n\n（注：回复已达到单次最大输出长度限制，内容可能不完整。）";
+    private static final String CONTENT_FILTER_NOTICE =
+            "（模型触发安全过滤，未返回完整内容。）";
 
     private final LlmClientRegistry llmClientRegistry;
     private final McpToolRouter mcpToolRouter;
@@ -80,6 +89,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
 
         int maxSteps = agent.maxSteps() > 0 ? agent.maxSteps() : 10;
         int runTimeoutSeconds = agent.runTimeoutSeconds() > 0 ? agent.runTimeoutSeconds() : 180;
+        long deadlineNanos = startNanos + TimeUnit.SECONDS.toNanos(runTimeoutSeconds);
         int toolResultMaxChars = agent.toolResultMaxChars() > 0
                 ? agent.toolResultMaxChars()
                 : ToolResultTruncator.DEFAULT_MAX_CHARS;
@@ -123,6 +133,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
             workingMessages.add(LlmMessage.user(prompt.user()));
             var tools = new RunTools(allowTools ? context.toolRegistry() : ToolRegistry.empty(), mcpToolRouter,
                     prompt.search(), trace -> knowledge.record(recorder, context.runId(), trace));
+            var loopGuard = new ToolLoopGuard(objectMapper);
 
             for (int step = 1; step <= maxSteps; step++) {
                 if (token.isCancelled()) {
@@ -132,23 +143,47 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                     );
                 }
 
+                int stepTimeoutSeconds = remainingTimeoutSeconds(deadlineNanos, providerTimeout);
+                if (stepTimeoutSeconds <= 0) {
+                    timedOut.set(true);
+                    token.cancel();
+                    return finishCancelledOrTimedOut(
+                            recorder, context.runId(), true, stepsExecuted, toolCallsExecuted,
+                            totalPromptTokens, totalCompletionTokens, startNanos, effectiveListener
+                    );
+                }
+
                 stepsExecuted = step;
                 safeEmit(effectiveListener, new AgentEvent.StepStarted(step));
 
-                LlmRequest request = new LlmRequest(
-                        model.baseUrl(),
-                        model.apiKey(),
-                        model.extraHeaders(),
-                        model.modelCode(),
-                        prompt.system(),
-                        workingMessages,
-                        tools.definitions(),
-                        agent.temperature(),
-                        effectiveMaxTokens,
-                        Math.min(providerTimeout, runTimeoutSeconds)
-                );
+                List<ToolDefinition> availableTools = tools.definitions();
+                boolean finalStep = (step == maxSteps);
+                boolean finalizeWithoutTools = finalStep && (!availableTools.isEmpty() || toolCallsExecuted > 0);
+                List<ToolDefinition> stepTools = finalizeWithoutTools ? List.of() : availableTools;
+                String stepSystemPrompt = finalizeWithoutTools
+                        ? prompt.system() + FINAL_STEP_SYSTEM_HINT
+                        : prompt.system();
 
-                LlmResponse response = invokeLlmWithRetry(llmClient, request, effectiveListener, token);
+                LlmResponse response = invokeLlmWithRetry(
+                        llmClient,
+                        timeoutSec -> new LlmRequest(
+                                model.baseUrl(),
+                                model.apiKey(),
+                                model.extraHeaders(),
+                                model.modelCode(),
+                                stepSystemPrompt,
+                                workingMessages,
+                                stepTools,
+                                agent.temperature(),
+                                effectiveMaxTokens,
+                                timeoutSec
+                        ),
+                        deadlineNanos,
+                        providerTimeout,
+                        timedOut,
+                        effectiveListener,
+                        token
+                );
 
                 totalPromptTokens += response.tokenUsage().promptTokens();
                 totalCompletionTokens += response.tokenUsage().completionTokens();
@@ -161,10 +196,20 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                 }
 
                 if (response.toolCalls().isEmpty()) {
+                    String finalText = response.text();
+                    if (response.isTruncatedByLength()) {
+                        log.warn("LLM response truncated by max_tokens: runId={}, step={}, finishReason={}",
+                                context.runId(), step, response.finishReason());
+                        safeEmit(effectiveListener, new AgentEvent.TextDelta(TRUNCATED_OUTPUT_NOTICE));
+                        finalText = finalText + TRUNCATED_OUTPUT_NOTICE;
+                    } else if (finalText.isBlank() && "content_filter".equalsIgnoreCase(response.finishReason())) {
+                        safeEmit(effectiveListener, new AgentEvent.TextDelta(CONTENT_FILTER_NOTICE));
+                        finalText = CONTENT_FILTER_NOTICE;
+                    }
                     recorder.recordAssistantMessage(
                             context.sessionId(),
                             context.runId(),
-                            response.text(),
+                            finalText,
                             emptyToNull(response.reasoningContent()),
                             null
                     );
@@ -182,7 +227,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                     );
                     safeEmit(effectiveListener, new AgentEvent.RunCompleted(
                             context.runId(),
-                            response.text(),
+                            finalText,
                             stepsExecuted,
                             totalPromptTokens,
                             totalCompletionTokens
@@ -190,7 +235,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                     return new AgentRunResult(
                             context.runId(),
                             AgentRunStatus.COMPLETED,
-                            response.text(),
+                            finalText,
                             stepsExecuted,
                             toolCallsExecuted,
                             totalPromptTokens,
@@ -198,6 +243,22 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                             null,
                             durationMs
                     );
+                }
+
+                if (response.isTruncatedByLength()) {
+                    log.warn("LLM tool call truncated by max_tokens: runId={}, step={}, finishReason={}",
+                            context.runId(), step, response.finishReason());
+                    String reason = "模型输出达到最大长度限制，工具调用参数被截断，请增大最大输出 Token 或拆解问题后重试";
+                    return finishFailed(
+                            recorder, context.runId(), RunFailureCode.LLM_ERROR, reason, reason,
+                            stepsExecuted, toolCallsExecuted, totalPromptTokens, totalCompletionTokens,
+                            startNanos, effectiveListener
+                    );
+                }
+
+                if (finalStep) {
+                    // Do not execute tools on the final step when no subsequent inference step exists to consume results.
+                    break;
                 }
 
                 String toolCallsJson = objectMapper.writeValueAsString(
@@ -230,9 +291,28 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                             RunTools.forHistory(toolCall).argumentsJson()
                     ));
 
-                    var outcome = tools.execute(toolCall, toolResultMaxChars, token);
+                    var blockedReason = loopGuard.checkBeforeExecute(toolCall);
+                    RunTools.Outcome outcome;
+                    if (blockedReason.isPresent()) {
+                        String blockedMsg = blockedReason.get();
+                        log.warn("Tool loop guard blocked repeated call: runId={}, step={}, tool={}",
+                                context.runId(), step, tools.toolName(toolCall));
+                        outcome = new RunTools.Outcome(
+                                new ToolExecutionResult(true, blockedMsg, 0L, tools.displayName(toolCall)),
+                                blockedMsg
+                        );
+                    } else {
+                        outcome = tools.execute(toolCall, toolResultMaxChars, token);
+                        if (token.isCancelled()) {
+                            return finishCancelledOrTimedOut(
+                                    recorder, context.runId(), timedOut.get(), stepsExecuted, toolCallsExecuted,
+                                    totalPromptTokens, totalCompletionTokens, startNanos, effectiveListener
+                            );
+                        }
+                        toolCallsExecuted++;
+                        loopGuard.recordResult(toolCall, outcome.result().isError());
+                    }
                     var toolResult = outcome.result();
-                    toolCallsExecuted++;
 
                     recorder.recordToolMessage(
                             context.sessionId(),
@@ -257,6 +337,13 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                             buildPreview(outcome.historyContent())
                     ));
                 }
+            }
+
+            if (token.isCancelled()) {
+                return finishCancelledOrTimedOut(
+                        recorder, context.runId(), timedOut.get(), stepsExecuted, toolCallsExecuted,
+                        totalPromptTokens, totalCompletionTokens, startNanos, effectiveListener
+                );
             }
 
             String fallbackText = "任务执行步数已达到上限（" + maxSteps + " 步），请拆解问题或稍后重试。";
@@ -328,12 +415,22 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
 
     private LlmResponse invokeLlmWithRetry(
             LlmClient llmClient,
-            LlmRequest request,
+            IntFunction<LlmRequest> requestFactory,
+            long deadlineNanos,
+            int providerTimeoutSeconds,
+            AtomicBoolean timedOut,
             AgentEventListener listener,
             CancellationToken token
     ) {
         int attempt = 0;
         while (true) {
+            int timeoutSeconds = remainingTimeoutSeconds(deadlineNanos, providerTimeoutSeconds);
+            if (timeoutSeconds <= 0) {
+                timedOut.set(true);
+                token.cancel();
+                throw new LlmApiException(0, false, "任务执行超时");
+            }
+            LlmRequest request = requestFactory.apply(timeoutSeconds);
             AtomicBoolean emittedAny = new AtomicBoolean(false);
             LlmStreamHandler streamHandler = new LlmStreamHandler() {
                 @Override
@@ -354,20 +451,44 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
             };
 
             try {
-                return llmClient.streamChat(request, streamHandler, token);
+                LlmResponse response = llmClient.streamChat(request, streamHandler, token);
+                if (response.isIncompleteStream() && !token.isCancelled()) {
+                    throw new LlmApiException(0, true, "模型流式响应提前中断");
+                }
+                return response;
             } catch (LlmApiException ex) {
                 if (!ex.retryable() || emittedAny.get() || token.isCancelled() || attempt >= MAX_PRE_STREAM_RETRIES) {
                     throw ex;
                 }
-                long sleepMs = RETRY_BACKOFF_MS[Math.min(attempt, RETRY_BACKOFF_MS.length - 1)];
+                long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
+                if (remainingMs <= 0L) {
+                    timedOut.set(true);
+                    token.cancel();
+                    throw ex;
+                }
+                long sleepMs = Math.min(RETRY_BACKOFF_MS[Math.min(attempt, RETRY_BACKOFF_MS.length - 1)], remainingMs);
                 attempt++;
                 log.warn("Retryable LLM error before first byte (attempt {}), status={}", attempt, ex.statusCode());
                 sleepQuietly(sleepMs, token);
                 if (token.isCancelled()) {
                     throw ex;
                 }
+                if (deadlineNanos - System.nanoTime() <= 0L) {
+                    timedOut.set(true);
+                    token.cancel();
+                    throw ex;
+                }
             }
         }
+    }
+
+    private static int remainingTimeoutSeconds(long deadlineNanos, int providerTimeoutSeconds) {
+        long remainingNanos = deadlineNanos - System.nanoTime();
+        if (remainingNanos <= 0L) {
+            return 0;
+        }
+        long remainingSeconds = (remainingNanos + 999_999_999L) / 1_000_000_000L;
+        return (int) Math.min(providerTimeoutSeconds, remainingSeconds);
     }
 
     private AgentRunResult finishCancelledOrTimedOut(

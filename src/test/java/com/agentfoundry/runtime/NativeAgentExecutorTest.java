@@ -160,14 +160,18 @@ class NativeAgentExecutorTest {
     }
 
     @Test
-    void maxStepsExceededTriggersCircuitBreaker() {
-        LlmClient infiniteToolClient = new StubOpenAiClient((req, handler, token) -> new LlmResponse(
-                "",
-                "",
-                List.of(new ToolCall("tc_loop", "mcp_1__get_order", "{}")),
-                "tool_calls",
-                new TokenUsage(50, 10)
-        ));
+    void maxStepsExceededTriggersCircuitBreakerWithoutExecutingFinalStepTools() {
+        List<List<ToolDefinition>> seenTools = new ArrayList<>();
+        LlmClient infiniteToolClient = new StubOpenAiClient((req, handler, token) -> {
+            seenTools.add(req.tools());
+            return new LlmResponse(
+                    "",
+                    "",
+                    List.of(new ToolCall("tc_loop", "mcp_1__get_order", "{}")),
+                    "tool_calls",
+                    new TokenUsage(50, 10)
+            );
+        });
 
         executor = new NativeAgentExecutor(
                 new LlmClientRegistry(List.of(infiniteToolClient)),
@@ -183,9 +187,47 @@ class NativeAgentExecutorTest {
 
         assertThat(result.status()).isEqualTo(AgentRunStatus.MAX_STEPS_EXCEEDED);
         assertThat(result.stepsCount()).isEqualTo(2);
-        assertThat(result.toolCallsCount()).isEqualTo(2);
+        assertThat(result.toolCallsCount()).isEqualTo(1);
+        assertThat(seenTools).hasSize(2);
+        assertThat(seenTools.get(0)).hasSize(1);
+        assertThat(seenTools.get(1)).isEmpty();
+        verify(mcpToolRouter, times(1)).execute(any(), any(), anyInt(), any());
         assertThat(events.getLast()).isInstanceOf(AgentEvent.RunFailed.class);
         assertThat(((AgentEvent.RunFailed) events.getLast()).errorCode()).isEqualTo(RunFailureCode.MAX_STEPS_EXCEEDED);
+    }
+
+    @Test
+    void finalStepGracefullyFinalizesWithoutOfferingTools() {
+        AtomicInteger step = new AtomicInteger();
+        LlmClient client = new StubOpenAiClient((req, handler, token) -> {
+            int current = step.incrementAndGet();
+            if (current == 1) {
+                assertThat(req.tools()).extracting(ToolDefinition::name).containsExactly("mcp_1__get_order");
+                return new LlmResponse("", "", List.of(new ToolCall("tc_1", "mcp_1__get_order", "{\"id\":\"1001\"}")),
+                        "tool_calls", new TokenUsage(40, 10));
+            }
+            assertThat(req.tools()).isEmpty();
+            assertThat(req.systemPrompt()).contains("最后一步");
+            handler.onTextDelta("根据已查到的结果，订单 1001 处理中。");
+            return new LlmResponse("根据已查到的结果，订单 1001 处理中。", "", List.of(), "stop", new TokenUsage(60, 15));
+        });
+
+        executor = new NativeAgentExecutor(
+                new LlmClientRegistry(List.of(client)),
+                mcpToolRouter,
+                new ObjectMapper(), knowledgeContext()
+        );
+        when(mcpToolRouter.execute(any(), any(), anyInt(), any()))
+                .thenReturn(new ToolExecutionResult(false, "{\"status\":\"processing\"}", 5L, "erp / get_order"));
+
+        List<AgentEvent> events = new ArrayList<>();
+        AgentRunResult result = executor.execute(buildContext(2, 30), events::add, CancellationToken.none());
+
+        assertThat(result.status()).isEqualTo(AgentRunStatus.COMPLETED);
+        assertThat(result.stepsCount()).isEqualTo(2);
+        assertThat(result.toolCallsCount()).isEqualTo(1);
+        assertThat(result.finalText()).contains("订单 1001 处理中");
+        assertThat(events.getLast()).isInstanceOf(AgentEvent.RunCompleted.class);
     }
 
     @Test
@@ -281,14 +323,178 @@ class NativeAgentExecutorTest {
                 new ObjectMapper(), knowledgeContext());
         when(mcpToolRouter.execute(any(), any(), anyInt(), any())).thenAnswer(invocation -> {
             cancellation.cancel();
-            return new ToolExecutionResult(false, "ok", 1L, "订单");
+            return new ToolExecutionResult(true, "工具调用已取消", 1L, "订单");
         });
         List<AgentEvent> events = new ArrayList<>();
         AgentRunResult result = executor.execute(buildContext(5, 30), events::add, cancellation);
         assertThat(result.status()).isEqualTo(AgentRunStatus.FAILED);
+        assertThat(result.toolCallsCount()).isZero();
         assertThat(requests.get()).isEqualTo(1);
         verify(mcpToolRouter).execute(any(), any(), anyInt(), any());
+        verify(recorder, times(0)).recordToolMessage(anyLong(), anyLong(), any(), any(), any(), anyBoolean());
+        assertThat(events).noneMatch(AgentEvent.ToolCallFinished.class::isInstance);
         assertThat(((AgentEvent.RunFailed) events.getLast()).errorCode()).isEqualTo(RunFailureCode.CANCELLED);
+    }
+
+    @Test
+    void cancellationDuringFinalStepToolDoesNotMisclassifyAsMaxStepsExceeded() {
+        CancellationToken cancellation = new CancellationToken();
+        LlmClient client = new StubOpenAiClient((req, handler, token) -> new LlmResponse(
+                "", "", List.of(new ToolCall("tc_last", "mcp_1__get_order", "{}")),
+                "tool_calls", new TokenUsage(10, 2)));
+        executor = new NativeAgentExecutor(new LlmClientRegistry(List.of(client)), mcpToolRouter,
+                new ObjectMapper(), knowledgeContext());
+        when(mcpToolRouter.execute(any(), any(), anyInt(), any())).thenAnswer(invocation -> {
+            cancellation.cancel();
+            return new ToolExecutionResult(true, "工具调用已取消", 1L, "订单");
+        });
+
+        List<AgentEvent> events = new ArrayList<>();
+        AgentRunResult result = executor.execute(buildContext(2, 30), events::add, cancellation);
+
+        assertThat(result.status()).isEqualTo(AgentRunStatus.FAILED);
+        assertThat(result.toolCallsCount()).isZero();
+        assertThat(((AgentEvent.RunFailed) events.getLast()).errorCode()).isEqualTo(RunFailureCode.CANCELLED);
+        verify(recorder, times(0)).recordToolMessage(anyLong(), anyLong(), any(), any(), any(), anyBoolean());
+    }
+
+    @Test
+    void truncatedTextResponseAppendsVisibleNotice() {
+        useClient((req, handler, token) -> {
+            handler.onTextDelta("这是一段很长的回答");
+            return new LlmResponse("这是一段很长的回答", "", List.of(), "length", new TokenUsage(30, 100));
+        });
+
+        List<AgentEvent> events = new ArrayList<>();
+        AgentRunResult result = executor.execute(buildContext(3, 30), events::add, CancellationToken.none());
+
+        assertThat(result.status()).isEqualTo(AgentRunStatus.COMPLETED);
+        assertThat(result.finalText()).startsWith("这是一段很长的回答").contains("最大输出长度限制");
+        assertThat(events).filteredOn(AgentEvent.TextDelta.class::isInstance)
+                .extracting(e -> ((AgentEvent.TextDelta) e).delta())
+                .anyMatch(delta -> delta.contains("最大输出长度限制"));
+    }
+
+    @Test
+    void truncatedToolCallFailsWithoutExecutingTool() {
+        useClient((req, handler, token) -> new LlmResponse(
+                "",
+                "",
+                List.of(new ToolCall("tc_cut", "mcp_1__get_order", "{\"id\":\"10")),
+                "max_tokens",
+                new TokenUsage(30, 100)
+        ));
+
+        List<AgentEvent> events = new ArrayList<>();
+        AgentRunResult result = executor.execute(buildContext(3, 30), events::add, CancellationToken.none());
+
+        assertThat(result.status()).isEqualTo(AgentRunStatus.FAILED);
+        assertThat(result.toolCallsCount()).isZero();
+        verifyNoInteractions(mcpToolRouter);
+        assertThat(((AgentEvent.RunFailed) events.getLast()).errorCode()).isEqualTo(RunFailureCode.LLM_ERROR);
+    }
+
+    @Test
+    void incompleteStreamRetriesBeforeFirstByteAndFailsAfterStreaming() {
+        AtomicInteger attempts = new AtomicInteger();
+        useClient((req, handler, token) -> {
+            if (attempts.incrementAndGet() == 1) {
+                return new LlmResponse("", "", List.of(), null, TokenUsage.ZERO, false);
+            }
+            handler.onTextDelta("完整回复");
+            return new LlmResponse("完整回复", "", List.of(), "stop", new TokenUsage(10, 5), true);
+        });
+        AgentRunResult recovered = executor.execute(buildContext(3, 30), AgentEventListener.NOOP, CancellationToken.none());
+        assertThat(recovered.status()).isEqualTo(AgentRunStatus.COMPLETED);
+        assertThat(attempts.get()).isEqualTo(2);
+
+        AtomicInteger postStreamAttempts = new AtomicInteger();
+        useClient((req, handler, token) -> {
+            postStreamAttempts.incrementAndGet();
+            handler.onTextDelta("半截回复");
+            return new LlmResponse("半截回复", "", List.of(), null, TokenUsage.ZERO, false);
+        });
+        List<AgentEvent> events = new ArrayList<>();
+        AgentRunResult failed = executor.execute(buildContext(3, 30), events::add, CancellationToken.none());
+        assertThat(failed.status()).isEqualTo(AgentRunStatus.FAILED);
+        assertThat(postStreamAttempts.get()).isEqualTo(1);
+        assertThat(((AgentEvent.RunFailed) events.getLast()).errorCode()).isEqualTo(RunFailureCode.LLM_ERROR);
+    }
+
+    @Test
+    void loopGuardBlocksRepeatedIdenticalToolCallsAndGuidesRecovery() {
+        AtomicInteger step = new AtomicInteger();
+        useClient((req, handler, token) -> switch (step.incrementAndGet()) {
+            case 1 -> response(new ToolCall("tc_1", "mcp_1__get_order", "{\"a\":1,\"b\":2}"));
+            case 2 -> response(new ToolCall("tc_2", "mcp_1__get_order", "{\"b\":2,\"a\":1}"));
+            case 3 -> response(new ToolCall("tc_3", "mcp_1__get_order", "{\"a\":1,\"b\":2}"));
+            default -> {
+                assertThat(req.messages().getLast().isToolError()).isTrue();
+                assertThat(req.messages().getLast().content()).contains("重复调用");
+                yield response();
+            }
+        });
+        when(mcpToolRouter.execute(any(), any(), anyInt(), any()))
+                .thenReturn(new ToolExecutionResult(false, "{\"status\":\"ok\"}", 5L, "erp / get_order"));
+
+        AgentRunResult result = executor.execute(buildContext(6, 30), AgentEventListener.NOOP, CancellationToken.none());
+
+        assertThat(result.status()).isEqualTo(AgentRunStatus.COMPLETED);
+        assertThat(result.stepsCount()).isEqualTo(4);
+        assertThat(result.toolCallsCount()).isEqualTo(2);
+        verify(mcpToolRouter, times(2)).execute(any(), any(), anyInt(), any());
+    }
+
+    @Test
+    void loopGuardBlocksToolAfterConsecutiveFailures() {
+        AtomicInteger step = new AtomicInteger();
+        useClient((req, handler, token) -> switch (step.incrementAndGet()) {
+            case 1 -> response(new ToolCall("tc_1", "mcp_1__get_order", "{\"id\":\"1\"}"));
+            case 2 -> response(new ToolCall("tc_2", "mcp_1__get_order", "{\"id\":\"2\"}"));
+            case 3 -> response(new ToolCall("tc_3", "mcp_1__get_order", "{\"id\":\"3\"}"));
+            case 4 -> response(new ToolCall("tc_4", "mcp_1__get_order", "{\"id\":\"4\"}"));
+            default -> {
+                assertThat(req.messages().getLast().isToolError()).isTrue();
+                assertThat(req.messages().getLast().content()).contains("连续多次调用失败");
+                yield response();
+            }
+        });
+        when(mcpToolRouter.execute(any(), any(), anyInt(), any()))
+                .thenReturn(new ToolExecutionResult(true, "上游报错", 5L, "erp / get_order"));
+
+        AgentRunResult result = executor.execute(buildContext(6, 30), AgentEventListener.NOOP, CancellationToken.none());
+
+        assertThat(result.status()).isEqualTo(AgentRunStatus.COMPLETED);
+        assertThat(result.stepsCount()).isEqualTo(5);
+        assertThat(result.toolCallsCount()).isEqualTo(3);
+        verify(mcpToolRouter, times(3)).execute(any(), any(), anyInt(), any());
+    }
+
+    @Test
+    void subsequentStepPassesRemainingRunTimeoutBudget() {
+        List<Integer> seenTimeouts = new ArrayList<>();
+        AtomicInteger step = new AtomicInteger();
+        LlmClient client = new StubOpenAiClient((req, handler, token) -> {
+            seenTimeouts.add(req.timeoutSeconds());
+            if (step.incrementAndGet() == 1) {
+                return new LlmResponse("", "", List.of(new ToolCall("tc_1", "mcp_1__get_order", "{}")),
+                        "tool_calls", new TokenUsage(10, 2));
+            }
+            return new LlmResponse("完成", "", List.of(), "stop", new TokenUsage(10, 2));
+        });
+        executor = new NativeAgentExecutor(new LlmClientRegistry(List.of(client)), mcpToolRouter,
+                new ObjectMapper(), knowledgeContext());
+        when(mcpToolRouter.execute(any(), any(), anyInt(), any())).thenAnswer(invocation -> {
+            Thread.sleep(1100L);
+            return new ToolExecutionResult(false, "ok", 1100L, "erp / get_order");
+        });
+
+        AgentRunResult result = executor.execute(buildContext(3, 5), AgentEventListener.NOOP, CancellationToken.none());
+
+        assertThat(result.status()).isEqualTo(AgentRunStatus.COMPLETED);
+        assertThat(seenTimeouts).hasSize(2);
+        assertThat(seenTimeouts.get(0)).isEqualTo(5);
+        assertThat(seenTimeouts.get(1)).isLessThan(5).isGreaterThan(0);
     }
 
     @Test

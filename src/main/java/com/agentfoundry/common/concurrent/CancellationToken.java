@@ -47,4 +47,8 @@ public final class CancellationToken {
     public void removeOnCancel(Runnable listener) {
         listeners.remove(listener);
     }
+
+    public int listenerCount() {
+        return listeners.size();
+    }
 }

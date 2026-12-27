@@ -84,7 +84,7 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
                         }
                         String trimmed = data.trim();
                         if ("[DONE]".equals(trimmed)) {
-                            future.complete(state.toResponse());
+                            future.complete(state.toResponse(true));
                             es.cancel();
                             return;
                         }
@@ -105,7 +105,8 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
                     @Override
                     public void onClosed(EventSource es) {
                         if (!future.isDone()) {
-                            future.complete(state.toResponse());
+                            boolean hasFinishReason = state.finishReason != null && !state.finishReason.isBlank();
+                            future.complete(state.toResponse(hasFinishReason));
                         }
                     }
 
@@ -121,12 +122,17 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
                 }
         );
 
-        token.onCancel(() -> {
+        Runnable cancelAction = () -> {
             eventSource.cancel();
             future.completeExceptionally(new LlmApiException(0, false, "请求已取消"));
-        });
+        };
+        token.onCancel(cancelAction);
 
-        return SseErrorHelper.awaitResponse(future, request.timeoutSeconds(), token, eventSource::cancel);
+        try {
+            return SseErrorHelper.awaitResponse(future, request.timeoutSeconds(), token, eventSource::cancel);
+        } finally {
+            token.removeOnCancel(cancelAction);
+        }
     }
 
     private ObjectNode buildPayload(LlmRequest request) {
@@ -280,7 +286,7 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         int promptTokens;
         int completionTokens;
 
-        LlmResponse toResponse() {
+        LlmResponse toResponse(boolean streamCompleted) {
             List<ToolCall> calls = new ArrayList<>(toolCalls.size());
             for (ToolCallAccumulator acc : toolCalls.values()) {
                 String args = acc.arguments.toString();
@@ -295,7 +301,8 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
                     reasoning.toString(),
                     calls,
                     finishReason,
-                    new TokenUsage(promptTokens, completionTokens)
+                    new TokenUsage(promptTokens, completionTokens),
+                    streamCompleted
             );
         }
     }

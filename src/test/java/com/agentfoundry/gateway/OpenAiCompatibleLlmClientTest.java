@@ -76,6 +76,7 @@ class OpenAiCompatibleLlmClientTest {
 
         List<String> reasoningChunks = new ArrayList<>();
         List<String> textChunks = new ArrayList<>();
+        CancellationToken token = new CancellationToken();
         LlmResponse response = client.streamChat(request, new LlmStreamHandler() {
             @Override
             public void onReasoningDelta(String delta) {
@@ -86,7 +87,8 @@ class OpenAiCompatibleLlmClientTest {
             public void onTextDelta(String delta) {
                 textChunks.add(delta);
             }
-        }, CancellationToken.none());
+        }, token);
+        assertThat(token.listenerCount()).isZero();
 
         RecordedRequest recorded = server.takeRequest(2, TimeUnit.SECONDS);
         assertThat(recorded).isNotNull();
@@ -238,5 +240,34 @@ class OpenAiCompatibleLlmClientTest {
         }, token))
                 .isInstanceOf(LlmApiException.class)
                 .satisfies(ex -> assertThat(((LlmApiException) ex).safeMessage()).contains("取消"));
+    }
+
+    @Test
+    void streamClosedWithoutDoneOrFinishReasonMarksIncomplete() {
+        String truncatedSse = """
+                data: {"choices":[{"index":0,"delta":{"content":"半截内容"}}]}
+
+                """;
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(truncatedSse));
+
+        LlmRequest request = new LlmRequest(
+                server.url("/").toString(),
+                "sk-test",
+                Map.of(),
+                "gpt-4.1",
+                null,
+                List.of(LlmMessage.user("Hi")),
+                List.of(),
+                null,
+                64,
+                10
+        );
+
+        LlmResponse response = client.streamChat(request, LlmStreamHandler.NOOP, CancellationToken.none());
+        assertThat(response.text()).isEqualTo("半截内容");
+        assertThat(response.isIncompleteStream()).isTrue();
     }
 }

@@ -101,7 +101,7 @@ public class AnthropicLlmClient implements LlmClient {
                                 return;
                             }
                             if ("message_stop".equals(eventType)) {
-                                future.complete(state.toResponse());
+                                future.complete(state.toResponse(true));
                                 es.cancel();
                                 return;
                             }
@@ -120,7 +120,8 @@ public class AnthropicLlmClient implements LlmClient {
                     @Override
                     public void onClosed(EventSource es) {
                         if (!future.isDone()) {
-                            future.complete(state.toResponse());
+                            boolean hasFinishReason = state.finishReason != null && !state.finishReason.isBlank();
+                            future.complete(state.toResponse(hasFinishReason));
                         }
                     }
 
@@ -136,12 +137,17 @@ public class AnthropicLlmClient implements LlmClient {
                 }
         );
 
-        token.onCancel(() -> {
+        Runnable cancelAction = () -> {
             eventSource.cancel();
             future.completeExceptionally(new LlmApiException(0, false, "请求已取消"));
-        });
+        };
+        token.onCancel(cancelAction);
 
-        return SseErrorHelper.awaitResponse(future, request.timeoutSeconds(), token, eventSource::cancel);
+        try {
+            return SseErrorHelper.awaitResponse(future, request.timeoutSeconds(), token, eventSource::cancel);
+        } finally {
+            token.removeOnCancel(cancelAction);
+        }
     }
 
     private ObjectNode buildPayload(LlmRequest request) {
@@ -331,7 +337,7 @@ public class AnthropicLlmClient implements LlmClient {
         int promptTokens;
         int completionTokens;
 
-        LlmResponse toResponse() {
+        LlmResponse toResponse(boolean streamCompleted) {
             List<ToolCall> calls = new ArrayList<>(toolCalls.size());
             for (ToolCallAccumulator acc : toolCalls.values()) {
                 String deltaArgs = acc.arguments.toString();
@@ -350,7 +356,8 @@ public class AnthropicLlmClient implements LlmClient {
                     reasoning.toString(),
                     calls,
                     finishReason,
-                    new TokenUsage(promptTokens, completionTokens)
+                    new TokenUsage(promptTokens, completionTokens),
+                    streamCompleted
             );
         }
     }

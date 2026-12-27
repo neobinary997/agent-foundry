@@ -8,16 +8,16 @@
 
 ## 步数与超时
 
-每轮推理计一步，包括最终回答。模型重试和同轮串行处理的工具调用不额外计步。**最后一步请求的工具仍会执行**，随后才以 `MAX_STEPS_EXCEEDED` 结束。
+每轮推理计一步，包括最终回答。模型重试和同轮串行处理的工具调用不额外计步。到达最后一步时不再向模型提供工具，并提示其基于已有信息直接总结收尾；若模型仍返回工具调用，不再执行工具，直接以 `MAX_STEPS_EXCEEDED` 结束。单次 Run 内对同参数重复调用和单工具连续失败启用[循环护栏](../../src/main/java/com/agentfoundry/runtime/ToolLoopGuard.java)，跳过无效重调并回填纠偏提示。
 
-总超时从进入[执行器](../../src/main/java/com/agentfoundry/runtime/NativeAgentExecutor.java)起算，包含[知识库检索](knowledge-base.md#agent-检索模式)，排队和准备上下文不计入。单次工具超时按[工具失败](mcp-integration.md#失败与截断)处理，总超时终止 Run。
+总超时从进入[执行器](../../src/main/java/com/agentfoundry/runtime/NativeAgentExecutor.java)起算，包含[知识库检索](knowledge-base.md#agent-检索模式)，排队和准备上下文不计入；每步模型请求按剩余截止时间收紧超时预算。单次工具超时按[工具失败](mcp-integration.md#失败与截断)处理，总超时或用户取消立即终止 Run，不落库已取消的工具结果。
 
 ## 模型网关
 
 [网关](../../src/main/java/com/agentfoundry/gateway/)负责协议转换、错误脱敏和取消，不自行重放请求。模型配置、凭据与维度由调用方校验。SSE 分片、工具参数拼接和批量向量顺序见[协议测试](../../src/test/java/com/agentfoundry/gateway/)。
 
 - [厂商地址](../../src/main/java/com/agentfoundry/gateway/LlmUrlUtils.java)使用非 `/v1` 版本前缀时应填写完整接口路径。地址会在管理端显示，凭据填入 API Key 或额外请求头。
-- 流正常关闭时仍可能缺少结束标记。排查截断时核对 OpenAI 的 `[DONE]` 或 Anthropic 的 `message_stop`。
+- SSE 流关闭时若既无结束标记（OpenAI `[DONE]` / Anthropic `message_stop`）也无 `finish_reason`/`stop_reason`，判定为流式提前中断：首字节前按可重试异常处理，已流式输出后以 `LLM_ERROR` 结束。模型因 `length`/`max_tokens` 截断时，最终正文附带截断提示，工具调用参数截断则直接失败而不执行。
 
 ## 重试与取消
 
