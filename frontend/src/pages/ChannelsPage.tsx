@@ -243,7 +243,7 @@ export function ChannelsPage() {
             id: 'name',
             label: '渠道名称',
             mobile: 'title',
-            cell: (item) => <Identity icon={<MessagesSquare className='size-4' />} name={item.name} detail={item.configSummary} />,
+            cell: (item) => <Identity tone='slate' icon={<MessagesSquare className='size-4' />} name={item.name} detail={item.configSummary} />,
           },
           { id: 'type', label: '类型', width: '5rem', cell: () => <Badge variant='secondary' className='af-badge'>飞书</Badge> },
           {
@@ -278,7 +278,19 @@ export function ChannelsPage() {
               </div>
             ),
           },
-          { id: 'pending', label: '待处理', width: '5rem', cell: (item) => <span className='af-mono'>{item.pendingCount}</span> },
+          {
+            id: 'pending',
+            label: '待处理',
+            width: '5rem',
+            cell: (item) =>
+              item.pendingCount > 0 ? (
+                <Badge variant='secondary' className='af-badge af-badge-warning af-mono'>
+                  {item.pendingCount}
+                </Badge>
+              ) : (
+                <span className='af-mono af-muted'>0</span>
+              ),
+          },
           {
             id: 'enabled',
             label: '启用状态',

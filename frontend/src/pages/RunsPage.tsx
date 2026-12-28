@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
-import { Inbox, RefreshCw, X } from 'lucide-react'
+import { Activity, Inbox, MessageSquareCode, MessagesSquare, RefreshCw, X } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -45,6 +45,18 @@ function renderStatusBadge(status: string) {
       <span className='af-dot' aria-hidden='true' />{text}
     </Badge>
   )
+}
+
+function sourceMeta(sourceType: string | null) {
+  switch (sourceType) {
+    case 'PLAYGROUND':
+      return { label: 'Playground', icon: MessageSquareCode, tone: 'var(--tone-emerald)' }
+    case 'FEISHU':
+    case 'CHANNEL':
+      return { label: 'IM 渠道', icon: MessagesSquare, tone: 'var(--tone-slate)' }
+    default:
+      return { label: sourceType || '会话运行', icon: Activity, tone: 'var(--tone-indigo)' }
+  }
 }
 
 function formatUtcTime(iso: string | null) {
@@ -188,18 +200,16 @@ export function RunsPage() {
             <Table className='su-table su-runs-table' data-empty={result.items.length === 0}>
               <TableCaption className='sr-only mt-0'>Agent 运行记录列表</TableCaption>
               <colgroup>
-                <col style={{ width: '6rem' }} />
-                <col style={{ width: '16%' }} />
+                <col style={{ width: '21%' }} />
                 <col />
-                <col style={{ width: '9.5rem' }} />
-                <col style={{ width: '14%' }} />
-                <col style={{ width: '8rem' }} />
-                <col style={{ width: '5.5rem' }} />
+                <col style={{ width: '10rem' }} />
+                <col style={{ width: '15%' }} />
+                <col style={{ width: '7.5rem' }} />
+                <col style={{ width: '5rem' }} />
               </colgroup>
               <TableHeader>
                 <TableRow>
-                  <TableHead scope='col'>Run ID</TableHead>
-                  <TableHead scope='col'>Agent / 模型</TableHead>
+                  <TableHead scope='col'>Agent / 来源</TableHead>
                   <TableHead scope='col'>触发输入</TableHead>
                   <TableHead scope='col'>步数 / 工具 / Tokens</TableHead>
                   <TableHead scope='col'>耗时 / 时间</TableHead>
@@ -210,7 +220,7 @@ export function RunsPage() {
               <TableBody>
                 {result.items.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={7}>
+                    <TableCell colSpan={6}>
                       <Empty className='af-empty'>
                         <EmptyMedia><Inbox size={24} aria-hidden='true' /></EmptyMedia>
                         <EmptyTitle>暂无运行记录</EmptyTitle>
@@ -219,49 +229,63 @@ export function RunsPage() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  result.items.map((run) => (
-                    <TableRow key={run.id}>
-                      <TableCell className='af-mono'>#{run.id}</TableCell>
-                      <TableCell>
-                        <Hint text={run.agentName ?? ''}>
-                          <div className='af-truncate'>
-                            {run.agentName ?? `Agent #${run.agentId}`}
+                  result.items.map((run) => {
+                    const source = sourceMeta(run.sourceType)
+                    const SourceIcon = source.icon
+                    return (
+                      <TableRow key={run.id}>
+                        <TableCell>
+                          <div className='af-identity'>
+                            <span
+                              className='af-icon-badge size-7.5 rounded-(--radius-control)'
+                              style={{ '--badge-tone': source.tone } as CSSProperties}
+                              aria-hidden='true'
+                            >
+                              <SourceIcon className='size-3.5' />
+                            </span>
+                            <div>
+                              <Hint text={run.agentName ?? ''}>
+                                <div className='af-name'>
+                                  {run.agentName ?? `Agent #${run.agentId}`}
+                                </div>
+                              </Hint>
+                              <div className='af-detail af-mono'>
+                                #{run.id} · {source.label} · {run.modelDisplayName ?? run.modelCode ?? '—'}
+                              </div>
+                            </div>
                           </div>
-                        </Hint>
-                        <div className='af-mono af-muted af-truncate'>
-                          {run.modelDisplayName ?? run.modelCode ?? '—'}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Hint text={run.triggerPreview ?? ''}>
-                          <div className='af-truncate'>
-                            {run.triggerPreview ?? '—'}
-                          </div>
-                        </Hint>
-                        {run.errorMessage && (
-                          <Hint text={run.errorMessage}>
-                            <div className='af-field-error af-truncate'>
-                              {run.errorMessage}
+                        </TableCell>
+                        <TableCell>
+                          <Hint text={run.triggerPreview ?? ''}>
+                            <div className='af-truncate'>
+                              {run.triggerPreview ?? '—'}
                             </div>
                           </Hint>
-                        )}
-                      </TableCell>
-                      <TableCell className='af-muted af-mono'>
-                        {run.stepsCount} 步 · {run.toolCallsCount} 工具<br />
-                        {run.promptTokens} / {run.completionTokens}
-                      </TableCell>
-                      <TableCell className='af-muted'>
-                        <div className='af-mono'>{run.durationMs != null ? `${run.durationMs} ms` : '—'}</div>
-                        <div style={{ fontSize: '0.75rem' }}>{formatUtcTime(run.createdAt)}</div>
-                      </TableCell>
-                      <TableCell>{renderStatusBadge(run.status)}</TableCell>
-                      <TableCell>
-                        <Button type='button' variant='link' className='af-link-btn' onClick={() => updateParam('runId', String(run.id))}>
-                          详情
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))
+                          {run.errorMessage && (
+                            <Hint text={run.errorMessage}>
+                              <div className='af-field-error af-truncate'>
+                                {run.errorMessage}
+                              </div>
+                            </Hint>
+                          )}
+                        </TableCell>
+                        <TableCell className='af-muted af-mono'>
+                          {run.stepsCount} 步 · {run.toolCallsCount} 工具<br />
+                          {run.promptTokens} / {run.completionTokens}
+                        </TableCell>
+                        <TableCell className='af-muted'>
+                          <div className='af-mono text-foreground'>{run.durationMs != null ? `${run.durationMs} ms` : '—'}</div>
+                          <div className='text-xs tabular-nums'>{formatUtcTime(run.createdAt)}</div>
+                        </TableCell>
+                        <TableCell>{renderStatusBadge(run.status)}</TableCell>
+                        <TableCell>
+                          <Button type='button' variant='link' className='af-link-btn' onClick={() => updateParam('runId', String(run.id))}>
+                            详情
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })
                 )}
               </TableBody>
             </Table>

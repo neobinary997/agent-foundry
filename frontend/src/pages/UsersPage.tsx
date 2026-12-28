@@ -198,8 +198,12 @@ export function UsersPage() {
       </Empty>}
       columns={[
         { id: 'user', label: '用户', mobile: 'title', cell: (user) =>
-          <Identity name={user.displayName} detail={user.username} note={user.id === currentId ? '本人' : null} /> },
-        { id: 'role', label: '角色', width: '15%', cell: (user) => roleLabel(user.role) },
+          <Identity tone={user.role === 'SUPER_ADMIN' ? 'indigo' : 'slate'} name={user.displayName} detail={user.username} note={user.id === currentId ? '本人' : null} /> },
+        { id: 'role', label: '角色', width: '15%', cell: (user) => (
+          <Badge variant='secondary' className={'af-badge' + (user.role === 'SUPER_ADMIN' ? ' af-badge-info' : '')}>
+            {roleLabel(user.role)}
+          </Badge>
+        ) },
         { id: 'status', label: '状态', mobile: 'badge', width: '16%', cell: (user) =>
           <div className='af-user-status'>
             <Badge variant='secondary' className={'af-badge' + (user.enabled ? ' af-badge-success' : '')}>
@@ -207,7 +211,7 @@ export function UsersPage() {
             </Badge>
             {user.mustChangePassword && <small className='af-muted'>待改密</small>}
           </div> },
-        { id: 'lastLogin', label: '最近登录', width: '21%', cell: (user) => formatLoginTime(user.lastLoginAt) },
+        { id: 'lastLogin', label: '最近登录', width: '21%', cell: (user) => <span className='af-muted tabular-nums'>{formatLoginTime(user.lastLoginAt)}</span> },
         { id: 'actions', label: '操作', mobile: 'action', width: '11rem', cell: (user) =>
           <div className='af-row-actions'>
             <Button variant='ghost' type='button' disabled={busy} onClick={() => show('edit', user)}>编辑</Button>

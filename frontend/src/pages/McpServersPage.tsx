@@ -132,7 +132,7 @@ export function McpServersPage() {
             id: 'name',
             label: '服务名称',
             mobile: 'title',
-            cell: (item) => <Identity icon={<Wrench className='size-4' />} name={item.name} note={item.description} detail={item.endpointUrl} />,
+            cell: (item) => <Identity tone='amber' icon={<Wrench className='size-4' />} name={item.name} note={item.description} detail={item.endpointUrl} />,
           },
           {
             id: 'transport',

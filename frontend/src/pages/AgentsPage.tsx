@@ -255,6 +255,7 @@ export function AgentsPage() {
             mobile: 'title',
             cell: (item) => (
               <Identity
+                tone='emerald'
                 icon={<Bot className='size-4' />}
                 name={item.name}
                 detail={item.description}

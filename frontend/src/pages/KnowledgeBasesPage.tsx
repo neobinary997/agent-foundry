@@ -58,12 +58,12 @@ function KnowledgeList() {
         onClick={() => navigate('?id=' + base.id)}>打开</Button>}
       notice={editor.notice} setNotice={editor.setNotice}
       columns={[
-        { id: 'name', label: '名称', mobile: 'title', cell: (base) => <Identity icon={<BookOpen className='size-4' />} name={base.name} detail={base.description} /> },
+        { id: 'name', label: '名称', mobile: 'title', cell: (base) => <Identity tone='blue' icon={<BookOpen className='size-4' />} name={base.name} detail={base.description} /> },
         { id: 'model', label: '向量模型', width: '21%', cell: (base) => <div className='af-truncate'>{base.embeddingModelName}</div> },
-        { id: 'docs', label: '文档', width: '17%', cell: (base) => <div className='flex flex-wrap items-center gap-2'>
+        { id: 'docs', label: '文档', width: '17%', cell: (base) => <div className='flex flex-wrap items-center gap-2 tabular-nums'>
           {base.documentCount} 份 <RebuildStatus base={base} />
         </div> },
-        { id: 'agents', label: 'Agent', width: '10%', cell: (base) => base.agentNames.length },
+        { id: 'agents', label: 'Agent', width: '10%', cell: (base) => <span className='tabular-nums'>{base.agentNames.length}</span> },
       ]} />
     {editor.dialog.open && <KnowledgeBaseDialog editor={editor} />}
   </>
@@ -102,18 +102,20 @@ function KnowledgeDetail({ id, tab }: { id: number; tab: string | null }) {
       <RefreshCw size={14} />刷新
     </Button>}>
     <div className='grid gap-4 pb-6'>
-      <nav aria-label='知识库详情' className='flex gap-1 border-b border-border pb-2 text-sm'>
-        {tabs.map((item) => (
-          <Link
-            key={item.key}
-            to={'?id=' + id + '&tab=' + item.key}
-            aria-current={item === active ? 'page' : undefined}
-            className='rounded-lg px-3 py-1.5 text-[0.8125rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-[current=page]:bg-(--surface-subtle) aria-[current=page]:font-medium aria-[current=page]:text-foreground aria-[current=page]:shadow-(--shadow-xs) aria-[current=page]:ring-1 aria-[current=page]:ring-border'
-          >
-            {item.name}
-          </Link>
-        ))}
-      </nav>
+      <div className='flex items-center'>
+        <nav aria-label='知识库详情' className='af-pill-tabs'>
+          {tabs.map((item) => (
+            <Link
+              key={item.key}
+              to={'?id=' + id + '&tab=' + item.key}
+              aria-current={item === active ? 'page' : undefined}
+              className='af-pill-tab no-underline'
+            >
+              {item.name}
+            </Link>
+          ))}
+        </nav>
+      </div>
       {error && <Alert variant='destructive'>{error}</Alert>}
       {loading && !data && <span role='status' className='af-muted'>正在加载…</span>}
       {base?.lastError && <Alert variant='destructive'>{base.lastError}</Alert>}

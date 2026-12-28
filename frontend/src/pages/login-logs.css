@@ -4,6 +4,10 @@
   align-items: end;
   gap: 0.625rem;
   flex: none;
+  padding: 0.75rem 0.875rem;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border);
+  background: var(--surface-well);
 }
 
 .login-log-filters label {
@@ -15,6 +19,8 @@
 
 .login-log-filters input {
   width: 10rem;
+  background: var(--card);
+  border-radius: var(--radius-control);
 }
 
 .login-log-filters .su-date-time { width: 13rem; }

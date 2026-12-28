@@ -1,14 +1,18 @@
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import {
+  Activity,
   BookOpen,
   Bot,
+  ChevronDown,
   ChevronRight,
   ChevronsUpDown,
   Command,
+  Compass,
   Cpu,
   History,
   KeyRound,
+  Layers,
   LayoutDashboard,
   LogOut,
   MessageSquareCode,
@@ -16,6 +20,7 @@ import {
   Moon,
   ScrollText,
   Search,
+  Shield,
   Sun,
   Users,
   Wrench,
@@ -33,17 +38,29 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { AppShell } from '../components/saas-ui/app-shell'
+import { BrandMark } from '../components/brand-mark'
 import { CommandPalette } from '../components/command-palette'
 import { Toaster, toast } from '../components/saas-ui/toast'
 import { logout } from '../api/auth'
 import { useAuth } from '../hooks/use-auth'
 import { getCurrentTheme, toggleTheme, type ThemeMode } from '../utils/theme'
 
+type NavTone = 'indigo' | 'blue' | 'amber' | 'emerald' | 'slate'
+
 type NavItem = {
   to: string
   label: string
   icon: typeof Bot
+  tone?: NavTone
   end?: boolean
+}
+
+type NavGroup = {
+  id: string
+  title: string
+  icon: typeof Bot
+  collapsible?: boolean
+  items: readonly NavItem[]
 }
 
 const OVERVIEW_NAV_ITEMS: readonly NavItem[] = [
@@ -51,11 +68,11 @@ const OVERVIEW_NAV_ITEMS: readonly NavItem[] = [
 ]
 
 const CONFIG_NAV_ITEMS: readonly NavItem[] = [
-  { to: '/providers', label: '模型管理', icon: Cpu },
-  { to: '/knowledge-bases', label: '知识库', icon: BookOpen },
-  { to: '/mcp-servers', label: 'MCP 工具', icon: Wrench },
-  { to: '/agents', label: 'Agent 管理', icon: Bot },
-  { to: '/channels', label: '渠道管理', icon: MessagesSquare },
+  { to: '/providers', label: '模型管理', icon: Cpu, tone: 'indigo' },
+  { to: '/knowledge-bases', label: '知识库', icon: BookOpen, tone: 'blue' },
+  { to: '/mcp-servers', label: 'MCP 工具', icon: Wrench, tone: 'amber' },
+  { to: '/agents', label: 'Agent 管理', icon: Bot, tone: 'emerald' },
+  { to: '/channels', label: '渠道管理', icon: MessagesSquare, tone: 'slate' },
 ]
 
 const RUNTIME_NAV_ITEMS: readonly NavItem[] = [
@@ -68,21 +85,32 @@ const ADMIN_NAV_ITEMS: readonly NavItem[] = [
   { to: '/login-logs', label: '登录日志', icon: ScrollText },
 ]
 
-function resolveRouteMeta(pathname: string): { group: string; title: string } {
-  const groups = [
-    { title: '概览', items: OVERVIEW_NAV_ITEMS },
-    { title: '配置管理', items: CONFIG_NAV_ITEMS },
-    { title: '调试与观测', items: RUNTIME_NAV_ITEMS },
-    { title: '系统管理', items: ADMIN_NAV_ITEMS },
-  ]
-  for (const group of groups) {
+const ALL_NAV_GROUPS: readonly NavGroup[] = [
+  { id: 'overview', title: '概览', icon: Compass, items: OVERVIEW_NAV_ITEMS },
+  { id: 'config', title: '配置管理', icon: Layers, collapsible: true, items: CONFIG_NAV_ITEMS },
+  { id: 'runtime', title: '调试与观测', icon: Activity, collapsible: true, items: RUNTIME_NAV_ITEMS },
+  { id: 'admin', title: '系统管理', icon: Shield, collapsible: true, items: ADMIN_NAV_ITEMS },
+]
+
+function resolveRouteMeta(pathname: string): {
+  group: string
+  groupIcon: typeof Bot
+  title: string
+  titleIcon: typeof Bot
+} {
+  for (const group of ALL_NAV_GROUPS) {
     for (const item of group.items) {
       if (item.end ? pathname === item.to : pathname === item.to || pathname.startsWith(item.to + '/')) {
-        return { group: group.title, title: item.label }
+        return {
+          group: group.title,
+          groupIcon: group.icon,
+          title: item.label,
+          titleIcon: item.icon,
+        }
       }
     }
   }
-  return { group: '控制台', title: 'AgentFoundry' }
+  return { group: '控制台', groupIcon: Compass, title: 'AgentFoundry', titleIcon: LayoutDashboard }
 }
 
 export function ConsoleLayout() {
@@ -90,12 +118,19 @@ export function ConsoleLayout() {
   const location = useLocation()
   const [theme, setTheme] = useState<ThemeMode>(getCurrentTheme)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const { user } = useAuth()
   const operator = user?.displayName || user?.username || ''
   const roleText = user?.role === 'SUPER_ADMIN' ? '超级管理员' : '管理员'
   const [loggingOut, setLoggingOut] = useState(false)
   const themeLabel = theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'
   const routeMeta = resolveRouteMeta(location.pathname)
+  const GroupIcon = routeMeta.groupIcon
+  const TitleIcon = routeMeta.titleIcon
+
+  function handleToggleGroup(groupId: string) {
+    setCollapsedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }))
+  }
 
   function handleToggleTheme() {
     setTheme(toggleTheme())
@@ -114,12 +149,7 @@ export function ConsoleLayout() {
     }
   }
 
-  const navGroups = [
-    { title: '概览', items: OVERVIEW_NAV_ITEMS },
-    { title: '配置管理', items: CONFIG_NAV_ITEMS },
-    { title: '调试与观测', items: RUNTIME_NAV_ITEMS },
-    ...(user?.role === 'SUPER_ADMIN' ? [{ title: '系统管理', items: ADMIN_NAV_ITEMS }] : []),
-  ]
+  const navGroups = ALL_NAV_GROUPS.filter((group) => group.id !== 'admin' || user?.role === 'SUPER_ADMIN')
 
   return (
     <>
@@ -127,7 +157,7 @@ export function ConsoleLayout() {
         brand={
           <Link to='/' className='su-brand'>
             <span className='su-brand-mark'>
-              <Bot size={15} aria-hidden='true' />
+              <BrandMark size={18} />
             </span>
             <span data-brand-text='' className='flex flex-col leading-tight'>
               <span>AgentFoundry</span>
@@ -143,7 +173,9 @@ export function ConsoleLayout() {
               aria-label='打开命令面板'
               onClick={() => setPaletteOpen(true)}
             >
-              <Search className='size-3.5 shrink-0' aria-hidden='true' />
+              <span className='su-nav-icon-plain'>
+                <Search className='size-3.5 shrink-0' aria-hidden='true' />
+              </span>
               <span data-nav-label=''>快速跳转…</span>
               <kbd className='af-kbd'>⌘K</kbd>
             </TooltipTrigger>
@@ -152,20 +184,48 @@ export function ConsoleLayout() {
         )}
         navigation={(collapsed) => (
           <>
-            {navGroups.map(({ title, items }) => (
-              <div key={title} className='su-nav-group'>
-                <div className='su-nav-label'>{title}</div>
-                {items.map(({ to, label, icon: Icon, end }) => (
-                  <Tooltip key={to}>
-                    <TooltipTrigger disabled={!collapsed} render={<NavLink to={to} end={end} />} aria-label={label}>
-                      <Icon size={15} aria-hidden='true' />
-                      <span data-nav-label=''>{label}</span>
-                    </TooltipTrigger>
-                    <TooltipContent side='right'>{label}</TooltipContent>
-                  </Tooltip>
-                ))}
-              </div>
-            ))}
+            {navGroups.map(({ id, title, collapsible, items }) => {
+              const isGroupCollapsed = Boolean(collapsible && !collapsed && collapsedGroups[id])
+              return (
+                <div key={id} className='su-nav-group'>
+                  {collapsible ? (
+                    <button
+                      type='button'
+                      className='su-nav-label'
+                      aria-expanded={!isGroupCollapsed}
+                      onClick={() => handleToggleGroup(id)}
+                    >
+                      <span>{title}</span>
+                      <ChevronDown className='su-nav-chevron size-3' aria-hidden='true' />
+                    </button>
+                  ) : (
+                    <div className='su-nav-label'>{title}</div>
+                  )}
+                  {!isGroupCollapsed &&
+                    items.map(({ to, label, icon: Icon, tone, end }) => (
+                      <Tooltip key={to}>
+                        <TooltipTrigger disabled={!collapsed} render={<NavLink to={to} end={end} />} aria-label={label}>
+                          {tone ? (
+                            <span
+                              className='su-nav-icon-badge'
+                              data-tone={tone}
+                              style={{ '--badge-tone': `var(--tone-${tone})` } as CSSProperties}
+                            >
+                              <Icon size={12.5} aria-hidden='true' />
+                            </span>
+                          ) : (
+                            <span className='su-nav-icon-plain'>
+                              <Icon size={15} aria-hidden='true' />
+                            </span>
+                          )}
+                          <span data-nav-label=''>{label}</span>
+                        </TooltipTrigger>
+                        <TooltipContent side='right'>{label}</TooltipContent>
+                      </Tooltip>
+                    ))}
+                </div>
+              )
+            })}
           </>
         )}
         sidebarFooter={(collapsed) => (
@@ -217,9 +277,15 @@ export function ConsoleLayout() {
         )}
         topbarLeft={
           <>
-            <span>{routeMeta.group}</span>
-            <ChevronRight className='size-3.5 opacity-45' aria-hidden='true' />
-            <strong>{routeMeta.title}</strong>
+            <span className='su-topbar-crumb-item'>
+              <GroupIcon className='size-3.5' aria-hidden='true' />
+              <span>{routeMeta.group}</span>
+            </span>
+            <ChevronRight className='size-3.5 opacity-40' aria-hidden='true' />
+            <span className='su-topbar-crumb-item'>
+              <TitleIcon className='size-3.5 text-foreground' aria-hidden='true' />
+              <strong>{routeMeta.title}</strong>
+            </span>
           </>
         }
         topbarRight={

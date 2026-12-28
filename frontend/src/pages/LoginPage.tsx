@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react'
-import { Bot, Eye, EyeOff, Moon, ShieldCheck, Sun } from 'lucide-react'
+import { Eye, EyeOff, Moon, ShieldCheck, Sun } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Hint } from '@/components/saas-ui/hint'
+import { BrandMark } from '../components/brand-mark'
 import { login } from '../api/auth'
 import { ApiError } from '../api/client'
 import { getCurrentTheme, toggleTheme, type ThemeMode } from '../utils/theme'
@@ -62,8 +63,8 @@ export function LoginPage() {
       <Card className='af-login-card saas-ui-enter'>
         <div className='flex flex-col gap-3'>
           <div className='flex items-center gap-2.5'>
-            <span className='su-brand-mark size-8 rounded-lg'>
-              <Bot size={18} aria-hidden='true' />
+            <span className='su-brand-mark size-8 rounded-(--radius-control) border border-border bg-(--surface-subtle)'>
+              <BrandMark size={19} />
             </span>
             <div className='flex flex-col'>
               <strong className='text-[0.95rem] font-semibold tracking-tight text-foreground'>AgentFoundry</strong>

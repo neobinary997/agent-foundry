@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { Inbox, Plus, SearchX } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -13,27 +13,41 @@ import { toast } from './saas-ui/toast'
 import type { Collection } from '../hooks/use-collection'
 import type { ListQuery } from '../hooks/use-list-query'
 
+export type IdentityTone = 'indigo' | 'blue' | 'amber' | 'emerald' | 'slate'
+
 export function Identity({
   name,
   detail,
   note,
   icon,
+  tone,
 }: {
   name: string
   detail?: string | null
   note?: string | null
   icon?: ReactNode
+  tone?: IdentityTone
 }) {
   const initial = Array.from(name)[0]?.toUpperCase()
+  const toneStyle = tone ? ({ '--badge-tone': `var(--tone-${tone})` } as CSSProperties) : undefined
   return (
     <div className='af-identity'>
       {icon ? (
-        <span className='af-initial' aria-hidden='true'>
+        <span
+          className={tone ? 'af-icon-badge size-7.5 rounded-(--radius-control)' : 'af-initial'}
+          style={toneStyle}
+          aria-hidden='true'
+        >
           {icon}
         </span>
       ) : (
-        <Avatar className='size-7.5 rounded-lg' aria-hidden='true'>
-          <AvatarFallback className='af-initial'>{initial}</AvatarFallback>
+        <Avatar className='size-7.5 rounded-(--radius-control)' aria-hidden='true'>
+          <AvatarFallback
+            className={tone ? 'af-icon-badge size-7.5 rounded-(--radius-control) text-xs font-semibold' : 'af-initial'}
+            style={toneStyle}
+          >
+            {initial}
+          </AvatarFallback>
         </Avatar>
       )}
       <div>

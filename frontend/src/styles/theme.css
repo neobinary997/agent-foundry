@@ -1,6 +1,10 @@
 [data-saas-ui] {
   color-scheme: light;
   --radius: 0.75rem;
+  --radius-shell: 0.875rem;
+  --radius-card: 0.75rem;
+  --radius-control: 0.5rem;
+  --radius-badge: 0.375rem;
 
   /* Surface elevation — crisp cool-neutral light hierarchy */
   --canvas: #f7f8fa;
@@ -11,6 +15,7 @@
   --popover: #ffffff;
   --popover-foreground: #0f1115;
   --surface-subtle: #f3f4f7;
+  --surface-well: #f5f6f8;
   --muted: #f2f3f6;
   --muted-foreground: #646c79;
 
@@ -41,7 +46,8 @@
 
   /* Sidebar semantics */
   --sidebar-foreground: #3f4652;
-  --sidebar-accent: rgba(15, 17, 21, 0.055);
+  --sidebar-accent: rgba(15, 17, 21, 0.048);
+  --sidebar-active: rgba(15, 17, 21, 0.072);
   --sidebar-accent-foreground: #0f1115;
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
@@ -58,6 +64,13 @@
   --success: #0f8a5f;
   --warning: #b45309;
   --info: #4338ca;
+
+  /* Restrained semantic icon tones */
+  --tone-indigo: #4f46e5;
+  --tone-blue: #2563eb;
+  --tone-emerald: #0f8a5f;
+  --tone-amber: #d97706;
+  --tone-slate: #1c2028;
 
   --chart-1: #4f46e5;
   --chart-2: #0f8a5f;
@@ -92,6 +105,7 @@
   --popover: #161a24;
   --popover-foreground: #f2f4f8;
   --surface-subtle: #171b24;
+  --surface-well: #0d1016;
   --muted: #1b202b;
   --muted-foreground: #8c95a6;
 
@@ -117,7 +131,8 @@
   --secondary-foreground: #e5e8f0;
 
   --sidebar-foreground: #9ba3b4;
-  --sidebar-accent: rgba(255, 255, 255, 0.075);
+  --sidebar-accent: rgba(255, 255, 255, 0.055);
+  --sidebar-active: rgba(255, 255, 255, 0.095);
   --sidebar-accent-foreground: #f6f7fa;
 
   --table-header: #151923;
@@ -129,6 +144,13 @@
   --success: #34d399;
   --warning: #fbbf24;
   --info: #a5b4fc;
+
+  /* Restrained semantic icon tones (dark) */
+  --tone-indigo: #818cf8;
+  --tone-blue: #60a5fa;
+  --tone-emerald: #34d399;
+  --tone-amber: #fbbf24;
+  --tone-slate: #e2e8f0;
 
   --chart-1: #818cf8;
   --chart-2: #34d399;

@@ -58,33 +58,44 @@ export function KnowledgeSearch({ base }: { base: KnowledgeBase }) {
     <div className='grid min-w-0 gap-3'>
       {error && <Alert variant='destructive'>{error}</Alert>}
       {result ? <>
-        <div role='status' className='af-muted'>命中 {result.hits.length} 个分片 · 耗时 {result.durationMs} ms</div>
-        {!result.hits.length && <span>没有匹配的分片，尝试更换问题或降低最低相似度。</span>}
-        {result.hits.map((hit) => {
-          const pct = Math.max(4, Math.min(100, Math.round(Math.max(0, hit.score) * 100)))
-          return (
-            <Card key={hit.chunkId} className='gap-2 px-4 py-3.5'>
-              <div className='flex flex-wrap items-center justify-between gap-2'>
-                <strong className='text-sm font-semibold wrap-anywhere'>{hit.documentName}</strong>
-                <div className='flex items-center gap-2'>
-                  <div className='hidden h-1.5 w-16 overflow-hidden rounded-full bg-muted sm:block' aria-hidden='true'>
-                    <div className='h-full rounded-full bg-(--brand)' style={{ width: `${pct}%` }} />
+        <div role='status' className='af-muted tabular-nums'>命中 {result.hits.length} 个分片 · 耗时 {result.durationMs} ms</div>
+        {!result.hits.length ? (
+          <div className='af-well'>
+            <div className='af-muted rounded-(--radius-control) border border-dashed border-border bg-card p-6 text-center'>
+              没有匹配的分片，尝试更换问题或降低最低相似度。
+            </div>
+          </div>
+        ) : (
+          <div className='af-well'>
+            {result.hits.map((hit) => {
+              const pct = Math.max(4, Math.min(100, Math.round(Math.max(0, hit.score) * 100)))
+              return (
+                <div key={hit.chunkId} className='af-well-item flex flex-col gap-2 px-4 py-3.5'>
+                  <div className='flex flex-wrap items-center justify-between gap-2'>
+                    <strong className='text-sm font-semibold wrap-anywhere'>{hit.documentName}</strong>
+                    <div className='flex items-center gap-2'>
+                      <div className='hidden h-1.5 w-16 overflow-hidden rounded-full bg-muted sm:block' aria-hidden='true'>
+                        <div className='h-full rounded-full bg-(--tone-blue)' style={{ width: `${pct}%` }} />
+                      </div>
+                      <Badge variant='secondary' className='af-badge af-badge-info af-mono'>
+                        相似度 {hit.score.toFixed(4)}
+                      </Badge>
+                    </div>
                   </div>
-                  <Badge variant='secondary' className='af-badge af-badge-info af-mono'>
-                    相似度 {hit.score.toFixed(4)}
-                  </Badge>
+                  <span className='af-mono af-muted text-xs'>
+                    第 {hit.chunkIndex + 1} 片 · #{hit.chunkId}
+                    {hit.location && ' · ' + hit.location}
+                  </span>
+                  <div className='whitespace-pre-wrap text-[0.84375rem] leading-relaxed wrap-anywhere'>{hit.content}</div>
                 </div>
-              </div>
-              <span className='af-mono af-muted text-xs'>
-                第 {hit.chunkIndex + 1} 片 · #{hit.chunkId}
-                {hit.location && ' · ' + hit.location}
-              </span>
-              <div className='whitespace-pre-wrap text-[0.84375rem] leading-relaxed wrap-anywhere'>{hit.content}</div>
-            </Card>
-          )
-        })}
-      </> : !error && <div className='af-muted rounded-xl border border-dashed p-6 text-center'>
-        {busy ? '正在查找相关分片…' : '检索后可查看分片原文、出处和相似度。'}
+              )
+            })}
+          </div>
+        )}
+      </> : !error && <div className='af-well'>
+        <div className='af-muted rounded-(--radius-control) border border-dashed border-border bg-card p-8 text-center'>
+          {busy ? '正在查找相关分片…' : '检索后可查看分片原文、出处和相似度。'}
+        </div>
       </div>}
     </div>
   </div>

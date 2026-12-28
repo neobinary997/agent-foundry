@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type CSSProperties } from 'react'
 import { FileText, Upload } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -48,45 +48,55 @@ export function KnowledgeDocuments({ base, docs, reload }: Props) {
       </Button>
     </div>
     {error && <Alert variant='destructive'>{error}</Alert>}
-    {!docs.length ? <Empty className='af-empty'>
+    {!docs.length ? <Empty className='af-empty af-well'>
       <FileText size={25} /><EmptyTitle>暂无文档</EmptyTitle>
       <span>支持 TXT、Markdown、PDF 和 DOCX，每份不超过 10 MB。</span>
-    </Empty> : <ul className='divide-y border-y'>
-      {docs.map((doc) => {
-        const processing = doc.status === 'PENDING' || doc.status === 'PROCESSING'
-        const failed = doc.status === 'FAILED'
-        return <li key={doc.id} className='flex flex-wrap items-center gap-x-5 gap-y-2 py-3'>
-          <div className='min-w-0 flex-[1_1_16rem]'>
-            <div className='flex flex-wrap items-center gap-2'>
-              <strong className='font-medium'>{doc.name}</strong>
-              <Badge variant='secondary' className={'af-badge ' + (failed ? 'af-badge-danger' : processing ? 'af-badge-warning' : 'af-badge-success')}>
-                {failed ? '处理失败' : doc.status === 'PENDING' ? '排队中' : processing ? `处理中 ${doc.progress}%` : '已就绪'}
-              </Badge>
-            </div>
-            <div className='af-muted mt-1 text-xs tabular-nums'>
-              文档 #{doc.id} · {Math.ceil(doc.sizeBytes / 1024).toLocaleString()} KB · {doc.chunkCount} 个分片
-            </div>
-            {processing && (
-              <div className='mt-2 h-1 w-full max-w-xs overflow-hidden rounded-full bg-muted' aria-hidden='true'>
-                <div
-                  className='h-full rounded-full bg-(--brand) transition-[width] duration-300'
-                  style={{ width: `${Math.max(8, Math.min(100, doc.progress))}%` }}
-                />
+    </Empty> : <div className='af-well'>
+      <ul className='flex flex-col gap-2'>
+        {docs.map((doc) => {
+          const processing = doc.status === 'PENDING' || doc.status === 'PROCESSING'
+          const failed = doc.status === 'FAILED'
+          return <li key={doc.id} className='af-well-item flex flex-wrap items-center gap-x-5 gap-y-2 px-3.5 py-3'>
+            <span
+              className='af-icon-badge'
+              style={{ '--badge-tone': failed ? 'var(--destructive)' : 'var(--tone-blue)' } as CSSProperties}
+              aria-hidden='true'
+            >
+              <FileText size={14} />
+            </span>
+            <div className='min-w-0 flex-[1_1_16rem]'>
+              <div className='flex flex-wrap items-center gap-2'>
+                <strong className='text-[0.875rem] font-medium text-foreground'>{doc.name}</strong>
+                <Badge variant='secondary' className={'af-badge ' + (failed ? 'af-badge-danger' : processing ? 'af-badge-warning' : 'af-badge-success')}>
+                  <span className='af-dot' aria-hidden='true' />
+                  {failed ? '处理失败' : doc.status === 'PENDING' ? '排队中' : processing ? `处理中 ${doc.progress}%` : '已就绪'}
+                </Badge>
               </div>
-            )}
-            {doc.lastError && <div className='af-field-error mt-1'>{doc.lastError}</div>}
-          </div>
-          <div className='flex flex-wrap items-center gap-1'>
-            <Button type='button' variant='link' className='af-link-btn' disabled={!doc.chunkCount}
-              onClick={() => setPreview(doc)}>查看分片</Button>
-            <Button type='button' variant='ghost' disabled={disabled || processing}
-              onClick={() => void mutate(doc, false)}>{failed ? '重试' : '重新处理'}</Button>
-            <Button type='button' variant='ghost' disabled={disabled}
-              onClick={() => setRemove(doc)}>删除</Button>
-          </div>
-        </li>
-      })}
-    </ul>}
+              <div className='af-muted mt-1 text-xs tabular-nums'>
+                <span className='af-mono text-[0.72rem]'>#{doc.id}</span> · {Math.ceil(doc.sizeBytes / 1024).toLocaleString()} KB · {doc.chunkCount} 个分片
+              </div>
+              {processing && (
+                <div className='mt-2 h-1 w-full max-w-xs overflow-hidden rounded-full bg-muted' aria-hidden='true'>
+                  <div
+                    className='h-full rounded-full bg-(--brand) transition-[width] duration-300'
+                    style={{ width: `${Math.max(8, Math.min(100, doc.progress))}%` }}
+                  />
+                </div>
+              )}
+              {doc.lastError && <div className='af-field-error mt-1'>{doc.lastError}</div>}
+            </div>
+            <div className='flex flex-wrap items-center gap-1'>
+              <Button type='button' variant='link' className='af-link-btn' disabled={!doc.chunkCount}
+                onClick={() => setPreview(doc)}>查看分片</Button>
+              <Button type='button' variant='ghost' size='sm' disabled={disabled || processing}
+                onClick={() => void mutate(doc, false)}>{failed ? '重试' : '重新处理'}</Button>
+              <Button type='button' variant='ghost' size='sm' disabled={disabled}
+                onClick={() => setRemove(doc)}>删除</Button>
+            </div>
+          </li>
+        })}
+      </ul>
+    </div>}
     {upload && <ChunkPreviewDialog base={base} onClose={() => setUpload(false)} reload={reload} />}
     {preview && <ChunkPreview baseId={base.id} doc={preview} onClose={() => setPreview(null)} />}
     <ConfirmDialog open={!!remove} title={`删除文档「${remove?.name}」？`}

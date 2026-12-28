@@ -1,10 +1,10 @@
 import { useEffect } from 'react'
 import { createBrowserRouter, Navigate, Outlet, RouterProvider, useLocation } from 'react-router'
-import { Bot } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Spinner } from '@/components/ui/spinner'
+import { BrandMark } from './components/brand-mark'
 import { useAuth } from './hooks/use-auth'
 import { restoreIdentity } from './api/auth'
 import { safeReturnPath, watchAuthChanges } from './utils/auth'
@@ -60,8 +60,8 @@ function LoadingSplash({ text }: { text: string }) {
   return (
     <div className='af-login-page' role='status'>
       <div className='relative z-10 flex flex-col items-center gap-3'>
-        <span className='su-brand-mark size-9 rounded-xl'>
-          <Bot size={18} aria-hidden='true' />
+        <span className='su-brand-mark size-9 rounded-(--radius-control) border border-border bg-card shadow-(--shadow-xs)'>
+          <BrandMark size={20} />
         </span>
         <div className='flex items-center gap-2 text-xs text-muted-foreground'>
           <Spinner className='size-3.5' aria-hidden='true' />

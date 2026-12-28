@@ -111,16 +111,17 @@ export function LoginLogsPage() {
                 <EmptyTitle>{Object.values(filter).some(Boolean) ? '没有匹配的登录日志' : '暂无登录日志'}</EmptyTitle>
               </Empty></TableCell></TableRow>}
               {data.items.map((log) => <TableRow key={log.id}>
-                <TableCell>{formatTime(log.createdAt)}</TableCell>
-                <TableCell><Hint text={log.username}><div className='af-truncate'>{log.username}</div></Hint>
-                  <div className='af-muted'>{log.userId === null ? '—' : '#' + log.userId}</div></TableCell>
+                <TableCell className='tabular-nums text-xs text-muted-foreground'>{formatTime(log.createdAt)}</TableCell>
+                <TableCell><Hint text={log.username}><div className='af-name'>{log.username}</div></Hint>
+                  <div className='af-detail af-mono'>{log.userId === null ? '—' : '#' + log.userId}</div></TableCell>
                 <TableCell className='af-mono'>{log.sourceIp}</TableCell>
                 <TableCell>{log.eventType === 'LOGIN' ? '登录' : log.eventType === 'LOGOUT' ? '退出' : log.eventType}</TableCell>
                 <TableCell><Badge variant='secondary' className={'af-badge ' + (log.result === 'SUCCESS' ? 'af-badge-success'
                   : log.result === 'LOCKED' ? 'af-badge-warning' : 'af-badge-danger')}>
+                  <span className='af-dot' aria-hidden='true' />
                   {RESULTS.find((option) => option.value === log.result)?.label ?? log.result}
                 </Badge></TableCell>
-                <TableCell>{log.reasonCode ? REASONS[log.reasonCode] ?? log.reasonCode : '—'}</TableCell>
+                <TableCell className='text-xs text-muted-foreground'>{log.reasonCode ? REASONS[log.reasonCode] ?? log.reasonCode : '—'}</TableCell>
               </TableRow>)}
             </TableBody>
           </Table>

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type CSSProperties } from 'react'
 import { ChevronRight, Cpu, LockKeyhole, Plus } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -188,9 +188,15 @@ export function ProvidersPage() {
               </Button>
             </div>
             {item.children.map((model) => (
-              <div key={model.id} className='af-model-row' data-disabled={!model.enabled}>
+              <div key={model.id} className='af-model-row af-well-item' data-disabled={!model.enabled}>
                 <div className='af-model-title'>
-                  <Cpu size={16} aria-hidden='true' />
+                  <span
+                    className='af-icon-badge'
+                    data-size='sm'
+                    style={{ '--badge-tone': model.modelType === 'EMBEDDING' ? 'var(--tone-blue)' : 'var(--tone-indigo)' } as CSSProperties}
+                  >
+                    <Cpu size={13} aria-hidden='true' />
+                  </span>
                   <div>
                     <Hint text={model.displayName}><div className='af-name'>{model.displayName}</div></Hint>
                     <Hint text={model.modelCode}><div className='af-detail af-mono'>{model.modelCode}</div></Hint>
@@ -224,13 +230,17 @@ export function ProvidersPage() {
                 aria-controls={isOpen(item) ? 'models-' + item.id : undefined}
                 aria-label={(isOpen(item) ? '收起' : '展开') + item.name + '的模型'} onClick={() => toggleGroup(item)}>
                 <ChevronRight size={16} aria-hidden='true' />
-                <Identity name={item.name} note={item.remark} detail={item.baseUrl} />
+                <Identity tone='indigo' name={item.name} note={item.remark} detail={item.baseUrl} />
               </Button>
             ),
           },
           {
             id: 'protocol', label: '接口协议', width: '14%',
-            cell: (item) => item.protocol === 'OPENAI' ? 'OpenAI 兼容' : 'Anthropic',
+            cell: (item) => (
+              <Badge variant='secondary' className='af-badge'>
+                {item.protocol === 'OPENAI' ? 'OpenAI 兼容' : 'Anthropic'}
+              </Badge>
+            ),
           },
           {
             id: 'credentials', label: '凭据', width: '16%',

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type CSSProperties, type FormEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { KeyRound } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
@@ -66,7 +66,10 @@ export function ChangePasswordPage() {
     <div className='af-login-page'>
       <Card className='af-login-card saas-ui-enter'>
         <div className='flex items-start gap-3'>
-          <span className='su-brand-mark size-8 rounded-lg'>
+          <span
+            className='af-icon-badge size-8 rounded-(--radius-control)'
+            style={{ '--badge-tone': 'var(--tone-indigo)' } as CSSProperties}
+          >
             <KeyRound size={16} aria-hidden='true' />
           </span>
           <div>
