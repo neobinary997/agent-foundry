@@ -32,7 +32,7 @@ public final class ToolRegistry {
         }
 
         public ToolDefinition toToolDefinition() {
-            return new ToolDefinition(exposedName, description, inputSchema);
+            return new ToolDefinition(exposedName, description, ToolSchemaCompactor.compactForModel(inputSchema));
         }
     }
 

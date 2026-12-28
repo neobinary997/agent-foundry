@@ -175,8 +175,10 @@ class NativeAgentExecutorTest {
     @Test
     void maxStepsExceededTriggersCircuitBreakerWithoutExecutingFinalStepTools() {
         List<List<ToolDefinition>> seenTools = new ArrayList<>();
+        List<com.agentfoundry.gateway.ToolChoice> seenToolChoices = new ArrayList<>();
         LlmClient infiniteToolClient = new StubOpenAiClient((req, handler, token) -> {
             seenTools.add(req.tools());
+            seenToolChoices.add(req.toolChoice());
             return new LlmResponse(
                     "",
                     "",
@@ -203,26 +205,35 @@ class NativeAgentExecutorTest {
         assertThat(result.toolCallsCount()).isEqualTo(1);
         assertThat(seenTools).hasSize(2);
         assertThat(seenTools.get(0)).hasSize(1);
-        assertThat(seenTools.get(1)).isEmpty();
+        assertThat(seenTools.get(1)).hasSize(1);
+        assertThat(seenToolChoices).containsExactly(
+                com.agentfoundry.gateway.ToolChoice.AUTO,
+                com.agentfoundry.gateway.ToolChoice.NONE
+        );
         verify(mcpToolRouter, times(1)).execute(any(), any(), anyInt(), any());
         assertThat(events.getLast()).isInstanceOf(AgentEvent.RunFailed.class);
         assertThat(((AgentEvent.RunFailed) events.getLast()).errorCode()).isEqualTo(RunFailureCode.MAX_STEPS_EXCEEDED);
     }
 
     @Test
-    void finalStepGracefullyFinalizesWithoutOfferingTools() {
+    void finalStepGracefullyFinalizesWithToolChoiceNoneAndRecencyReminder() {
         AtomicInteger step = new AtomicInteger();
         LlmClient client = new StubOpenAiClient((req, handler, token) -> {
             int current = step.incrementAndGet();
             if (current == 1) {
                 assertThat(req.tools()).extracting(ToolDefinition::name).containsExactly("mcp_1__get_order");
+                assertThat(req.toolChoice()).isEqualTo(com.agentfoundry.gateway.ToolChoice.AUTO);
                 return new LlmResponse("", "", List.of(new ToolCall("tc_1", "mcp_1__get_order", "{\"id\":\"1001\"}")),
-                        "tool_calls", new TokenUsage(40, 10));
+                        "tool_calls", new TokenUsage(40, 10, 0));
             }
-            assertThat(req.tools()).isEmpty();
-            assertThat(req.systemPrompt()).contains("最后一步");
+            // Preserves system prompt + tools prefix for prompt cache hits, enforces tool_choice=none,
+            // and appends a non-persisted trailing user reminder right after tool results.
+            assertThat(req.tools()).extracting(ToolDefinition::name).containsExactly("mcp_1__get_order");
+            assertThat(req.toolChoice()).isEqualTo(com.agentfoundry.gateway.ToolChoice.NONE);
+            assertThat(req.messages().getLast().role()).isEqualTo(com.agentfoundry.gateway.LlmRole.USER);
+            assertThat(req.messages().getLast().content()).contains("禁止再调用任何工具");
             handler.onTextDelta("根据已查到的结果，订单 1001 处理中。");
-            return new LlmResponse("根据已查到的结果，订单 1001 处理中。", "", List.of(), "stop", new TokenUsage(60, 15));
+            return new LlmResponse("根据已查到的结果，订单 1001 处理中。", "", List.of(), "stop", new TokenUsage(60, 15, 45));
         });
 
         executor = new NativeAgentExecutor(
@@ -241,6 +252,71 @@ class NativeAgentExecutorTest {
         assertThat(result.toolCallsCount()).isEqualTo(1);
         assertThat(result.finalText()).contains("订单 1001 处理中");
         assertThat(events.getLast()).isInstanceOf(AgentEvent.RunCompleted.class);
+        assertThat(((AgentEvent.RunCompleted) events.getLast()).cachedPromptTokens()).isEqualTo(45);
+    }
+
+    @Test
+    void finalStepFallsBackToOmittingToolsWhenProviderRejectsToolChoiceNone() {
+        AtomicInteger callIndex = new AtomicInteger();
+        LlmClient client = new StubOpenAiClient((req, handler, token) -> {
+            int n = callIndex.incrementAndGet();
+            if (n == 1) {
+                return new LlmResponse("", "", List.of(new ToolCall("tc_1", "mcp_1__get_order", "{}")),
+                        "tool_calls", new TokenUsage(40, 10));
+            }
+            if (n == 2) {
+                assertThat(req.toolChoice()).isEqualTo(com.agentfoundry.gateway.ToolChoice.NONE);
+                throw new LlmApiException(400, false, "tool_choice none is not supported");
+            }
+            assertThat(req.tools()).isEmpty();
+            assertThat(req.toolChoice()).isEqualTo(com.agentfoundry.gateway.ToolChoice.AUTO);
+            assertThat(req.systemPrompt()).contains("最后一步");
+            assertThat(req.messages().getLast().content()).contains("禁止再调用任何工具");
+            return new LlmResponse("降级总结成功。", "", List.of(), "stop", new TokenUsage(50, 12));
+        });
+
+        executor = new NativeAgentExecutor(
+                new LlmClientRegistry(List.of(client)),
+                mcpToolRouter,
+                new ObjectMapper(), knowledgeContext()
+        );
+        when(mcpToolRouter.execute(any(), any(), anyInt(), any()))
+                .thenReturn(new ToolExecutionResult(false, "{\"status\":\"running\"}", 5L, "erp / get_order"));
+
+        AgentRunResult result = executor.execute(buildContext(2, 30), AgentEventListener.NOOP, CancellationToken.none());
+        assertThat(result.status()).isEqualTo(AgentRunStatus.COMPLETED);
+        assertThat(result.finalText()).isEqualTo("降级总结成功。");
+        assertThat(callIndex.get()).isEqualTo(3);
+    }
+
+    @Test
+    void loopGuardAllowsProgressingPollingCallsBeyondStagnantLimit() {
+        AtomicInteger step = new AtomicInteger();
+        LlmClient pollingClient = new StubOpenAiClient((req, handler, token) -> {
+            int current = step.incrementAndGet();
+            if (current <= 3) {
+                return new LlmResponse("", "",
+                        List.of(new ToolCall("tc_" + current, "mcp_1__get_order", "{\"waitSeconds\":15}")),
+                        "tool_calls", new TokenUsage(40, 10));
+            }
+            return new LlmResponse("轮询完成。", "", List.of(), "stop", new TokenUsage(60, 12));
+        });
+
+        executor = new NativeAgentExecutor(
+                new LlmClientRegistry(List.of(pollingClient)),
+                mcpToolRouter,
+                new ObjectMapper(), knowledgeContext()
+        );
+        AtomicInteger pollCount = new AtomicInteger();
+        when(mcpToolRouter.execute(any(), any(), anyInt(), any())).thenAnswer(inv -> {
+            int n = pollCount.incrementAndGet();
+            return new ToolExecutionResult(false, "{\"state\":\"running\",\"remainingMs\":" + (30000 - n * 10000) + "}", 5L, "erp / get_order");
+        });
+
+        AgentRunResult result = executor.execute(buildContext(5, 30), AgentEventListener.NOOP, CancellationToken.none());
+        assertThat(result.status()).isEqualTo(AgentRunStatus.COMPLETED);
+        assertThat(result.toolCallsCount()).isEqualTo(3);
+        verify(mcpToolRouter, times(3)).execute(any(), any(), anyInt(), any());
     }
 
     @Test

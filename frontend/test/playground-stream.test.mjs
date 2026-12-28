@@ -48,6 +48,7 @@ test('applies multi-step SSE events with parallel tools, step_finished metrics, 
     finishReason: 'tool_calls',
     promptTokens: 320,
     completionTokens: 48,
+    cachedPromptTokens: 240,
     durationMs: 180,
     toolCallsCount: 2,
     contextCompacted: false,
@@ -67,6 +68,7 @@ test('applies multi-step SSE events with parallel tools, step_finished metrics, 
     finishReason: 'tool_calls',
     promptTokens: 320,
     completionTokens: 48,
+    cachedPromptTokens: 240,
     durationMs: 180,
     toolCallsCount: 2,
     contextCompacted: false,
@@ -89,6 +91,7 @@ test('applies multi-step SSE events with parallel tools, step_finished metrics, 
     steps: 2,
     promptTokens: 830,
     completionTokens: 304,
+    cachedPromptTokens: 540,
   })
 
   assert.equal(state.streaming, false)
@@ -101,6 +104,7 @@ test('applies multi-step SSE events with parallel tools, step_finished metrics, 
     steps: 2,
     promptTokens: 830,
     completionTokens: 304,
+    cachedPromptTokens: 540,
   })
 })
 
@@ -142,6 +146,7 @@ test('PlaygroundReply renders compaction, length truncation badges, and per-step
             finishReason: 'tool_calls',
             promptTokens: 320,
             completionTokens: 48,
+            cachedPromptTokens: 240,
             durationMs: 180,
             toolCallsCount: 2,
             contextCompacted: false,
@@ -170,6 +175,7 @@ test('PlaygroundReply renders compaction, length truncation badges, and per-step
   assert.match(html, /第 1 步/)
   assert.match(html, /180 ms/)
   assert.match(html, /Tokens 320\/48/)
+  assert.match(html, /缓存命中 75%/)
   assert.match(html, /第 2 步/)
   assert.match(html, /上下文已折叠/)
 })
@@ -307,4 +313,45 @@ test('attachRunTelemetry preserves step metrics, badges, and tool durations afte
   assert.match(html, /第 2 步/)
   assert.match(html, /上下文已折叠/)
   assert.match(html, /88 ms/)
+})
+
+test('PlaygroundReply does not auto-reopen thinking panel on subsequent streaming steps after tools appeared', () => {
+  const step1Html = renderToStaticMarkup(
+    h(PlaygroundReply, {
+      agentName: '美食助手',
+      bindings: [],
+      runId: 70,
+      streaming: true,
+      steps: [{ step: 1, reasoning: '先查二七塔坐标', text: '', tools: [] }],
+    }),
+  )
+  assert.match(step1Html, /data-open=""/)
+  assert.match(step1Html, /思考中…/)
+
+  const step2Html = renderToStaticMarkup(
+    h(PlaygroundReply, {
+      agentName: '美食助手',
+      bindings: [],
+      runId: 70,
+      streaming: true,
+      steps: [
+        {
+          step: 1,
+          reasoning: '先查二七塔坐标',
+          text: '',
+          tools: [
+            {
+              toolCallId: 'tc_1',
+              displayName: 'maps / search',
+              argumentsJson: '{}',
+              status: 'success',
+            },
+          ],
+        },
+        { step: 2, reasoning: '再搜附近美食', text: '', tools: [] },
+      ],
+    }),
+  )
+  assert.match(step2Html, /data-closed=""[^>]*class="af-pg-thought"/)
+  assert.match(step2Html, /思考中…/)
 })

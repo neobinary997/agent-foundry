@@ -8,6 +8,7 @@ import com.agentfoundry.gateway.LlmMessage;
 import com.agentfoundry.gateway.LlmRequest;
 import com.agentfoundry.gateway.LlmResponse;
 import com.agentfoundry.gateway.LlmStreamHandler;
+import com.agentfoundry.gateway.ToolChoice;
 import com.agentfoundry.gateway.ToolDefinition;
 import com.agentfoundry.mcp.McpToolRouter;
 import com.agentfoundry.mcp.ToolRegistry;
@@ -37,6 +38,8 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
     private static final long[] RETRY_BACKOFF_MS = {500L, 1500L};
     private static final String FINAL_STEP_SYSTEM_HINT =
             "\n当前已达到最后一步推理上限，不可再调用工具。请直接基于已有信息总结回答；若有未完成项或缺少的数据，请明确说明。";
+    private static final String FINAL_STEP_USER_REMINDER =
+            "【系统提示】当前已达到本轮最大推理步数上限，禁止再调用任何工具。请直接基于以上已执行和已获取的结果向用户总结当前进展，并明确说明未完成或可继续的事项。";
     private static final String TRUNCATED_OUTPUT_NOTICE =
             "\n\n（注：回复已达到单次最大输出长度限制，内容可能不完整。）";
     private static final String CONTENT_FILTER_NOTICE =
@@ -101,6 +104,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
         int toolCallsExecuted = 0;
         int totalPromptTokens = 0;
         int totalCompletionTokens = 0;
+        int totalCachedPromptTokens = 0;
 
         try {
             LlmClient llmClient = llmClientRegistry.getClient(model.protocol());
@@ -159,13 +163,31 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                 List<ToolDefinition> availableTools = tools.definitions();
                 boolean finalStep = (step == maxSteps);
                 boolean finalizeWithoutTools = finalStep && (!availableTools.isEmpty() || toolCallsExecuted > 0);
-                List<ToolDefinition> stepTools = finalizeWithoutTools ? List.of() : availableTools;
-                String stepSystemPrompt = finalizeWithoutTools
-                        ? prompt.system() + FINAL_STEP_SYSTEM_HINT
-                        : prompt.system();
+                // Preserve system prompt + tools prefix for prompt cache hits while enforcing tool_choice=none
+                // plus a recency-position user reminder (not persisted) so tool-heavy models stop calling tools.
+                List<ToolDefinition> stepTools = availableTools;
+                ToolChoice stepToolChoice = (finalizeWithoutTools && !availableTools.isEmpty())
+                        ? ToolChoice.NONE
+                        : ToolChoice.AUTO;
+                String stepSystemPrompt = prompt.system();
+                List<LlmMessage> stepWorkingMessages = workingMessages;
+                if (finalizeWithoutTools) {
+                    List<LlmMessage> withReminder = new ArrayList<>(workingMessages.size() + 1);
+                    withReminder.addAll(workingMessages);
+                    if (!withReminder.isEmpty() && withReminder.getLast().role() == com.agentfoundry.gateway.LlmRole.USER) {
+                        String existing = withReminder.getLast().content();
+                        String merged = (existing == null || existing.isBlank())
+                                ? FINAL_STEP_USER_REMINDER
+                                : existing + "\n\n" + FINAL_STEP_USER_REMINDER;
+                        withReminder.set(withReminder.size() - 1, LlmMessage.user(merged));
+                    } else {
+                        withReminder.add(LlmMessage.user(FINAL_STEP_USER_REMINDER));
+                    }
+                    stepWorkingMessages = withReminder;
+                }
 
                 ContextBudgetManager.PreparedContext prepared = contextBudget.prepare(
-                        stepSystemPrompt, stepTools, workingMessages, currentTurnStartIndex
+                        stepSystemPrompt, stepTools, stepWorkingMessages, currentTurnStartIndex
                 );
                 if (prepared.compacted()) {
                     log.info("Context budget compacted working view: runId={}, step={}, estimatedTokens={}, maskedTools={}, droppedHistoryTurns={}",
@@ -173,31 +195,73 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                             prepared.maskedToolResults(), prepared.droppedHistoryTurns());
                 }
 
-                LlmResponse response = invokeLlmWithRetry(
-                        llmClient,
-                        timeoutSec -> new LlmRequest(
-                                model.baseUrl(),
-                                model.apiKey(),
-                                model.extraHeaders(),
-                                model.modelCode(),
-                                stepSystemPrompt,
-                                prepared.messages(),
-                                stepTools,
-                                agent.temperature(),
-                                effectiveMaxTokens,
-                                timeoutSec
-                        ),
-                        deadlineNanos,
-                        providerTimeout,
-                        timedOut,
-                        effectiveListener,
-                        token
-                );
+                ContextBudgetManager.PreparedContext initialPrepared = prepared;
+                LlmResponse response;
+                try {
+                    response = invokeLlmWithRetry(
+                            llmClient,
+                            timeoutSec -> new LlmRequest(
+                                    model.baseUrl(),
+                                    model.apiKey(),
+                                    model.extraHeaders(),
+                                    model.modelCode(),
+                                    stepSystemPrompt,
+                                    initialPrepared.messages(),
+                                    stepTools,
+                                    agent.temperature(),
+                                    effectiveMaxTokens,
+                                    timeoutSec,
+                                    stepToolChoice
+                            ),
+                            deadlineNanos,
+                            providerTimeout,
+                            timedOut,
+                            effectiveListener,
+                            token
+                    );
+                } catch (LlmApiException ex) {
+                    if (stepToolChoice == ToolChoice.NONE
+                            && !token.isCancelled()
+                            && (ex.statusCode() == 400 || ex.statusCode() == 422)) {
+                        log.info("Provider rejected tool_choice=none on final step (status={}), falling back to omitting tools: runId={}",
+                                ex.statusCode(), context.runId());
+                        String fallbackSystemPrompt = prompt.system() + FINAL_STEP_SYSTEM_HINT;
+                        prepared = contextBudget.prepare(
+                                fallbackSystemPrompt, List.of(), stepWorkingMessages, currentTurnStartIndex
+                        );
+                        ContextBudgetManager.PreparedContext fallbackPrepared = prepared;
+                        response = invokeLlmWithRetry(
+                                llmClient,
+                                timeoutSec -> new LlmRequest(
+                                        model.baseUrl(),
+                                        model.apiKey(),
+                                        model.extraHeaders(),
+                                        model.modelCode(),
+                                        fallbackSystemPrompt,
+                                        fallbackPrepared.messages(),
+                                        List.of(),
+                                        agent.temperature(),
+                                        effectiveMaxTokens,
+                                        timeoutSec,
+                                        ToolChoice.AUTO
+                                ),
+                                deadlineNanos,
+                                providerTimeout,
+                                timedOut,
+                                effectiveListener,
+                                token
+                        );
+                    } else {
+                        throw ex;
+                    }
+                }
 
                 int stepPromptTokens = response.tokenUsage().promptTokens();
                 int stepCompletionTokens = response.tokenUsage().completionTokens();
+                int stepCachedPromptTokens = response.tokenUsage().cachedPromptTokens();
                 totalPromptTokens += stepPromptTokens;
                 totalCompletionTokens += stepCompletionTokens;
+                totalCachedPromptTokens += stepCachedPromptTokens;
                 contextBudget.observeActualPromptTokens(prepared.estimatedPromptTokens(), stepPromptTokens);
 
                 if (token.isCancelled()) {
@@ -244,14 +308,16 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                             stepCompletionTokens,
                             nanosToMs(System.nanoTime() - stepStartNanos),
                             0,
-                            prepared.compacted()
+                            prepared.compacted(),
+                            stepCachedPromptTokens
                     ));
                     safeEmit(effectiveListener, new AgentEvent.RunCompleted(
                             context.runId(),
                             finalText,
                             stepsExecuted,
                             totalPromptTokens,
-                            totalCompletionTokens
+                            totalCompletionTokens,
+                            totalCachedPromptTokens
                     ));
                     return new AgentRunResult(
                             context.runId(),
@@ -339,7 +405,8 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                         stepCompletionTokens,
                         nanosToMs(System.nanoTime() - stepStartNanos),
                         stepToolsResult.executedCount(),
-                        prepared.compacted()
+                        prepared.compacted(),
+                        stepCachedPromptTokens
                 ));
             }
 

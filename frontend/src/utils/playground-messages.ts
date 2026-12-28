@@ -15,9 +15,16 @@ export type ReplyStepMetrics = {
   finishReason?: string | null
   promptTokens: number
   completionTokens: number
+  cachedPromptTokens?: number
   durationMs: number
   toolCallsCount: number
   contextCompacted: boolean
+}
+
+export function formatCacheHitRate(promptTokens: number, cachedPromptTokens?: number): string | null {
+  if (!cachedPromptTokens || cachedPromptTokens <= 0 || promptTokens <= 0) return null
+  const pct = Math.min(100, Math.round((cachedPromptTokens / promptTokens) * 100))
+  return `${pct}%`
 }
 
 export type ReplyStep = {

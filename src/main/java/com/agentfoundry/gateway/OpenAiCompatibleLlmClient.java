@@ -210,6 +210,9 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
                     emptyParams.putObject("properties");
                 }
             }
+            if (request.toolChoice() == ToolChoice.NONE) {
+                root.put("tool_choice", "none");
+            }
         }
         return root;
     }
@@ -222,6 +225,12 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
             }
             if (usage.hasNonNull("completion_tokens")) {
                 state.completionTokens = usage.path("completion_tokens").asInt(state.completionTokens);
+            }
+            JsonNode promptDetails = usage.path("prompt_tokens_details");
+            if (promptDetails.isObject() && promptDetails.hasNonNull("cached_tokens")) {
+                state.cachedPromptTokens = promptDetails.path("cached_tokens").asInt(state.cachedPromptTokens);
+            } else if (usage.hasNonNull("prompt_cache_hit_tokens")) {
+                state.cachedPromptTokens = usage.path("prompt_cache_hit_tokens").asInt(state.cachedPromptTokens);
             }
         }
 
@@ -285,6 +294,7 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         String finishReason;
         int promptTokens;
         int completionTokens;
+        int cachedPromptTokens;
 
         LlmResponse toResponse(boolean streamCompleted) {
             List<ToolCall> calls = new ArrayList<>(toolCalls.size());
@@ -301,7 +311,7 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
                     reasoning.toString(),
                     calls,
                     finishReason,
-                    new TokenUsage(promptTokens, completionTokens),
+                    new TokenUsage(promptTokens, completionTokens, cachedPromptTokens),
                     streamCompleted
             );
         }

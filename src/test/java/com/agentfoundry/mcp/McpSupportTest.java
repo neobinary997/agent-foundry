@@ -295,4 +295,50 @@ class McpSupportTest {
             }
         }
     }
+
+    @Test
+    void toolRegistryCompactsModelSchemasWhileKeepingRawSchemaForValidation() {
+        McpServerConfig server = new McpServerConfig(
+                3L, "天游观", McpTransportType.STREAMABLE_HTTP, "http://127.0.0.1/mcp", Map.of(), "fp", 15
+        );
+        Map<String, Object> rawSchema = Map.of(
+                "$schema", "https://json-schema.org/draft/2020-12/schema",
+                "$id", "urn:example:tool",
+                "type", "object",
+                "properties", Map.of(
+                        "visit", Map.of(
+                                "type", "string",
+                                "format", "uuid",
+                                "pattern", "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$",
+                                "description", "来访凭据"
+                        ),
+                        "operation", Map.of(
+                                "type", "string",
+                                "pattern", "^[A-Za-z0-9_-]{1,32}$",
+                                "description", "动作编号"
+                        )
+                ),
+                "required", List.of("visit", "operation"),
+                "additionalProperties", false
+        );
+        ToolRegistry registry = ToolRegistry.builder()
+                .registerServerTools(server, List.of(new McpToolDescriptor("offer_incense", "上香", rawSchema)), null)
+                .build();
+
+        var def = registry.toolDefinitions().getFirst();
+        Map<String, Object> modelParams = def.parametersSchema();
+        assertThat(modelParams).doesNotContainKeys("$schema", "$id");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> modelProps = (Map<String, Object>) modelParams.get("properties");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> visitProp = (Map<String, Object>) modelProps.get("visit");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> opProp = (Map<String, Object>) modelProps.get("operation");
+        assertThat(visitProp).containsEntry("format", "uuid").doesNotContainKey("pattern");
+        assertThat(opProp).containsEntry("pattern", "^[A-Za-z0-9_-]{1,32}$");
+
+        // Raw schema on RegisteredTool stays intact for local validation
+        var registered = registry.resolve(def.name()).orElseThrow();
+        assertThat(registered.inputSchema()).containsKey("$schema");
+    }
 }

@@ -25,8 +25,21 @@ public sealed interface AgentEvent {
             int completionTokens,
             long durationMs,
             int toolCallsCount,
-            boolean contextCompacted
+            boolean contextCompacted,
+            int cachedPromptTokens
     ) implements AgentEvent {
+        public StepFinished(
+                int step,
+                String finishReason,
+                int promptTokens,
+                int completionTokens,
+                long durationMs,
+                int toolCallsCount,
+                boolean contextCompacted
+        ) {
+            this(step, finishReason, promptTokens, completionTokens, durationMs, toolCallsCount, contextCompacted, 0);
+        }
+
         @Override
         public String eventType() {
             return "step_finished";
@@ -72,8 +85,19 @@ public sealed interface AgentEvent {
             String finalText,
             int steps,
             int promptTokens,
-            int completionTokens
+            int completionTokens,
+            int cachedPromptTokens
     ) implements AgentEvent {
+        public RunCompleted(
+                long runId,
+                String finalText,
+                int steps,
+                int promptTokens,
+                int completionTokens
+        ) {
+            this(runId, finalText, steps, promptTokens, completionTokens, 0);
+        }
+
         @Override
         public String eventType() {
             return "run_completed";

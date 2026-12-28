@@ -6,6 +6,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Spinner } from '@/components/ui/spinner'
 import type { AgentMcpBindingView } from '../api/agents'
 import {
+  formatCacheHitRate,
   isKnowledgeTool,
   isLengthTruncatedReason,
   toolLabel,
@@ -101,7 +102,10 @@ export const PlaygroundReply = memo(function PlaygroundReply({
   const contextCompacted = rendered.some((step) => step.metrics?.contextCompacted)
   const last = rendered.at(-1)
   const truncatedByLength = isLengthTruncatedReason(last?.metrics?.finishReason)
-  const showThinking = streaming && !last?.text && !last?.tools.length
+  const isThinkingNow = streaming && Boolean(last?.reasoning) && !last?.text && !last?.tools.length
+  const autoOpenThought = streaming && rendered.every((step) => !step.text && !step.tools.length)
+  const [thoughtOpenOverride, setThoughtOpenOverride] = useState<boolean | null>(null)
+  const thoughtOpen = thoughtOpenOverride ?? autoOpenThought
   const [copied, setCopied] = useState(false)
 
   const copyableText = rendered
@@ -172,11 +176,11 @@ export const PlaygroundReply = memo(function PlaygroundReply({
         )}
       </header>
       {thinking && (
-        <Collapsible className='af-pg-thought' key={String(showThinking)} defaultOpen={showThinking}>
+        <Collapsible className='af-pg-thought' open={thoughtOpen} onOpenChange={setThoughtOpenOverride}>
           <CollapsibleTrigger>
             <ChevronRight className='af-pg-chevron' size={14} aria-hidden='true' />
-            <Sparkles size={13} className={showThinking ? 'text-(--brand)' : ''} aria-hidden='true' />
-            <span>{showThinking ? '思考中…' : '查看思考过程'}</span>
+            <Sparkles size={13} className={isThinkingNow ? 'text-(--brand)' : ''} aria-hidden='true' />
+            <span>{isThinkingNow ? '思考中…' : '查看思考过程'}</span>
           </CollapsibleTrigger>
           <CollapsibleContent>
             {rendered.map(
@@ -214,6 +218,17 @@ export const PlaygroundReply = memo(function PlaygroundReply({
                   Tokens {step.metrics.promptTokens}/{step.metrics.completionTokens}
                 </span>
               )}
+              {(() => {
+                const hitRate = formatCacheHitRate(step.metrics.promptTokens, step.metrics.cachedPromptTokens)
+                return hitRate ? (
+                  <span
+                    className='text-(--success)'
+                    title={`Prompt Cache 命中 ${step.metrics.cachedPromptTokens} / ${step.metrics.promptTokens} tokens`}
+                  >
+                    缓存命中 {hitRate}
+                  </span>
+                ) : null
+              })()}
               {step.metrics.contextCompacted && <span className='text-(--warning)'>上下文已折叠</span>}
             </div>
           )}

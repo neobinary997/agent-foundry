@@ -5,6 +5,7 @@ export type StreamMetrics = {
   steps: number
   promptTokens: number
   completionTokens: number
+  cachedPromptTokens?: number
 }
 
 export type PlaygroundStreamState = {
@@ -61,6 +62,7 @@ export function applyPlaygroundStreamEvent(
         finishReason: typeof parsed.finishReason === 'string' ? parsed.finishReason : null,
         promptTokens: Number(parsed.promptTokens ?? 0),
         completionTokens: Number(parsed.completionTokens ?? 0),
+        cachedPromptTokens: Number(parsed.cachedPromptTokens ?? 0),
         durationMs: Number(parsed.durationMs ?? 0),
         toolCallsCount: Number(parsed.toolCallsCount ?? 0),
         contextCompacted: Boolean(parsed.contextCompacted),
@@ -136,6 +138,7 @@ export function applyPlaygroundStreamEvent(
         steps: Number(parsed.steps ?? 0),
         promptTokens: Number(parsed.promptTokens ?? 0),
         completionTokens: Number(parsed.completionTokens ?? 0),
+        cachedPromptTokens: Number(parsed.cachedPromptTokens ?? 0),
       }
       const finalText = typeof parsed.finalText === 'string' ? parsed.finalText : undefined
       const steps = finalText

@@ -14,10 +14,13 @@ import java.util.TreeMap;
 /**
  * Per-run circuit breaker that detects repeated identical tool invocations
  * and consecutive tool failures before the loop burns remaining steps.
+ * Legitimate polling calls whose non-error output visibly progresses across steps
+ * are granted a higher ceiling than stagnant repeated calls.
  */
 final class ToolLoopGuard {
 
     static final int MAX_IDENTICAL_EXECUTIONS = 2;
+    static final int MAX_PROGRESSING_IDENTICAL_EXECUTIONS = 6;
     static final int MAX_CONSECUTIVE_TOOL_FAILURES = 3;
 
     private static final String REPEATED_CALL_MESSAGE =
@@ -27,8 +30,14 @@ final class ToolLoopGuard {
 
     private record CallSignature(String toolName, String canonicalArguments) {}
 
+    private static final class SignatureStats {
+        int totalExecutions;
+        int stagnantExecutions;
+        String lastSuccessContent;
+    }
+
     private final ObjectMapper objectMapper;
-    private final Map<CallSignature, Integer> executedCounts = new HashMap<>();
+    private final Map<CallSignature, SignatureStats> executedStats = new HashMap<>();
     private final Map<String, Integer> consecutiveFailures = new HashMap<>();
 
     ToolLoopGuard(ObjectMapper objectMapper) {
@@ -45,7 +54,19 @@ final class ToolLoopGuard {
             return Optional.of(REPEATED_ERROR_MESSAGE);
         }
         CallSignature signature = signatureOf(call);
-        if (executedCounts.getOrDefault(signature, 0) + Math.max(0, inFlightSameCalls) >= MAX_IDENTICAL_EXECUTIONS) {
+        SignatureStats stats = executedStats.get(signature);
+        int inFlight = Math.max(0, inFlightSameCalls);
+        int total = stats != null ? stats.totalExecutions : 0;
+        int stagnant = stats != null ? stats.stagnantExecutions : 0;
+
+        if (inFlight > 0) {
+            // Multiple identical calls in the same step cannot observe progress from each other.
+            if (total + inFlight >= MAX_IDENTICAL_EXECUTIONS) {
+                return Optional.of(REPEATED_CALL_MESSAGE);
+            }
+            return Optional.empty();
+        }
+        if (stagnant >= MAX_IDENTICAL_EXECUTIONS || total >= MAX_PROGRESSING_IDENTICAL_EXECUTIONS) {
             return Optional.of(REPEATED_CALL_MESSAGE);
         }
         return Optional.empty();
@@ -57,9 +78,28 @@ final class ToolLoopGuard {
     }
 
     void recordResult(ToolCall call, boolean isError) {
+        recordResult(call, isError, null);
+    }
+
+    void recordResult(ToolCall call, boolean isError, String resultContent) {
         String toolName = safeName(call);
         CallSignature signature = signatureOf(call);
-        executedCounts.merge(signature, 1, Integer::sum);
+        SignatureStats stats = executedStats.computeIfAbsent(signature, ignored -> new SignatureStats());
+        stats.totalExecutions++;
+        String normalizedContent = resultContent != null ? resultContent.trim() : null;
+        if (!isError
+                && normalizedContent != null
+                && stats.lastSuccessContent != null
+                && !normalizedContent.equals(stats.lastSuccessContent)) {
+            // Output changed compared to the previous identical call (e.g. async status poll advancing).
+            stats.stagnantExecutions = 1;
+            stats.lastSuccessContent = normalizedContent;
+        } else {
+            stats.stagnantExecutions++;
+            if (!isError && normalizedContent != null) {
+                stats.lastSuccessContent = normalizedContent;
+            }
+        }
         if (isError) {
             consecutiveFailures.merge(toolName, 1, Integer::sum);
         } else {

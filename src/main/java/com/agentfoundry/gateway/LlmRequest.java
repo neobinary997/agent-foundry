@@ -14,14 +14,33 @@ public record LlmRequest(
         List<ToolDefinition> tools,
         BigDecimal temperature,
         Integer maxTokens,
-        int timeoutSeconds
+        int timeoutSeconds,
+        ToolChoice toolChoice
 ) {
+    public LlmRequest(
+            String baseUrl,
+            String apiKey,
+            Map<String, String> extraHeaders,
+            String modelCode,
+            String systemPrompt,
+            List<LlmMessage> messages,
+            List<ToolDefinition> tools,
+            BigDecimal temperature,
+            Integer maxTokens,
+            int timeoutSeconds
+    ) {
+        this(baseUrl, apiKey, extraHeaders, modelCode, systemPrompt, messages, tools, temperature, maxTokens, timeoutSeconds, ToolChoice.AUTO);
+    }
+
     public LlmRequest {
         extraHeaders = extraHeaders == null ? Map.of() : Map.copyOf(extraHeaders);
         messages = messages == null ? List.of() : List.copyOf(messages);
         tools = tools == null ? List.of() : List.copyOf(tools);
         if (timeoutSeconds <= 0) {
             timeoutSeconds = 120;
+        }
+        if (toolChoice == null) {
+            toolChoice = ToolChoice.AUTO;
         }
     }
 
@@ -34,6 +53,7 @@ public record LlmRequest(
                 + ", modelCode='" + modelCode + '\''
                 + ", messagesCount=" + messages.size()
                 + ", toolsCount=" + tools.size()
+                + ", toolChoice=" + toolChoice
                 + ", temperature=" + temperature
                 + ", maxTokens=" + maxTokens
                 + ", timeoutSeconds=" + timeoutSeconds

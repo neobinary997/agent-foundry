@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import {
   ArrowDown,
@@ -24,7 +24,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Hint } from '@/components/saas-ui/hint'
 import { PlaygroundReply, UserMessage } from '../components/playground-reply'
 import { RunDetailDialog } from '../components/run-detail-dialog'
-import { attachRunTelemetry, groupMessages, type ReplyStep } from '../utils/playground-messages'
+import { attachRunTelemetry, formatCacheHitRate, groupMessages, type ReplyStep } from '../utils/playground-messages'
 import { Select } from '../components/saas-ui/select'
 import { useCollection } from '../hooks/use-collection'
 import { usePlaygroundStream } from '../hooks/use-playground-stream'
@@ -438,6 +438,14 @@ export function PlaygroundPage() {
                     <PanelLeft className='size-4' aria-hidden='true' />
                   </Button>
                 </Hint>
+                <span
+                  className='af-icon-badge'
+                  data-size='sm'
+                  style={{ '--badge-tone': 'var(--tone-emerald)' } as CSSProperties}
+                  aria-hidden='true'
+                >
+                  <Bot className='size-3.5' />
+                </span>
                 <strong>{selectedAgent?.name ?? 'Playground'}</strong>
                 {activeSessionKey && (
                   <Hint text={activeSessionKey}>
@@ -466,11 +474,18 @@ export function PlaygroundPage() {
                   <button
                     type='button'
                     onClick={() => setInspectRunId(stream.state.metrics!.runId)}
-                    className='af-mono rounded-md border border-border bg-(--surface-subtle) px-2 py-0.5 text-[0.72rem] text-muted-foreground transition-colors hover:border-(--border-strong) hover:text-foreground'
+                    className='af-mono rounded-(--radius-badge) border border-border bg-(--surface-subtle) px-2 py-0.5 text-[0.72rem] text-muted-foreground transition-colors hover:border-(--border-strong) hover:text-foreground'
                     title='点击查看完整执行轨迹'
                   >
                     Run #{stream.state.metrics.runId} · {stream.state.metrics.steps} 步 · Tokens{' '}
                     {stream.state.metrics.promptTokens}/{stream.state.metrics.completionTokens}
+                    {(() => {
+                      const hitRate = formatCacheHitRate(
+                        stream.state.metrics.promptTokens,
+                        stream.state.metrics.cachedPromptTokens,
+                      )
+                      return hitRate ? ` · 缓存 ${hitRate}` : ''
+                    })()}
                   </button>
                 )}
                 <Hint text='清空当前会话上下文'>
@@ -511,7 +526,10 @@ export function PlaygroundPage() {
                       </div>
                     ) : (
                       <div className='m-auto flex max-w-md flex-col items-center gap-3 py-10 text-center'>
-                        <span className='af-initial size-11 rounded-xl'>
+                        <span
+                          className='af-icon-badge size-11 rounded-(--radius-card)'
+                          style={{ '--badge-tone': 'var(--tone-emerald)' } as CSSProperties}
+                        >
                           <Bot className='size-5' aria-hidden='true' />
                         </span>
                         <div className='space-y-1'>

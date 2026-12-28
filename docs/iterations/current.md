@@ -6,7 +6,7 @@
 
 | 编号 | 交付与验收要点 | 优先级 | 直接前置 | 状态 | 交接 |
 | --- | --- | --- | --- | --- | --- |
-| T11 | 上轮 RAG 联调。使用授权对话模型和测试机器人核对 Playground 与飞书回答、引用和实际送达 | P0 | 无 | 待验收 | 本地升级、备份恢复、真实向量模型和模拟对话已通过。两种检索模式已在隔离环境验证，工具检索已覆盖模拟飞书群聊与 Playground。剩余见[部署检查清单](../deployment.md#开放入口前的检查) |
+| T11 | 上轮 RAG 联调。使用授权对话模型和测试机器人核对 Playground 与飞书回答、引用和实际送达 | P0 | 无 | 已完成 | 用户已实测并确认 RAG 联调验收通过。 |
 | T12 | Agent Loop 增强与前后端联调端到端功能验收（覆盖取消/超时、末步收尾、截断/断流、循环护栏、Schema 校验、上下文压缩、`StepFinished` 及只读 MCP 工具并发） | P0 | 无 | 已完成 | `E2E-01` ~ `E2E-12` 全部通过（含真实飞书机器人 `Alex` + 百炼 + 高德 MCP 多步联调）；验收中修复了 Playground 流结束后历史回载覆盖 `step.metrics` 导致输出上限/压缩徽标与步骤遥测消失的问题，前端 67/67、后端边界与文档校验通过 |
 
 ## 近期演进摘要
@@ -15,6 +15,7 @@
 
 | 日期 | 变更主题 | 已确立的新事实与查阅入口 |
 | --- | --- | --- |
+| 2026-12-28 | 上下文工程优化与长工具链可靠性修复 | 末步收尾改为保留 `system`/`tools` 前缀 + `tool_choice=none` + 末尾近因提醒（支持 400/422 降级）；新增 [ToolSchemaCompactor](../../src/main/java/com/agentfoundry/mcp/ToolSchemaCompactor.java) 精简发往模型的 MCP Schema（本地校验保留完整 Schema）；历史窗口改为按最近 `N` 轮 `USER` 完整轮次加载修复多步后失忆；[ToolLoopGuard](../../src/main/java/com/agentfoundry/runtime/ToolLoopGuard.java) 区分有进展的异步轮询；网关与 Playground 补齐 Prompt Cache 命中遥测及 Anthropic `cache_control` 断点 |
 | 2026-12-27 | Agent Loop 端到端验收与 Playground 遥测保留修复 | 完成 `E2E-01` ~ `E2E-12`（含真实飞书卡片送达与脱敏），修复 [PlaygroundPage](../../frontend/src/pages/PlaygroundPage.tsx) 流结束后回载消息丢失步骤遥测问题，在 [playground-messages.ts](../../frontend/src/utils/playground-messages.ts) 新增 `attachRunTelemetry` 并在切换/清空会话时重置 |
 | 2026-12-27 | 只读 MCP 工具并发执行与工具协调器抽取 | MCP 同步捕获 `annotations.readOnlyHint`（默认保守视为非只读），抽取 [ToolExecutionCoordinator](../../src/main/java/com/agentfoundry/runtime/ToolExecutionCoordinator.java) 对同步连续只读 MCP 工具启用虚拟线程并发并按原序归集；详见[步数与超时](../design/agent-runtime.md#步数与超时) |
 | 2026-12-27 | Agent Loop 上下文预算、结构化工具裁剪与步骤可观测性 | 透传模型 `contextWindow`（默认 `65536`），新增 [ContextBudgetManager](../../src/main/java/com/agentfoundry/runtime/ContextBudgetManager.java) 实现观测折叠与按轮次预算裁剪，升级 [ToolResultTruncator](../../src/main/java/com/agentfoundry/mcp/ToolResultTruncator.java) 支持 JSON 列表保结构与首尾截断，新增 `StepFinished` 事件；详见[会话与上下文](../design/agent-runtime.md#会话与上下文) |

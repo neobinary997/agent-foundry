@@ -270,4 +270,43 @@ class OpenAiCompatibleLlmClientTest {
         assertThat(response.text()).isEqualTo("半截内容");
         assertThat(response.isIncompleteStream()).isTrue();
     }
+
+    @Test
+    void sendsToolChoiceNoneAndParsesCachedPromptTokens() throws Exception {
+        String sseBody = """
+                data: {"choices":[{"index":0,"delta":{"content":"汇总完成"},"finish_reason":"stop"}]}
+
+                data: {"choices":[],"usage":{"prompt_tokens":500,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":420}}}
+
+                data: [DONE]
+
+                """;
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(sseBody));
+
+        LlmRequest request = new LlmRequest(
+                server.url("/v1").toString(),
+                "sk-test-key",
+                Map.of(),
+                "glm-5.4",
+                "System",
+                List.of(LlmMessage.user("Summarize")),
+                List.of(new ToolDefinition("get_order", "Query order", Map.of("type", "object"))),
+                null,
+                null,
+                15,
+                ToolChoice.NONE
+        );
+
+        LlmResponse response = client.streamChat(request, LlmStreamHandler.NOOP, CancellationToken.none());
+
+        RecordedRequest recorded = server.takeRequest(2, TimeUnit.SECONDS);
+        assertThat(recorded).isNotNull();
+        JsonNode sentBody = objectMapper.readTree(recorded.getBody().readUtf8());
+        assertThat(sentBody.path("tools")).hasSize(1);
+        assertThat(sentBody.path("tool_choice").asString()).isEqualTo("none");
+        assertThat(response.tokenUsage()).isEqualTo(new TokenUsage(500, 20, 420));
+    }
 }

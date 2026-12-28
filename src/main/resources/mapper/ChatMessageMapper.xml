@@ -56,11 +56,25 @@
                 <include refid="BaseColumns"/>
             FROM chat_message
             WHERE session_id = #{sessionId}
+              AND id &gt;= (
+                  SELECT MIN(id)
+                  FROM (
+                      SELECT id
+                      FROM chat_message
+                      WHERE session_id = #{sessionId}
+                        AND role = 'USER'
+                      <if test="ownerUserId != null">
+                        AND <include refid="OwnedPlaygroundMessage"/>
+                      </if>
+                      ORDER BY id DESC
+                      LIMIT #{limit}
+                  ) recent_users
+              )
             <if test="ownerUserId != null">
                 AND <include refid="OwnedPlaygroundMessage"/>
             </if>
             ORDER BY id DESC
-            LIMIT #{limit}
+            LIMIT 500
         ) recent
         ORDER BY id ASC
     </select>

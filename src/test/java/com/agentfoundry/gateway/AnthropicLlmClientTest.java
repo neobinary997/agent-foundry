@@ -129,7 +129,10 @@ class AnthropicLlmClientTest {
         assertThat(recorded.getHeader("anthropic-version")).isEqualTo("2023-06-01");
 
         JsonNode sent = objectMapper.readTree(recorded.getBody().readUtf8());
-        assertThat(sent.path("system").asString()).isEqualTo("You are a helpful assistant.");
+        assertThat(sent.path("system").isArray()).isTrue();
+        assertThat(sent.path("system").get(0).path("text").asString()).isEqualTo("You are a helpful assistant.");
+        assertThat(sent.path("system").get(0).path("cache_control").path("type").asString()).isEqualTo("ephemeral");
+        assertThat(sent.path("tools").get(0).path("cache_control").path("type").asString()).isEqualTo("ephemeral");
         assertThat(sent.path("max_tokens").asInt()).isEqualTo(4096);
         // 4 input LlmMessages -> 3 Anthropic messages because two consecutive TOOL results merge into 1 user message
         JsonNode sentMessages = sent.path("messages");
@@ -140,6 +143,7 @@ class AnthropicLlmClientTest {
         assertThat(mergedToolBlocks.get(0).path("type").asString()).isEqualTo("tool_result");
         assertThat(mergedToolBlocks.get(0).path("tool_use_id").asString()).isEqualTo("toolu_prev_1");
         assertThat(mergedToolBlocks.get(1).path("is_error").asBoolean()).isTrue();
+        assertThat(mergedToolBlocks.get(1).path("cache_control").path("type").asString()).isEqualTo("ephemeral");
 
         assertThat(thinkingDeltas).containsExactly("先查订单状态");
         assertThat(textDeltas).containsExactly("正在为您查询");
@@ -216,5 +220,63 @@ class AnthropicLlmClientTest {
         LlmResponse response = client.streamChat(request, LlmStreamHandler.NOOP, CancellationToken.none());
         assertThat(response.text()).isEqualTo("未完成内容");
         assertThat(response.isIncompleteStream()).isTrue();
+    }
+
+    @Test
+    void mergesTrailingUserReminderWithToolResultSetsToolChoiceNoneAndParsesCacheTokens() throws Exception {
+        String sseBody = """
+                event: message_start
+                data: {"type":"message_start","message":{"usage":{"input_tokens":80,"cache_read_input_tokens":320,"cache_creation_input_tokens":40,"output_tokens":0}}}
+
+                event: content_block_start
+                data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"已完成总结"}}
+
+                event: message_delta
+                data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":25}}
+
+                event: message_stop
+                data: {"type":"message_stop"}
+
+                """;
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(sseBody));
+
+        List<LlmMessage> messages = List.of(
+                LlmMessage.user("查一下状态"),
+                LlmMessage.assistant("", null, List.of(new ToolCall("toolu_1", "status", "{}"))),
+                LlmMessage.toolResult("toolu_1", "status", "{\"ok\":true}", false),
+                LlmMessage.user("【系统提示】禁止再调用工具，请直接总结")
+        );
+
+        LlmRequest request = new LlmRequest(
+                server.url("/v1").toString(),
+                "sk-ant-test",
+                Map.of(),
+                "claude-sonnet-4-5",
+                "System",
+                messages,
+                List.of(new ToolDefinition("status", "Check status", Map.of("type", "object"))),
+                null,
+                null,
+                15,
+                ToolChoice.NONE
+        );
+
+        LlmResponse response = client.streamChat(request, LlmStreamHandler.NOOP, CancellationToken.none());
+        RecordedRequest recorded = server.takeRequest(2, TimeUnit.SECONDS);
+        assertThat(recorded).isNotNull();
+        JsonNode sent = objectMapper.readTree(recorded.getBody().readUtf8());
+        assertThat(sent.path("tool_choice").path("type").asString()).isEqualTo("none");
+        // TOOL + trailing USER merged into single user message so roles alternate cleanly
+        assertThat(sent.path("messages")).hasSize(3);
+        JsonNode finalUserBlocks = sent.path("messages").get(2).path("content");
+        assertThat(finalUserBlocks).hasSize(2);
+        assertThat(finalUserBlocks.get(0).path("type").asString()).isEqualTo("tool_result");
+        assertThat(finalUserBlocks.get(1).path("type").asString()).isEqualTo("text");
+        assertThat(finalUserBlocks.get(1).path("text").asString()).contains("禁止再调用工具");
+
+        assertThat(response.tokenUsage()).isEqualTo(new TokenUsage(440, 25, 320));
     }
 }

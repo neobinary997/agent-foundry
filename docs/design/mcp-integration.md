@@ -18,7 +18,7 @@
 | 有效名称列表 | 仅列表中已同步的工具 |
 | 空数组或无效数据 | 保留绑定，禁用全部工具 |
 
-管理端回显和运行时必须使用同一解析规则，避免编辑后扩大权限。模型使用[带服务标识的名称](../../src/main/java/com/agentfoundry/mcp/ToolNamespaceCodec.java)，调用由[本轮注册表](../../src/main/java/com/agentfoundry/mcp/ToolRegistry.java)反查。若多个工具编码后仍然同名，全部排除。展示名不能用于路由。[内置知识库检索](knowledge-base.md#内置检索工具)独立授权，不受 MCP 白名单控制。
+管理端回显和运行时必须使用同一解析规则，避免编辑后扩大权限。模型使用[带服务标识的名称](../../src/main/java/com/agentfoundry/mcp/ToolNamespaceCodec.java)，调用由[本轮注册表](../../src/main/java/com/agentfoundry/mcp/ToolRegistry.java)反查。发往模型的参数 Schema 会经 [ToolSchemaCompactor](../../src/main/java/com/agentfoundry/mcp/ToolSchemaCompactor.java) 剥离 `$schema` 等元字段及冗长校验正则以降低每步固定 Token 开销，本地前置校验仍使用完整原始 `inputSchema`。若多个工具编码后仍然同名，全部排除。展示名不能用于路由。[内置知识库检索](knowledge-base.md#内置检索工具)独立授权，不受 MCP 白名单控制。
 
 ## 失败与截断
 

@@ -157,7 +157,11 @@ public class AnthropicLlmClient implements LlmClient {
         root.put("max_tokens", request.maxTokens() != null ? request.maxTokens() : DEFAULT_MAX_TOKENS);
 
         if (request.systemPrompt() != null && !request.systemPrompt().isBlank()) {
-            root.put("system", request.systemPrompt());
+            ArrayNode systemBlocks = root.putArray("system");
+            ObjectNode sysBlock = systemBlocks.addObject();
+            sysBlock.put("type", "text");
+            sysBlock.put("text", request.systemPrompt());
+            markEphemeralCache(sysBlock);
         }
         if (request.temperature() != null) {
             root.put("temperature", request.temperature());
@@ -169,7 +173,8 @@ public class AnthropicLlmClient implements LlmClient {
         while (i < messages.size()) {
             LlmMessage msg = messages.get(i);
             if (msg.role() == LlmRole.TOOL) {
-                // Anthropic requires consecutive tool_result blocks to be merged into a single user message.
+                // Anthropic requires consecutive tool_result blocks (and any immediately following user prompt)
+                // to be merged into a single user message so roles strictly alternate user/assistant.
                 ObjectNode userMsg = messagesNode.addObject();
                 userMsg.put("role", "user");
                 ArrayNode contentBlocks = userMsg.putArray("content");
@@ -184,12 +189,34 @@ public class AnthropicLlmClient implements LlmClient {
                     }
                     i++;
                 }
+                while (i < messages.size() && messages.get(i).role() == LlmRole.USER) {
+                    String text = messages.get(i).content();
+                    if (text != null && !text.isEmpty()) {
+                        ObjectNode textBlock = contentBlocks.addObject();
+                        textBlock.put("type", "text");
+                        textBlock.put("text", text);
+                    }
+                    i++;
+                }
                 continue;
             }
             if (msg.role() == LlmRole.USER) {
                 ObjectNode userMsg = messagesNode.addObject();
                 userMsg.put("role", "user");
-                userMsg.put("content", msg.content() != null ? msg.content() : "");
+                StringBuilder combined = new StringBuilder(msg.content() != null ? msg.content() : "");
+                i++;
+                while (i < messages.size() && messages.get(i).role() == LlmRole.USER) {
+                    String nextText = messages.get(i).content();
+                    if (nextText != null && !nextText.isEmpty()) {
+                        if (!combined.isEmpty()) {
+                            combined.append("\n\n");
+                        }
+                        combined.append(nextText);
+                    }
+                    i++;
+                }
+                userMsg.put("content", combined.toString());
+                continue;
             } else if (msg.role() == LlmRole.ASSISTANT) {
                 ObjectNode assistantMsg = messagesNode.addObject();
                 assistantMsg.put("role", "assistant");
@@ -214,8 +241,13 @@ public class AnthropicLlmClient implements LlmClient {
             i++;
         }
 
+        if (messagesNode.size() >= 2) {
+            markLastMessageEphemeralCache(messagesNode.get(messagesNode.size() - 1));
+        }
+
         if (!request.tools().isEmpty()) {
             ArrayNode toolsNode = root.putArray("tools");
+            ObjectNode lastToolNode = null;
             for (ToolDefinition tool : request.tools()) {
                 ObjectNode toolNode = toolsNode.addObject();
                 toolNode.put("name", tool.name());
@@ -229,9 +261,40 @@ public class AnthropicLlmClient implements LlmClient {
                     emptySchema.put("type", "object");
                     emptySchema.putObject("properties");
                 }
+                lastToolNode = toolNode;
+            }
+            if (lastToolNode != null) {
+                markEphemeralCache(lastToolNode);
+            }
+            if (request.toolChoice() == ToolChoice.NONE) {
+                root.putObject("tool_choice").put("type", "none");
             }
         }
         return root;
+    }
+
+    private void markEphemeralCache(ObjectNode node) {
+        node.putObject("cache_control").put("type", "ephemeral");
+    }
+
+    private void markLastMessageEphemeralCache(JsonNode messageNode) {
+        if (!(messageNode instanceof ObjectNode obj)) {
+            return;
+        }
+        JsonNode content = obj.get("content");
+        if (content != null && content.isArray() && !content.isEmpty()) {
+            JsonNode lastBlock = content.get(content.size() - 1);
+            if (lastBlock instanceof ObjectNode blockObj) {
+                markEphemeralCache(blockObj);
+            }
+        } else if (content != null && content.isString()) {
+            String text = content.asString();
+            ArrayNode blocks = obj.putArray("content");
+            ObjectNode textBlock = blocks.addObject();
+            textBlock.put("type", "text");
+            textBlock.put("text", text);
+            markEphemeralCache(textBlock);
+        }
     }
 
     private JsonNode parseToolInput(String argumentsJson) {
@@ -253,6 +316,8 @@ public class AnthropicLlmClient implements LlmClient {
                 if (usage.isObject()) {
                     state.promptTokens = usage.path("input_tokens").asInt(state.promptTokens);
                     state.completionTokens = usage.path("output_tokens").asInt(state.completionTokens);
+                    state.cacheReadInputTokens = usage.path("cache_read_input_tokens").asInt(state.cacheReadInputTokens);
+                    state.cacheCreationInputTokens = usage.path("cache_creation_input_tokens").asInt(state.cacheCreationInputTokens);
                 }
             }
             case "content_block_start" -> {
@@ -321,6 +386,12 @@ public class AnthropicLlmClient implements LlmClient {
                     if (usage.hasNonNull("input_tokens")) {
                         state.promptTokens = usage.path("input_tokens").asInt(state.promptTokens);
                     }
+                    if (usage.hasNonNull("cache_read_input_tokens")) {
+                        state.cacheReadInputTokens = usage.path("cache_read_input_tokens").asInt(state.cacheReadInputTokens);
+                    }
+                    if (usage.hasNonNull("cache_creation_input_tokens")) {
+                        state.cacheCreationInputTokens = usage.path("cache_creation_input_tokens").asInt(state.cacheCreationInputTokens);
+                    }
                 }
             }
             default -> {
@@ -336,6 +407,8 @@ public class AnthropicLlmClient implements LlmClient {
         String finishReason;
         int promptTokens;
         int completionTokens;
+        int cacheReadInputTokens;
+        int cacheCreationInputTokens;
 
         LlmResponse toResponse(boolean streamCompleted) {
             List<ToolCall> calls = new ArrayList<>(toolCalls.size());
@@ -351,12 +424,13 @@ public class AnthropicLlmClient implements LlmClient {
                 }
                 calls.add(new ToolCall(acc.id, acc.name, finalArgs));
             }
+            int totalPromptTokens = promptTokens + cacheReadInputTokens + cacheCreationInputTokens;
             return new LlmResponse(
                     text.toString(),
                     reasoning.toString(),
                     calls,
                     finishReason,
-                    new TokenUsage(promptTokens, completionTokens),
+                    new TokenUsage(totalPromptTokens, completionTokens, cacheReadInputTokens),
                     streamCompleted
             );
         }

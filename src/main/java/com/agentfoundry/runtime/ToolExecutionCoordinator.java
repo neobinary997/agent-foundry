@@ -91,7 +91,7 @@ final class ToolExecutionCoordinator {
                 }
                 executed = true;
                 executedCount++;
-                loopGuard.recordResult(call, outcome.result().isError());
+                loopGuard.recordResult(call, outcome.result().isError(), outcome.result().content());
             }
             finishCall(call, outcome, executed, listener, onCompleted);
             i++;
@@ -175,7 +175,7 @@ final class ToolExecutionCoordinator {
                 boolean executed = blockedReasons.get(idx) == null;
                 if (executed) {
                     executedCount++;
-                    loopGuard.recordResult(call, outcome.result().isError());
+                    loopGuard.recordResult(call, outcome.result().isError(), outcome.result().content());
                 }
                 finishCall(call, outcome, executed, listener, onCompleted);
             }
