@@ -2,15 +2,16 @@ package com.agentfoundry.auth;
 
 import com.agentfoundry.agent.AgentDirectory;
 import com.agentfoundry.agent.AgentRuntimeSpec;
+import com.agentfoundry.assembly.AgentRunner;
+import com.agentfoundry.assembly.RunContextBuilder;
 import com.agentfoundry.common.api.RequestIdFilter;
 import com.agentfoundry.common.concurrent.KeyedSerialExecutor;
 import com.agentfoundry.common.exception.GlobalExceptionHandler;
 import com.agentfoundry.config.WebCorsConfig;
+import com.agentfoundry.llm.ChatModelFactory;
 import com.agentfoundry.llm.LlmModelDirectory;
-import com.agentfoundry.mcp.McpToolRouter;
 import com.agentfoundry.playground.PlaygroundController;
 import com.agentfoundry.playground.PlaygroundService;
-import com.agentfoundry.runtime.AgentExecutorRegistry;
 import com.agentfoundry.session.AgentRunAdminService;
 import com.agentfoundry.session.ChannelExistenceLookup;
 import com.agentfoundry.session.ChatType;
@@ -19,9 +20,9 @@ import jakarta.servlet.Filter;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.annotation.MapperScan;
-import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.*;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
@@ -45,10 +46,10 @@ import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import tools.jackson.databind.ObjectMapper;
 
-import javax.sql.DataSource;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import javax.sql.DataSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
@@ -94,8 +95,9 @@ class ConsoleAccessTest {
             return () -> jdbc.queryForList("SELECT id FROM channel", Long.class);
         }
         @Bean @Primary KeyedSerialExecutor queue() { return mock(KeyedSerialExecutor.class); }
-        @Bean AgentExecutorRegistry executors() { return mock(AgentExecutorRegistry.class); }
-        @Bean McpToolRouter tools() { return mock(McpToolRouter.class); }
+        @Bean AgentRunner runner(AgentDirectory agents, LlmModelDirectory models) {
+            return new AgentRunner(agents, models, mock(ChatModelFactory.class), mock(RunContextBuilder.class));
+        }
     }
 
     @Autowired WebApplicationContext context;

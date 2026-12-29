@@ -21,7 +21,7 @@
 | 配置与业务规则 | [删除保护](docs/business-rules.md#配置与删除保护) · [触发与隔离](docs/business-rules.md#消息触发与会话隔离) · [积压补跑](docs/business-rules.md#积压与补跑) · [飞书换绑](docs/business-rules.md#飞书换绑后的历史会话) |
 | 控制台登录、角色与用户隔离 | [认证契约](docs/design/console-auth.md) · [权限矩阵](docs/business-rules.md#控制台认证与权限) · [会话归属](docs/business-rules.md#playground-归属) |
 | 同会话串行、上下文、Agent Loop、Playground 取消 | [运行时](docs/design/agent-runtime.md) |
-| 模型协议、SSE 分片、工具参数拼接 | [模型网关](docs/design/agent-runtime.md#模型网关) · [协议测试](src/test/java/com/agentfoundry/gateway/) |
+| 模型协议、SSE 分片、工具参数拼接 | [模型协议适配](docs/design/agent-runtime.md#模型协议适配) · [协议测试](src/test/java/com/agentfoundry/model/) |
 | 知识库、Embedding、向量存储、RAG 检索 | [知识库](docs/design/knowledge-base.md) |
 | 远程 MCP、工具权限、截断、同步取消 | [MCP](docs/design/mcp-integration.md) |
 | 飞书接入、ACK、卡片送达、连接故障 | [飞书](docs/design/channel-feishu.md) |
@@ -34,7 +34,8 @@
 
 - 环境变量、配置键、类名、变量名和存储键按用途命名，不加项目名前缀，例如 `DB_URL`、`auth.idle-timeout`、`HttpProperties`。包名、镜像地址等需要区分项目的标识保留项目名。
 - 后端按限界上下文竖切并保持严格无环依赖（见[架构决策 0003](docs/decisions/0003-bounded-context-modular-monolith.md)与[边界测试](src/test/java/com/agentfoundry/ArchitectureBoundaryTest.java)）。各域 `@Mapper` 留在所属上下文根包且包级私有，SQL 严禁跨上下文读写表；跨上下文通过公开目录、依赖倒置 SPI 或事务事件协作。
-- `channel` 和 `playground` 通过 `session` 契约投递 `InboundMessage`、消费 `AgentEvent`，禁止直调 `gateway`、`mcp` 或 `session`/`runtime` 内部实现。具体 IM 适配器仅依赖 `channel` 契约，`runtime` 和 `gateway` 不访问数据库，其中 `runtime` 不接触加解密、网关不执行 Agent Loop。
+- `channel` 和 `playground` 通过 `session` 投递 `InboundMessage`、消费 `AgentEvent`，禁止直调装配、模型、MCP 或会话与内核实现。具体 IM 适配器仅依赖 `channel` 契约。
+- 按[包级 SDK 决策](docs/decisions/0004-runtime-sdk.md)隔离执行内核。`assembly` 装配任务和工具，`llm` 绑定模型，`model` 只做协议适配。`runtime` 不依赖平台业务包、Spring、数据库或加解密。
 - IM 回调异步投递，分派前先落库去重。同会话串行，渠道与会话队列隔离。所有执行器必须限制步数、单工具耗时和总耗时。工具结果截断后再入上下文。飞书卡片节流更新，已创建的卡片在 `finally` 中关流。
 - 凭据用 AES-GCM 加密，主密钥由环境注入。查询脱敏，编辑留空保留密文。日志、异常、运行记录和响应不得暴露凭据。禁止提交本地配置和密钥。
 - 控制台使用服务端 Session、CSRF 和角色权限。用户管理及登录日志仅超级管理员可访问。Playground 会话和 Run 按登录用户隔离，飞书独立运行。权限以[权限矩阵](docs/business-rules.md#控制台认证与权限)和[认证契约](docs/design/console-auth.md)为准。

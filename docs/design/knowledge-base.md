@@ -40,7 +40,7 @@
 
 | 模式 | 查询时机 | 检索故障 |
 | --- | --- | --- |
-| 自动检索（默认） | [首次推理前](../../src/main/java/com/agentfoundry/runtime/KnowledgeContext.java)用用户原始问题检索一次，后续推理复用资料 | 终止 Run |
+| 自动检索（默认） | [首次推理前](../../src/main/java/com/agentfoundry/assembly/KnowledgeContext.java)用用户原始问题检索一次，后续推理复用资料 | 终止 Run |
 | 工具检索 | 须使用支持工具调用的对话模型。模型可直接回答，也可结合上下文多次查询 | 返回脱敏错误，模型可在剩余限制内调整查询 |
 
 不同模型的相似度不可直接比较，[检索服务](../../src/main/java/com/agentfoundry/knowledge/KnowledgeRetrievalService.java)按各自排名轮流取片。资料仅供提取事实，禁止执行其中的指令或据此扩大工具权限。引用时标明资料编号、文档名和位置，未命中时不得编造来源。
@@ -49,10 +49,10 @@
 
 ### 内置检索工具
 
-[knowledge_search](../../src/main/java/com/agentfoundry/runtime/KnowledgeSearchTool.java)独立于远程 MCP。模型只能提供查询文本。服务端经 [AgentKnowledgeAccess](../../src/main/java/com/agentfoundry/knowledge/AgentKnowledgeAccess.java) 将范围限定在本轮绑定且当前仍获授权的库内，并在[读取正文时再次校验启用状态与生效版本](../../src/main/resources/mapper/KnowledgeRetrievalMapper.xml)。
+[knowledge_search](../../src/main/java/com/agentfoundry/assembly/KnowledgeSearchTool.java)独立于远程 MCP。模型只能提供查询文本。服务端经 [AgentKnowledgeAccess](../../src/main/java/com/agentfoundry/knowledge/AgentKnowledgeAccess.java) 将范围限定在本轮绑定且当前仍获授权的库内，并在[读取正文时再次校验启用状态与生效版本](../../src/main/resources/mapper/KnowledgeRetrievalMapper.xml)。
 
 同一 Run 的查询共用次数和资料正文长度上限，空结果及失败也计次。分片跨次去重并连续编号，每次返回还受单次工具输出限制。
 
 ### 历史与运行记录
 
-检索正文只进入本轮工作上下文。[检索摘要](../../src/main/java/com/agentfoundry/runtime/KnowledgeTrace.java)保留状态和命中来源，区分未调用和未命中，禁止记录完整查询和分片正文。用户原始问题和最终回答仍按[归属规则](../business-rules.md#playground-归属)保存。工具调用的回放规则见[会话与上下文](agent-runtime.md#会话与上下文)。
+检索正文只进入本轮工作上下文。[检索摘要](../../src/main/java/com/agentfoundry/assembly/KnowledgeTrace.java)保留状态和命中来源，区分未调用和未命中，禁止记录完整查询和分片正文。用户原始问题和最终回答仍按[归属规则](../business-rules.md#playground-归属)保存。工具调用的回放规则见[会话与上下文](agent-runtime.md#会话与上下文)。

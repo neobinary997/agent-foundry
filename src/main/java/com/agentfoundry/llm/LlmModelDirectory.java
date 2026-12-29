@@ -17,9 +17,5 @@ public interface LlmModelDirectory {
 
     ModelSummary requireEnabledEmbeddingModelForUpdate(long modelId);
 
-    ResolvedEmbeddingModel resolveEnabledEmbeddingModel(long modelId);
-
-    ResolvedChatModel resolveEnabledChatModel(long modelId, boolean requireTools);
-
     String checkChatModelReady(long modelId, boolean requireTools);
 }

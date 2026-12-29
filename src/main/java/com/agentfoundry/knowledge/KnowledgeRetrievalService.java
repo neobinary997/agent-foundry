@@ -1,13 +1,14 @@
 package com.agentfoundry.knowledge;
 
-import com.agentfoundry.common.concurrent.CancellationToken;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
 import com.agentfoundry.knowledge.KnowledgeRetrievalMapper.Reference;
 import com.agentfoundry.knowledge.KnowledgeRetrievalMapper.Source;
 import com.agentfoundry.knowledge.KnowledgeRetrievalMapper.Target;
+import com.agentfoundry.llm.EmbeddingService;
 import com.agentfoundry.llm.LlmModelDirectory;
 import com.agentfoundry.llm.ModelSummary;
+import com.agentfoundry.runtime.api.CancellationToken;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 

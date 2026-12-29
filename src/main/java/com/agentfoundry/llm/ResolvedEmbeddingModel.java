@@ -2,7 +2,7 @@ package com.agentfoundry.llm;
 
 import java.util.Map;
 
-public record ResolvedEmbeddingModel(
+record ResolvedEmbeddingModel(
         long modelId,
         long providerId,
         String baseUrl,
@@ -13,7 +13,12 @@ public record ResolvedEmbeddingModel(
         int maxInputTokens,
         int timeoutSeconds
 ) {
-    public ResolvedEmbeddingModel {
+    ResolvedEmbeddingModel {
         extraHeaders = extraHeaders == null ? Map.of() : Map.copyOf(extraHeaders);
+    }
+
+    @Override
+    public String toString() {
+        return "ResolvedEmbeddingModel[modelId=" + modelId + ", providerId=" + providerId + "]";
     }
 }

@@ -1,7 +1,7 @@
 package com.agentfoundry.mcp;
 
 import com.agentfoundry.config.HttpProperties;
-import com.agentfoundry.common.concurrent.CancellationToken;
+import com.agentfoundry.runtime.api.CancellationToken;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;

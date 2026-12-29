@@ -3,13 +3,13 @@ package com.agentfoundry.channel;
 import com.agentfoundry.agent.AgentDirectory;
 import com.agentfoundry.agent.AgentSummary;
 import com.agentfoundry.common.concurrent.InMemoryKeyedSerialExecutor;
-import com.agentfoundry.runtime.AgentEvent;
-import com.agentfoundry.runtime.AgentEventListener;
+import com.agentfoundry.runtime.api.AgentEventListener;
 import com.agentfoundry.session.ChatType;
 import com.agentfoundry.session.DispatchHandle;
 import com.agentfoundry.session.DispatchOutcome;
 import com.agentfoundry.session.InboundMessage;
 import com.agentfoundry.session.MessageDispatcher;
+import com.agentfoundry.session.RunStarted;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -214,7 +214,7 @@ class ChannelInboxServiceTest {
         var future = new CompletableFuture<DispatchOutcome>();
         when(dispatcher.dispatch(any(), any())).thenAnswer(call -> {
             AgentEventListener listener = call.getArgument(1);
-            listener.onEvent(new AgentEvent.RunStarted(12L, 15L));
+            listener.onEvent(new RunStarted(12L, 15L));
             return stubHandle(12L, 15L, "1:3:GROUP:g", future);
         });
         assertEquals(1, service.replay(1L));

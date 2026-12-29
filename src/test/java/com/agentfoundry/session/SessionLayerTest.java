@@ -1,14 +1,13 @@
 package com.agentfoundry.session;
 
 import com.agentfoundry.common.concurrent.InMemoryKeyedSerialExecutor;
-import com.agentfoundry.gateway.LlmMessage;
-import com.agentfoundry.gateway.LlmRole;
-import com.agentfoundry.gateway.ToolCall;
+import com.agentfoundry.runtime.api.LlmMessage;
+import com.agentfoundry.runtime.api.LlmRole;
+import com.agentfoundry.runtime.api.ToolCall;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;

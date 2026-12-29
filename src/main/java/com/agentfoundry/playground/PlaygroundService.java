@@ -1,9 +1,9 @@
 package com.agentfoundry.playground;
 
 import com.agentfoundry.auth.CurrentUser;
-import com.agentfoundry.common.concurrent.CancellationToken;
-import com.agentfoundry.runtime.AgentEvent;
-import com.agentfoundry.runtime.AgentEventListener;
+import com.agentfoundry.runtime.api.CancellationToken;
+import com.agentfoundry.runtime.api.AgentEvent;
+import com.agentfoundry.runtime.api.AgentEventListener;
 import com.agentfoundry.session.PlaygroundHistory;
 import com.agentfoundry.session.DispatchHandle;
 import com.agentfoundry.session.InboundMessage;

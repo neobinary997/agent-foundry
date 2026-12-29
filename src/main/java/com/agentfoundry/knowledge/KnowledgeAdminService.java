@@ -3,7 +3,7 @@ package com.agentfoundry.knowledge;
 import com.agentfoundry.common.api.PageResult;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
-import com.agentfoundry.common.concurrent.CancellationToken;
+import com.agentfoundry.runtime.api.CancellationToken;
 import com.agentfoundry.knowledge.document.ChunkingConfig;
 import com.agentfoundry.knowledge.storage.FileStorage;
 import com.agentfoundry.llm.LlmModelDirectory;

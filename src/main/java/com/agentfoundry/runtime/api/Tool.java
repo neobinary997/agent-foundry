@@ -1,0 +1,18 @@
+package com.agentfoundry.runtime.api;
+
+/** Bound, authorized capability. Implementations must propagate cancellation to the underlying operation. */
+public interface Tool {
+    ToolDefinition definition();
+    ToolResult execute(ToolCall call, int maxChars, CancellationToken token);
+
+    default String name() { return definition().name(); }
+    default String displayName() { return name(); }
+    default boolean available() { return true; }
+    /** A model may request a name after its quota has been exhausted. Never perform the operation here. */
+    default ToolResult unavailableResult() { return new ToolResult(true, "工具当前不可用", 0); }
+    default boolean parallelReadOnly() { return false; }
+    default int timeoutSeconds() { return 30; }
+
+    /** Hide arguments and raw results from history and events. Supply safe summaries in ToolResult if needed. */
+    default boolean sensitive() { return false; }
+}

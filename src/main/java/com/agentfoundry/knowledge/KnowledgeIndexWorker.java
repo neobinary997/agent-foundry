@@ -1,14 +1,14 @@
 package com.agentfoundry.knowledge;
 
+import com.agentfoundry.common.exception.BizException;
+import com.agentfoundry.common.exception.ErrorCode;
 import com.agentfoundry.knowledge.document.DocumentChunk;
 import com.agentfoundry.knowledge.document.DocumentChunker;
 import com.agentfoundry.knowledge.document.DocumentSource;
 import com.agentfoundry.knowledge.storage.FileStorage;
-
-import com.agentfoundry.common.exception.BizException;
-import com.agentfoundry.common.exception.ErrorCode;
-import com.agentfoundry.common.concurrent.CancellationToken;
+import com.agentfoundry.llm.EmbeddingService;
 import com.agentfoundry.llm.LlmModelDirectory;
+import com.agentfoundry.runtime.api.CancellationToken;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

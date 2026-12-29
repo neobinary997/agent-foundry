@@ -1,8 +1,8 @@
 package com.agentfoundry.mcp;
 
 import com.agentfoundry.config.HttpProperties;
-import com.agentfoundry.common.concurrent.CancellationToken;
-import com.agentfoundry.gateway.ToolCall;
+import com.agentfoundry.runtime.api.CancellationToken;
+import com.agentfoundry.runtime.api.ToolCall;
 import io.modelcontextprotocol.client.McpSyncClient;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;

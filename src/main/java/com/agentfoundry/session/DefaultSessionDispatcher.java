@@ -1,31 +1,21 @@
 package com.agentfoundry.session;
 
-import com.agentfoundry.agent.AgentDirectory;
-import com.agentfoundry.agent.AgentRuntimeSpec;
-import com.agentfoundry.common.concurrent.CancellationToken;
+import com.agentfoundry.assembly.AgentRunner;
+import com.agentfoundry.assembly.RunInput;
 import com.agentfoundry.common.concurrent.KeyedSerialExecutor;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
-import com.agentfoundry.gateway.LlmMessage;
-import com.agentfoundry.llm.LlmModelDirectory;
-import com.agentfoundry.llm.ResolvedChatModel;
-import com.agentfoundry.mcp.McpToolRouter;
-import com.agentfoundry.mcp.ToolRegistry;
-import com.agentfoundry.runtime.AgentEvent;
-import com.agentfoundry.runtime.AgentEventListener;
-import com.agentfoundry.runtime.AgentExecutionContext;
-import com.agentfoundry.runtime.AgentExecutor;
-import com.agentfoundry.runtime.AgentExecutorRegistry;
-import com.agentfoundry.runtime.AgentRunResult;
-import com.agentfoundry.runtime.AgentRunSpec;
-import com.agentfoundry.runtime.AgentRunStatus;
-import com.agentfoundry.runtime.AgentRuntimeType;
-import com.agentfoundry.runtime.ModelEndpoint;
-import com.agentfoundry.runtime.RunFailureCode;
-import com.agentfoundry.runtime.RunRecorder;
+import com.agentfoundry.runtime.api.AgentEvent;
+import com.agentfoundry.runtime.api.AgentEventListener;
+import com.agentfoundry.runtime.api.AgentRunResult;
+import com.agentfoundry.runtime.api.AgentRunStatus;
+import com.agentfoundry.runtime.api.CancellationToken;
+import com.agentfoundry.runtime.api.LlmMessage;
+import com.agentfoundry.runtime.api.RunFailureCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -43,10 +33,8 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
 
     private final KeyedSerialExecutor serialExecutor;
     private final SessionContextLoader contextLoader;
-    private final AgentExecutorRegistry executorRegistry;
-    private final McpToolRouter mcpToolRouter;
-    private final AgentDirectory agentDirectory;
-    private final LlmModelDirectory modelDirectory;
+    private final AgentRunner runner;
+    private final ObjectMapper json;
     private final ChatSessionMapper sessionMapper;
     private final ChatMessageMapper messageMapper;
     private final AgentRunMapper runMapper;
@@ -77,10 +65,8 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
     DefaultSessionDispatcher(
             KeyedSerialExecutor serialExecutor,
             SessionContextLoader contextLoader,
-            AgentExecutorRegistry executorRegistry,
-            McpToolRouter mcpToolRouter,
-            AgentDirectory agentDirectory,
-            LlmModelDirectory modelDirectory,
+            AgentRunner runner,
+            ObjectMapper json,
             ChatSessionMapper sessionMapper,
             ChatMessageMapper messageMapper,
             AgentRunMapper runMapper,
@@ -88,10 +74,8 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
     ) {
         this.serialExecutor = serialExecutor;
         this.contextLoader = contextLoader;
-        this.executorRegistry = executorRegistry;
-        this.mcpToolRouter = mcpToolRouter;
-        this.agentDirectory = agentDirectory;
-        this.modelDirectory = modelDirectory;
+        this.runner = runner;
+        this.json = json;
         this.sessionMapper = sessionMapper;
         this.messageMapper = messageMapper;
         this.runMapper = runMapper;
@@ -115,11 +99,11 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
         }
 
         ChatSessionEntity session = resolveSession(inbound);
-        AgentRuntimeSpec agent = validateAgentReady(inbound.agentId());
+        long modelId = runner.admit(inbound.agentId());
         if (session == null) {
             session = createSession(inbound);
         }
-        return enqueue(inbound, listener, cancellationToken, session, agent);
+        return enqueue(inbound, listener, cancellationToken, session, modelId);
     }
 
     private DispatchHandle enqueue(
@@ -127,15 +111,15 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
             AgentEventListener listener,
             CancellationToken cancellationToken,
             ChatSessionEntity session,
-            AgentRuntimeSpec agent
+            long modelId
     ) {
         AgentRunEntity run = new AgentRunEntity();
         run.setSessionId(session.getId());
-        run.setAgentId(agent.id());
-        run.setModelId(agent.modelId());
+        run.setAgentId(inbound.agentId());
+        run.setModelId(modelId);
         run.setChannelId(channelIdOf(inbound));
         run.setOwnerUserId(ownerUserIdOf(inbound));
-        run.setStatus(AgentRunStatus.QUEUED.name());
+        run.setStatus("QUEUED");
         run.setStepsCount(0);
         run.setToolCallsCount(0);
         run.setPromptTokens(0);
@@ -145,7 +129,7 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
         CancellationToken token = cancellationToken != null ? cancellationToken : new CancellationToken();
         AgentEventListener effectiveListener = listener != null ? listener : AgentEventListener.NOOP;
         CompletableFuture<DispatchOutcome> future = new CompletableFuture<>();
-        activeRuns.put(run.getId(), new ActiveRun(run.getOwnerUserId(), session.getId(), agent.id(), token));
+        activeRuns.put(run.getId(), new ActiveRun(run.getOwnerUserId(), session.getId(), inbound.agentId(), token));
 
         long enqueued = System.nanoTime();
         Runnable task = () -> {
@@ -174,7 +158,7 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
                     LocalDateTime.now(ZoneOffset.UTC),
                     0L
             );
-            safeEmit(effectiveListener, new AgentEvent.RunFailed(run.getId(), RunFailureCode.QUEUE_FULL, reason));
+            safeEmit(effectiveListener, new AgentEvent.RunFailed(run.getId(), "QUEUE_FULL", reason));
             throw new BizException(ErrorCode.CONFLICT, reason);
         }
 
@@ -223,26 +207,15 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
             return DispatchOutcome.failed(runId, AgentRunStatus.FAILED.name(), "运行已取消");
         }
 
-        // Reload latest Agent / Model / Provider config so edits take effect immediately on next Run
-        AgentRuntimeSpec agent = agentDirectory.findRuntimeSpec(inbound.agentId()).orElse(null);
-        if (agent == null || !agent.enabled()) {
-            return failConfigError(runId, "目标 Agent 不存在或已禁用", startedAt, listener);
-        }
-        AgentRuntimeType runtimeType = AgentRuntimeType.fromCode(agent.runtimeType());
-        ResolvedChatModel resolvedModel = null;
-        if (runtimeType == AgentRuntimeType.NATIVE) {
-            if (agent.modelId() == null) {
-                return failConfigError(runId, "Agent 须绑定已启用的对话模型", startedAt, listener);
-            }
-            try {
-                resolvedModel = modelDirectory.resolveEnabledChatModel(agent.modelId(), agent.usesKnowledgeTool());
-            } catch (BizException ex) {
-                return failConfigError(runId, ex.getMessage(), startedAt, listener);
-            }
+        AgentRunner.PreparedRun prepared;
+        try {
+            prepared = runner.prepare(inbound.agentId());
+        } catch (BizException ex) {
+            return failConfigError(runId, ex.getMessage(), startedAt, listener);
         }
 
-        // Load history BEFORE persisting the current USER message so history stays clean
-        int windowSize = agent.historyWindowSize() > 0 ? agent.historyWindowSize() : 20;
+        // Load history before the current USER message, after the previous turn completed.
+        int windowSize = prepared.historyWindowSize() > 0 ? prepared.historyWindowSize() : 20;
         List<LlmMessage> history = contextLoader.loadHistory(
                 session.getId(), windowSize, inbound.chatType(), ownerUserIdOf(inbound));
 
@@ -257,7 +230,7 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
         userMessage.setIsToolError(false);
         messageMapper.insert(userMessage);
 
-        runMapper.updateRunning(runId, userMessage.getId(), resolvedModel != null ? resolvedModel.modelId() : null, startedAt);
+        runMapper.updateRunning(runId, userMessage.getId(), prepared.modelId(), startedAt);
         sessionMapper.touchLastActive(session.getId(), startedAt);
         if (session.getTitle() == null || session.getTitle().isBlank()) {
             String autoTitle = buildAutoTitle(inbound.content().trim());
@@ -265,54 +238,13 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
             session.setTitle(autoTitle);
         }
 
-        safeEmit(listener, new AgentEvent.RunStarted(runId, session.getId(), queueMs));
+        safeEmit(listener, new RunStarted(runId, session.getId(), queueMs));
 
-        ToolRegistry toolRegistry = mcpToolRouter.buildRegistry(agent.mcpBindings());
-        String currentPrompt = SessionContextLoader.formatUserPrompt(
-                inbound.chatType(), inbound.senderName(), inbound.content().trim()
-        );
-        AgentRunSpec runSpec = new AgentRunSpec(
-                agent.id(),
-                agent.systemPrompt(),
-                agent.temperature(),
-                agent.maxTokens(),
-                agent.maxSteps(),
-                agent.runTimeoutSeconds(),
-                agent.toolResultMaxChars(),
-                agent.knowledgeBaseIds(),
-                agent.knowledgeMode(),
-                agent.knowledgeTopK(),
-                agent.knowledgeMinScore(),
-                agent.knowledgeMaxChars(),
-                agent.lowReasoningEffort() && resolvedModel != null && resolvedModel.supportReasoning()
-        );
-        ModelEndpoint modelEndpoint = resolvedModel == null ? null : new ModelEndpoint(
-                resolvedModel.protocol(),
-                resolvedModel.baseUrl(),
-                resolvedModel.apiKey(),
-                resolvedModel.extraHeaders(),
-                resolvedModel.modelCode(),
-                resolvedModel.contextWindow(),
-                resolvedModel.maxOutputTokens(),
-                resolvedModel.timeoutSeconds(),
-                resolvedModel.supportTools()
-        );
-        AgentExecutionContext context = new AgentExecutionContext(
-                runId,
-                session.getId(),
-                session.getSessionKey(),
-                runSpec,
-                modelEndpoint,
-                history,
-                currentPrompt,
-                inbound.content().trim(),
-                toolRegistry,
-                createRunRecorder(),
-                startedAt
-        );
-
-        AgentExecutor executor = executorRegistry.getExecutor(runtimeType);
-        AgentRunResult result = executor.execute(context, listener, token);
+        String question = inbound.content().trim();
+        String prompt = SessionContextLoader.formatUserPrompt(inbound.chatType(), inbound.senderName(), question);
+        var recorder = new SessionRunRecorder(session.getId(), runId, messageMapper, runMapper, json);
+        var input = new RunInput(runId, history, prompt, question, recorder, recorder::recordKnowledgeTrace);
+        var result = prepared.execution().execute(input, listener, token);
         // The executor has already persisted and emitted the terminal status.
         try {
             sessionMapper.touchLastActive(session.getId(), LocalDateTime.now(ZoneOffset.UTC));
@@ -350,78 +282,8 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
             AgentEventListener listener
     ) {
         runMapper.updateFinished(runId, AgentRunStatus.FAILED.name(), 0, 0, 0, 0, message, now, 0L);
-        safeEmit(listener, new AgentEvent.RunFailed(runId, RunFailureCode.CONFIGURATION_ERROR, message));
+        safeEmit(listener, new AgentEvent.RunFailed(runId, ErrorCode.CONFIGURATION_ERROR.name(), message));
         return DispatchOutcome.failed(runId, AgentRunStatus.FAILED.name(), message);
-    }
-
-    private RunRecorder createRunRecorder() {
-        return new RunRecorder() {
-            @Override
-            public void recordAssistantMessage(
-                    long sessionId, long runId, String content, String reasoningContent, String toolCallsJson
-            ) {
-                ChatMessageEntity msg = new ChatMessageEntity();
-                msg.setSessionId(sessionId);
-                msg.setRunId(runId);
-                msg.setRole("ASSISTANT");
-                msg.setContent(content);
-                msg.setReasoningContent(reasoningContent);
-                msg.setToolCallsJson(toolCallsJson);
-                msg.setIsToolError(false);
-                messageMapper.insert(msg);
-            }
-
-            @Override
-            public void recordToolMessage(
-                    long sessionId, long runId, String toolCallId, String toolName, String content, boolean isError
-            ) {
-                ChatMessageEntity msg = new ChatMessageEntity();
-                msg.setSessionId(sessionId);
-                msg.setRunId(runId);
-                msg.setRole("TOOL");
-                msg.setToolCallId(toolCallId);
-                msg.setToolName(toolName);
-                msg.setContent(content);
-                msg.setIsToolError(isError);
-                messageMapper.insert(msg);
-            }
-
-            @Override
-            public void recordKnowledgeTrace(long runId, String traceJson) {
-                runMapper.updateKnowledge(runId, traceJson);
-            }
-
-            @Override
-            public void recordRunFinished(
-                    long runId, AgentRunStatus status, int stepsCount, int toolCallsCount,
-                    int promptTokens, int completionTokens, String errorMessage,
-                    LocalDateTime finishedAt, long durationMs
-            ) {
-                runMapper.updateFinished(runId, status.name(), stepsCount, toolCallsCount,
-                        promptTokens, completionTokens, errorMessage, finishedAt, durationMs);
-            }
-        };
-    }
-
-    private AgentRuntimeSpec validateAgentReady(long agentId) {
-        AgentRuntimeSpec agent = agentDirectory.findRuntimeSpec(agentId).orElse(null);
-        if (agent == null) {
-            throw new BizException(ErrorCode.NOT_FOUND, "Agent 不存在: id=" + agentId);
-        }
-        if (!agent.enabled()) {
-            throw new BizException(ErrorCode.CONFIGURATION_ERROR, "Agent 已被禁用，无法执行对话");
-        }
-        AgentRuntimeType runtimeType = AgentRuntimeType.fromCode(agent.runtimeType());
-        if (runtimeType == AgentRuntimeType.NATIVE) {
-            if (agent.modelId() == null) {
-                throw new BizException(ErrorCode.CONFIGURATION_ERROR, "Agent 未绑定模型，请先配置模型");
-            }
-            String error = modelDirectory.checkChatModelReady(agent.modelId(), agent.usesKnowledgeTool());
-            if (error != null) {
-                throw new BizException(ErrorCode.CONFIGURATION_ERROR, error);
-            }
-        }
-        return agent;
     }
 
     private ChatSessionEntity resolveSession(InboundMessage inbound) {
@@ -519,7 +381,7 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
         try {
             listener.onEvent(event);
         } catch (RuntimeException ex) {
-            log.debug("Failed to emit event {}: {}", event.eventType(), ex.getMessage());
+            log.debug("Failed to emit event {}: {}", event.eventType(), ex.getClass().getSimpleName());
         }
     }
 }

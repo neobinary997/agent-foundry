@@ -1,10 +1,10 @@
 package com.agentfoundry.llm;
 
-import com.agentfoundry.gateway.LlmProtocol;
+import com.agentfoundry.model.LlmProtocol;
 
 import java.util.Map;
 
-public record ResolvedChatModel(
+record ResolvedChatModel(
         long modelId,
         long providerId,
         LlmProtocol protocol,
@@ -18,7 +18,12 @@ public record ResolvedChatModel(
         boolean supportTools,
         boolean supportReasoning
 ) {
-    public ResolvedChatModel {
+    ResolvedChatModel {
         extraHeaders = extraHeaders == null ? Map.of() : Map.copyOf(extraHeaders);
+    }
+
+    @Override
+    public String toString() {
+        return "ResolvedChatModel[modelId=" + modelId + ", providerId=" + providerId + "]";
     }
 }

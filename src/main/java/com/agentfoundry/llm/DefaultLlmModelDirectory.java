@@ -3,7 +3,7 @@ package com.agentfoundry.llm;
 import com.agentfoundry.common.crypto.CryptoService;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
-import com.agentfoundry.gateway.LlmProtocol;
+import com.agentfoundry.model.LlmProtocol;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
@@ -82,8 +82,7 @@ class DefaultLlmModelDirectory implements LlmModelDirectory {
         return toSummary(model);
     }
 
-    @Override
-    public ResolvedEmbeddingModel resolveEnabledEmbeddingModel(long modelId) {
+    ResolvedEmbeddingModel resolveEnabledEmbeddingModel(long modelId) {
         LlmModelEntity model = modelMapper.findById(modelId);
         if (model == null
                 || !Boolean.TRUE.equals(model.getEnabled())
@@ -128,8 +127,7 @@ class DefaultLlmModelDirectory implements LlmModelDirectory {
         return null;
     }
 
-    @Override
-    public ResolvedChatModel resolveEnabledChatModel(long modelId, boolean requireTools) {
+    ResolvedChatModel resolveEnabledChatModel(long modelId, boolean requireTools) {
         LlmModelEntity model = modelMapper.findById(modelId);
         String error = chatModelError(model, requireTools);
         if (error != null) {

@@ -1,34 +1,31 @@
 package com.agentfoundry.knowledge;
 
-import com.agentfoundry.knowledge.document.DocumentChunker;
-import com.agentfoundry.knowledge.document.OfficeDocumentParser;
-import com.agentfoundry.knowledge.document.UploadDocumentSource;
-import com.agentfoundry.knowledge.storage.FileStorage;
-import com.agentfoundry.knowledge.storage.LocalFileStorage;
-
 import com.agentfoundry.agent.AgentAdminService;
 import com.agentfoundry.agent.AgentDirectory;
 import com.agentfoundry.agent.SaveAgentRequest;
+import com.agentfoundry.common.crypto.CryptoService;
 import com.agentfoundry.common.exception.BizException;
-import com.agentfoundry.common.concurrent.CancellationToken;
+import com.agentfoundry.knowledge.storage.FileStorage;
+import com.agentfoundry.knowledge.storage.LocalFileStorage;
 import com.agentfoundry.llm.CreateProviderRequest;
+import com.agentfoundry.llm.EmbeddingService;
 import com.agentfoundry.llm.LlmModelDirectory;
 import com.agentfoundry.llm.ModelAdminService;
 import com.agentfoundry.llm.ProviderAdminService;
 import com.agentfoundry.llm.SaveModelRequest;
-import com.agentfoundry.common.crypto.CryptoService;
-import com.agentfoundry.gateway.EmbeddingClient;
-import com.agentfoundry.gateway.LlmClientRegistry;
 import com.agentfoundry.mcp.McpServerDirectory;
+import com.agentfoundry.model.EmbeddingClient;
+import com.agentfoundry.model.LlmClientRegistry;
 import com.agentfoundry.operation.OperationRegistry;
+import com.agentfoundry.runtime.api.CancellationToken;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.mybatis.spring.annotation.MapperScan;
@@ -45,17 +42,17 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 /** 仅在专用、可丢弃的本机 pgvector 测试库上运行。 */
 @EnabledIfEnvironmentVariable(named = "TEST_PGVECTOR_URL", matches = "jdbc:postgresql://127[.]0[.]0[.]1:[0-9]+/knowledge_test")

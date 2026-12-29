@@ -1,15 +1,14 @@
 package com.agentfoundry.mcp;
 
 import com.agentfoundry.common.crypto.CryptoService;
-import com.agentfoundry.common.concurrent.CancellationToken;
-import com.agentfoundry.gateway.ToolCall;
+import com.agentfoundry.runtime.api.CancellationToken;
+import com.agentfoundry.runtime.api.ToolCall;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;

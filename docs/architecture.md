@@ -14,26 +14,37 @@
 
 后端采用按限界上下文竖切的模块化单体架构（详见[架构决策 0003](decisions/0003-bounded-context-modular-monolith.md) 与[代码地图](code-map.md)）。每个有状态上下文独占自身的数据表与包级私有 `@Mapper`，SQL 不跨上下文访问表；跨上下文协作统一经公开批量目录、依赖倒置 SPI 或 Spring 事务事件完成，全库依赖保持严格无环 DAG，并由 [ArchitectureBoundaryTest](../src/test/java/com/agentfoundry/ArchitectureBoundaryTest.java) 在测试期守护。
 
-对话主流程由飞书渠道和 Playground 共用，实线表示主调用链路，虚线表示按需检索知识库或调用远程工具：
+对话执行采用[包级 SDK 边界](decisions/0004-runtime-sdk.md)，与平台共用一个 Maven 工程。下图只画主链路的编译依赖，箭头指向被使用的包。模型和工具的实现通过接口注入。
 
 ```mermaid
 flowchart LR
-    Feishu([飞书渠道]) --> Session[会话调度]
-    Web([Playground]) --> Session
-    Session --> Agent[Agent 执行器]
-    Agent -.-> Knowledge[知识库检索]
-    Agent --> Gateway[模型网关]
-    Agent -.-> MCP[远程 MCP 工具]
-    style Agent stroke-width:3px
+    IM[channel / playground] --> S[session]
+    S --> A[assembly]
+    A --> Config[agent]
+    A --> KB[knowledge]
+    A --> MCP[mcp]
+    A --> L[llm]
+    KB --> L
+    L --> P[model]
+    A --> R[runtime.AgentRuntime]
+    R --> I[runtime.internal]
+    I --> API[runtime.api]
+    A --> API
+    P --> API
+    L --> API
+    MCP --> API
+    S --> API
 ```
 
 | 模块 | 职责与边界 |
 | --- | --- |
 | [飞书渠道](design/channel-feishu.md#连接与入站) | 管理渠道配置、连接生命周期与收件箱去重，经 [ChannelEventBridge](../src/main/java/com/agentfoundry/channel/ChannelEventBridge.java) 将执行事件脱敏后转发给 [StreamingReplySink](../src/main/java/com/agentfoundry/channel/StreamingReplySink.java) 更新飞书卡片。[ChannelConnection](../src/main/java/com/agentfoundry/channel/ChannelConnection.java) 在草稿发布时传递连接归属检查，`channel.feishu` 仅依赖 `channel` 核心契约。 |
 | [Playground](business-rules.md#playground-归属) | 无直接持久化依赖。按登录用户校验会话归属，通过 [PlaygroundSessionStore](../src/main/java/com/agentfoundry/session/PlaygroundSessionStore.java)、[MessageDispatcher](../src/main/java/com/agentfoundry/session/MessageDispatcher.java) 和 [PlaygroundRunCanceller](../src/main/java/com/agentfoundry/session/PlaygroundRunCanceller.java) 管理会话与流式对话。 |
-| [会话调度](design/agent-runtime.md#会话与上下文) | 拥有会话、消息与运行记录表，提供管理端运行记录查询，负责会话键归属、同会话串行执行与历史加载；出队时经 `agent`/`llm` 目录与 `mcp` 工具路由器装配只读运行规约与本轮可用工具，再交给执行器。 |
-| [Agent 执行器](design/agent-runtime.md#步数与超时) | 纯执行内核，不访问数据库、不接触加密服务。基于传入的运行规约与记录回调控制推理、[知识库检索](design/knowledge-base.md#agent-检索模式)和远程 MCP 工具调用。 |
-| [模型网关](design/agent-runtime.md#模型网关) | 负责对话和向量模型的协议转换、流式解析与错误脱敏，不访问数据库，也不决定下一步动作。 |
+| [会话调度](design/agent-runtime.md#会话与上下文) | `session` 管理归属、排队、历史回放、取消和落库。通过 `assembly` 校验准入，出队后取得本轮执行入口。 |
+| [运行装配](design/agent-runtime.md#装配与执行) | `assembly` 读取 Agent 配置，取得已绑定的对话模型，将知识资料、获准工具与会话输入整理为一次运行的上下文。检索来源经独立回调交给 `session`。 |
+| [执行内核](design/agent-runtime.md#步数与超时) | `runtime.api` 提供模型、工具、消息与事件契约。`AgentRuntime` 注入 `ChatModel`，内部循环负责推理、预算、工具协调和终态。内核不依赖 Spring、数据库、密钥或平台业务包。 |
+| [模型配置与调用](design/agent-runtime.md#模型协议适配) | `llm` 校验模型、解密、绑定客户端并管理端点并发。`model` 实现对话和向量协议、流式解析与错误脱敏。知识库通过 `llm` 调用向量模型。 |
+| [知识库](design/knowledge-base.md#agent-检索模式)与 [MCP](design/mcp-integration.md#工具权限) | 各自负责数据与授权。前者检索可用版本，后者维护工具注册表、参数校验与远程调用。两者都不控制推理步骤。 |
 
 **控制台管理**　各有状态配置上下文（`auth`、`llm`、`mcp`、`knowledge`、`agent`、`channel`）在各自包内聚合控制器、服务与持久化实现；`operation` 为纯内存的在途操作注册与取消模块，无持久化表；运行记录管理由 `session` 提供。管理员登录后可测试模型、同步 MCP 工具和管理知识库；飞书接收消息不依赖控制台登录。渠道配置提交后才切换连接，知识库索引任务使用[入队时的配置快照](design/knowledge-base.md#配置与重建)。
 

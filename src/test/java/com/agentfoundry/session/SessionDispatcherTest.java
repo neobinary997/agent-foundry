@@ -2,32 +2,28 @@ package com.agentfoundry.session;
 
 import com.agentfoundry.agent.AgentDirectory;
 import com.agentfoundry.agent.AgentRuntimeSpec;
+import com.agentfoundry.assembly.AgentRunner;
+import com.agentfoundry.assembly.RunContextBuilder;
+import com.agentfoundry.assembly.RunInput;
 import com.agentfoundry.common.concurrent.InMemoryKeyedSerialExecutor;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
-import com.agentfoundry.gateway.LlmClient;
-import com.agentfoundry.gateway.LlmClientRegistry;
-import com.agentfoundry.gateway.LlmMessage;
-import com.agentfoundry.gateway.LlmProtocol;
-import com.agentfoundry.gateway.LlmRequest;
-import com.agentfoundry.gateway.LlmResponse;
-import com.agentfoundry.gateway.ToolCall;
 import com.agentfoundry.knowledge.KnowledgeHit;
 import com.agentfoundry.knowledge.KnowledgeRetrievalService;
+import com.agentfoundry.llm.ChatModelFactory;
 import com.agentfoundry.llm.LlmModelDirectory;
-import com.agentfoundry.llm.ResolvedChatModel;
+import com.agentfoundry.mcp.McpBindingSpec;
 import com.agentfoundry.mcp.McpToolRouter;
-import com.agentfoundry.runtime.AgentEvent;
-import com.agentfoundry.runtime.AgentEventListener;
-import com.agentfoundry.runtime.AgentExecutionContext;
-import com.agentfoundry.runtime.AgentExecutor;
-import com.agentfoundry.runtime.AgentExecutorRegistry;
-import com.agentfoundry.runtime.AgentRunResult;
-import com.agentfoundry.runtime.AgentRunStatus;
-import com.agentfoundry.runtime.AgentRuntimeType;
-import com.agentfoundry.runtime.KnowledgeContext;
-import com.agentfoundry.runtime.NativeAgentExecutor;
-import com.agentfoundry.runtime.RunFailureCode;
+import com.agentfoundry.runtime.api.AgentEvent;
+import com.agentfoundry.runtime.api.AgentEventListener;
+import com.agentfoundry.runtime.api.AgentRunResult;
+import com.agentfoundry.runtime.api.AgentRunStatus;
+import com.agentfoundry.runtime.api.ChatModel;
+import com.agentfoundry.runtime.api.ChatRequest;
+import com.agentfoundry.runtime.api.LlmMessage;
+import com.agentfoundry.runtime.api.LlmResponse;
+import com.agentfoundry.runtime.api.RunFailureCode;
+import com.agentfoundry.runtime.api.ToolCall;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,7 +35,6 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -49,8 +44,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -64,7 +61,10 @@ class SessionDispatcherTest {
     private final ChatMessageMapper messages = mock(ChatMessageMapper.class);
     private final AgentRunMapper runs = mock(AgentRunMapper.class);
     private final McpToolRouter tools = mock(McpToolRouter.class);
-    private final AgentExecutor executor = mock(AgentExecutor.class);
+    private final AgentRunner.Execution executor = mock(AgentRunner.Execution.class);
+    private final ChatModel client = mock(ChatModel.class);
+    private final KnowledgeRetrievalService retrieval = mock(KnowledgeRetrievalService.class);
+    private AgentRunner runner;
     private final ChatSessionEntity session = new ChatSessionEntity();
     private AgentRuntimeSpec agentSpec;
     private final AtomicBoolean modelSupportsTools = new AtomicBoolean(true);
@@ -83,13 +83,13 @@ class SessionDispatcherTest {
             }
             return null;
         });
-        when(models.resolveEnabledChatModel(eq(2L), any(Boolean.class))).thenAnswer(call -> {
+        var factory = mock(ChatModelFactory.class);
+        when(factory.bind(eq(2L), any(Boolean.class), any(Boolean.class), any(Boolean.class))).thenAnswer(call -> {
             boolean requireTools = call.getArgument(1);
             if (requireTools && !modelSupportsTools.get()) {
                 throw new BizException(ErrorCode.CONFIGURATION_ERROR, "知识库工具检索需要支持工具调用的对话模型");
             }
-            return new ResolvedChatModel(2L, 3L, LlmProtocol.OPENAI, "https://example.invalid", "sk", Map.of(),
-                    "gpt", 65536, null, 30, modelSupportsTools.get(), true);
+            return new ChatModelFactory.BoundModel(2L, 65536, null, modelSupportsTools.get(), client);
         });
         session.setId(4L);
         session.setSessionKey("PLAYGROUND:1:sample");
@@ -102,14 +102,24 @@ class SessionDispatcherTest {
             call.<AgentRunEntity>getArgument(0).setId(5L);
             return 1;
         });
-        when(executor.runtimeType()).thenReturn(AgentRuntimeType.NATIVE);
-        dispatcher = new DefaultSessionDispatcher(queue, new SessionContextLoader(messages, new ObjectMapper()),
-                new AgentExecutorRegistry(List.of(executor)), tools, agents, models, sessions, messages, runs, new RunRegistration(sessions, runs));
+        var json = new ObjectMapper();
+        runner = spy(new AgentRunner(agents, models, factory,
+                new RunContextBuilder(tools, retrieval, json)));
+        dispatcher = new DefaultSessionDispatcher(queue, new SessionContextLoader(messages, json),
+                runner, json, sessions, messages, runs, new RunRegistration(sessions, runs));
+    }
+
+    private void stubExecution() {
+        doAnswer(call -> {
+            AgentRunner.PreparedRun run = (AgentRunner.PreparedRun) call.callRealMethod();
+            return new AgentRunner.PreparedRun(run.modelId(), run.historyWindowSize(), executor);
+        }).when(runner).prepare(anyLong());
     }
 
     private static AgentRuntimeSpec spec(long id, String prompt, List<Long> kbIds, String kbMode, int topK) {
         return new AgentRuntimeSpec(id, "Agent-" + id, "NATIVE", 2L, prompt, null, null,
-                10, 180, 8000, 20, true, kbIds, kbMode, topK, 0.3, 6000, List.of(), false);
+                10, 180, 8000, 20, true, kbIds, kbMode, topK, 0.3, 6000,
+                kbIds.isEmpty() ? List.of(new McpBindingSpec(1L, null)) : List.of(), false);
     }
 
     @AfterEach
@@ -134,42 +144,28 @@ class SessionDispatcherTest {
         });
         agentSpec = spec(1L, "请依据制度作答", List.of(9L), "TOOL", 2);
         modelSupportsTools.set(true);
-        var client = mock(LlmClient.class);
-        when(client.protocol()).thenReturn(LlmProtocol.OPENAI);
         var search = new ToolCall("lookup", "knowledge_search", "{\"query\":\"差旅住宿标准\"}");
         when(client.streamChat(any(), any(), any())).thenReturn(
                 new LlmResponse("", "", List.of(search), "tool_calls", null),
                 new LlmResponse("每晚 500 元，见资料 1。", "", List.of(), "stop", null));
-        var retrieval = mock(KnowledgeRetrievalService.class);
         when(retrieval.searchForAgent(eq(1L), eq(List.of(9L)), eq("差旅住宿标准"), eq(2), eq(0.3), any()))
                 .thenReturn(List.of(new KnowledgeHit(9, "制度", 8, "差旅", 7, 0, "第三章", "每晚 500 元", 0.9)));
-        var json = new ObjectMapper();
-        var nativeExecutor = new NativeAgentExecutor(new LlmClientRegistry(List.of(client)), tools,
-                json, new KnowledgeContext(retrieval, json));
-        try {
-            when(executor.execute(any(), any(), any())).thenAnswer(call -> nativeExecutor.execute(
-                    call.getArgument(0), call.getArgument(1), call.getArgument(2)));
-            var outcome = dispatcher.dispatch(inbound, null, null).completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
-            assertThat(outcome.succeeded()).isTrue();
-            assertThat(outcome.statusCode()).isEqualTo("COMPLETED");
-            assertThat(outcome.finalText()).contains("500 元", "资料 1");
-            var context = ArgumentCaptor.forClass(AgentExecutionContext.class);
-            verify(executor).execute(context.capture(), any(), any());
-            assertThat(context.getValue().rawQuestion()).isEqualTo(question);
-            assertThat(context.getValue().agent().usesKnowledgeTool()).isTrue();
-            var requests = ArgumentCaptor.forClass(LlmRequest.class);
-            verify(client, times(2)).streamChat(requests.capture(), any(), any());
-            var first = requests.getAllValues().getFirst();
-            assertThat(first.messages()).containsExactly(LlmMessage.user(expectedPrompt));
-            assertThat(first.tools()).extracting(tool -> tool.name()).containsExactly("knowledge_search");
-            var response = requests.getAllValues().getLast().messages().getLast();
-            assertThat(response.toolCallId()).isEqualTo("lookup");
-            assertThat(response.content()).contains("差旅", "第三章", "每晚 500 元");
-            verify(retrieval).searchForAgent(eq(1L), eq(List.of(9L)), eq("差旅住宿标准"), eq(2), eq(0.3), any());
-            verifyNoMoreInteractions(retrieval);
-        } finally {
-            nativeExecutor.destroy();
-        }
+        var outcome = dispatcher.dispatch(inbound, null, null).completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        assertThat(outcome.succeeded()).isTrue();
+        assertThat(outcome.statusCode()).isEqualTo("COMPLETED");
+        assertThat(outcome.finalText()).contains("500 元", "资料 1");
+        verify(agents, times(2)).findRuntimeSpec(1L);
+        verify(runs, times(2)).updateKnowledge(eq(5L), any());
+        var requests = ArgumentCaptor.forClass(ChatRequest.class);
+        verify(client, times(2)).streamChat(requests.capture(), any(), any());
+        var first = requests.getAllValues().getFirst();
+        assertThat(first.messages()).containsExactly(LlmMessage.user(expectedPrompt));
+        assertThat(first.tools()).extracting(tool -> tool.name()).containsExactly("knowledge_search");
+        var response = requests.getAllValues().getLast().messages().getLast();
+        assertThat(response.toolCallId()).isEqualTo("lookup");
+        assertThat(response.content()).contains("差旅", "第三章", "每晚 500 元");
+        verify(retrieval).searchForAgent(eq(1L), eq(List.of(9L)), eq("差旅住宿标准"), eq(2), eq(0.3), any());
+        verifyNoMoreInteractions(retrieval);
     }
 
     @Test
@@ -192,9 +188,9 @@ class SessionDispatcherTest {
         assertThat(outcome.statusCode()).isEqualTo("FAILED");
         assertThat(outcome.errorMessage()).contains("工具调用");
         assertThat(events).containsExactly(
-                new AgentEvent.RunFailed(5L, RunFailureCode.CONFIGURATION_ERROR, outcome.errorMessage()));
+                new AgentEvent.RunFailed(5L, ErrorCode.CONFIGURATION_ERROR.name(), outcome.errorMessage()));
         verifyNoInteractions(messages, tools);
-        verify(executor, never()).execute(any(), any(), any());
+        verify(client, never()).streamChat(any(), any(), any());
     }
 
     @Test
@@ -236,7 +232,7 @@ class SessionDispatcherTest {
         verify(runs).updateFinished(eq(5L), eq("FAILED"), eq(0), eq(0), eq(0), eq(0),
                 eq("运行已取消"), any(), eq(0L));
         verifyNoInteractions(messages, tools);
-        verify(executor, never()).execute(any(), any(), any());
+        verify(client, never()).streamChat(any(), any(), any());
     }
 
     @Test
@@ -262,7 +258,7 @@ class SessionDispatcherTest {
         assertThat(outcome.succeeded()).isFalse();
         assertThat(events).containsExactly(new AgentEvent.RunFailed(5L, RunFailureCode.CANCELLED, "运行已停止"));
         verifyNoInteractions(messages, tools);
-        verify(executor, never()).execute(any(), any(), any());
+        verify(client, never()).streamChat(any(), any(), any());
     }
 
     @Test
@@ -274,7 +270,7 @@ class SessionDispatcherTest {
         assertThat(outcome.succeeded()).isFalse();
         assertThat(outcome.errorMessage()).doesNotContain("internal detail");
         assertThat(events).hasSize(2);
-        assertThat(events.getFirst()).isInstanceOfSatisfying(AgentEvent.RunStarted.class, started -> {
+        assertThat(events.getFirst()).isInstanceOfSatisfying(RunStarted.class, started -> {
             assertThat(started.runId()).isEqualTo(5L);
             assertThat(started.sessionId()).isEqualTo(4L);
             assertThat(started.queueMs()).isNotNegative();
@@ -302,6 +298,7 @@ class SessionDispatcherTest {
     void activityRefreshFailureDoesNotReplaceCompletedRunOrSendAnotherTerminalEvent() throws Exception {
         when(sessions.touchLastActive(eq(4L), any())).thenReturn(1).thenThrow(new IllegalStateException("offline"));
         AgentEvent.RunCompleted completed = new AgentEvent.RunCompleted(5L, "done", 1, 4, 1);
+        stubExecution();
         when(executor.execute(any(), any(), any())).thenAnswer(call -> {
             call.<AgentEventListener>getArgument(1).onEvent(completed);
             return new AgentRunResult(5L, AgentRunStatus.COMPLETED, "done", 1, 0, 4, 1, null, 20L);
@@ -309,7 +306,7 @@ class SessionDispatcherTest {
         List<AgentEvent> events = new ArrayList<>();
         var handle = dispatcher.dispatch(message(session.getSessionKey()), events::add, null);
         assertThat(handle.completion().toCompletableFuture().get(3, TimeUnit.SECONDS).succeeded()).isTrue();
-        assertThat(events).containsExactly(new AgentEvent.RunStarted(5L, 4L), completed);
+        assertThat(events).containsExactly(new RunStarted(5L, 4L), completed);
     }
 
     @Test
@@ -332,9 +329,10 @@ class SessionDispatcherTest {
             histories.computeIfAbsent(user.getSessionId(), ignored -> new ArrayList<>()).add(user);
             return 1;
         });
-        var contexts = new ArrayList<AgentExecutionContext>();
+        var contexts = new ArrayList<RunInput>();
+        stubExecution();
         when(executor.execute(any(), any(), any())).thenAnswer(call -> {
-            AgentExecutionContext context = call.getArgument(0);
+            RunInput context = call.getArgument(0);
             contexts.add(context);
             return new AgentRunResult(context.runId(), AgentRunStatus.COMPLETED, "ok", 1, 0, 0, 0, null, 1);
         });

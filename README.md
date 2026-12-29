@@ -19,7 +19,7 @@
 
 ---
 
-AgentFoundry 将模型网关、知识库检索、远程 MCP 工具编排、IM 渠道接入与可视化调试控制台收拢在单一 Java 进程中，通过 8080 端口同时提供 Web 控制台与 API。无需引入 Redis、消息队列或独立向量数据库，适合中小团队以极低运维成本自托管内部多 Agent 服务。
+AgentFoundry 将模型协议适配、知识库检索、远程 MCP 工具编排、IM 渠道接入与可视化调试控制台收拢在单一 Java 进程中，通过 8080 端口同时提供 Web 控制台与 API。无需引入 Redis、消息队列或独立向量数据库，适合中小团队以极低运维成本自托管内部多 Agent 服务。
 
 > **安全提示**：平台面向单家企业内部部署，对外开放前须前置反向代理配置 TLS 与访问控制，禁止绕过入口直连后端。
 
@@ -28,7 +28,7 @@ AgentFoundry 将模型网关、知识库检索、远程 MCP 工具编排、IM �
 - **高可靠原生 Agent 运行时**
   - 同会话严格串行、跨会话基于 Java 25 虚拟线程并发；历史窗口按完整用户轮次加载，避免长工具链截断丢上下文。
   - 内置[上下文预算管理](docs/design/agent-runtime.md#会话与上下文)（软阈值内保前缀缓存、超限渐进式观测折叠 / 历史轮次裁剪 / 紧急收缩）、末步 `tool_choice = none` 优雅收尾、进展感知[循环护栏](docs/design/agent-runtime.md#步数与超时)、SSE 断流与输出截断检测，以及实时取消和剩余超时预算收紧。
-- **多协议模型网关与 Prompt Cache 遥测**
+- **模型协议适配与 Prompt Cache 遥测**
   - 统一适配 OpenAI 兼容与 Anthropic 协议，支持流式正文与思考过程（`reasoning_content` / `thinking`）、模型连通性测试（支持在途取消）及错误脱敏。
   - 原生解析 OpenAI / DashScope / DeepSeek / Anthropic 的 Prompt Cache 命中 Token，Anthropic 请求自动注入 `ephemeral` 缓存断点，在 Playground 实时展示每步耗时、Token 与缓存命中率。
 - **远程 MCP 工具编排**
@@ -51,10 +51,11 @@ flowchart LR
     Web([Web 控制台 / Playground]) --> Playground[playground]
     Channel --> Session[session 会话调度]
     Playground --> Session
-    Session --> Runtime[runtime Agent 执行内核]
-    Runtime --> Gateway[gateway 多协议模型网关]
-    Runtime -.-> Knowledge[knowledge 知识库检索]
-    Runtime -.-> MCP[mcp 远程工具路由]
+    Session --> Assembly[assembly 上下文装配]
+    Assembly --> Runtime[runtime Agent 执行内核]
+    Assembly --> LLM[llm 模型绑定] --> Model[model 协议适配]
+    Assembly -.-> Knowledge[knowledge 知识库检索]
+    Assembly -.-> MCP[mcp 远程工具路由]
     style Runtime stroke-width:2px
 ```
 

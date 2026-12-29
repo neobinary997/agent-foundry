@@ -1,6 +1,6 @@
 package com.agentfoundry.session;
 
-import com.agentfoundry.runtime.KnowledgeTrace;
+import com.agentfoundry.assembly.KnowledgeTrace;
 
 import java.util.List;
 

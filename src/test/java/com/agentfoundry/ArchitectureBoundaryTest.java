@@ -26,17 +26,22 @@ class ArchitectureBoundaryTest {
 
     private static final Path MAIN_ROOT = Path.of("src/main/java/com/agentfoundry");
     private static final Path MAPPER_XML_ROOT = Path.of("src/main/resources/mapper");
-    private static final Pattern IMPORT_PATTERN = Pattern.compile("^import\\s+(?:static\\s+)?(com\\.agentfoundry\\.[^;\\s]+);");
+    private static final Pattern JAVA_LITERALS_AND_COMMENTS = Pattern.compile(
+            "(?s)/\\*.*?\\*/|//[^\\r\\n]*|\"\"\".*?\"\"\"|\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'");
+    private static final Pattern PROJECT_REFERENCE = Pattern.compile(
+            "\\bcom\\.agentfoundry\\.(?:[\\w$]+\\.)*[\\w$*]+");
+    private static final Pattern EXTERNAL_REFERENCE = Pattern.compile(
+            "(?:\\bimport\\s+(?:static\\s+)?|\\b(?=(?:java|javax|jakarta|org|com|tools\\.jackson|okhttp3|okio|io|net|kotlin|lombok)\\.))([\\w$]+\\.(?:[\\w$]+\\.)*[\\w$*]+)");
     private static final Pattern NAMESPACE_PATTERN = Pattern.compile("namespace=\"(com\\.agentfoundry\\.[^\"]+)\"");
     private static final Pattern CTE_PATTERN = Pattern.compile("\\bWITH\\s+([a-z_][a-z0-9_]*)\\s+AS\\b", Pattern.CASE_INSENSITIVE);
-    private static final Pattern MAPPER_ANNOTATION = Pattern.compile("(?m)^@Mapper\\b");
+    private static final Pattern MAPPER_ANNOTATION = Pattern.compile("(?m)^\\s*@(?:org\\.apache\\.ibatis\\.annotations\\.)?Mapper\\b");
     private static final Pattern FOR_UPDATE_CLAUSE = Pattern.compile(
             "\\bFOR\\s+UPDATE(?:\\s+OF\\s+[a-z_][a-z0-9_]*)?(?:\\s+SKIP\\s+LOCKED)?",
             Pattern.CASE_INSENSITIVE
     );
     private static final Pattern DO_UPDATE_CLAUSE = Pattern.compile("\\bDO\\s+UPDATE\\s+SET\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern SQL_TABLE_PATTERN = Pattern.compile(
-            "\\b(?:FROM|JOIN|INTO|UPDATE)\\s+([a-z_][a-z0-9_]*)",
+            "\\b(?:FROM|JOIN|INTO|UPDATE|TRUNCATE)\\s+(?:ONLY\\s+)?(?:[a-z_][a-z0-9_]*\\s*\\.\\s*)?([a-z_][a-z0-9_]*)",
             Pattern.CASE_INSENSITIVE
     );
 
@@ -45,17 +50,20 @@ class ArchitectureBoundaryTest {
             Map.entry("common", Set.of()),
             Map.entry("config", Set.of()),
             Map.entry("health", Set.of()),
-            Map.entry("gateway", Set.of("common")),
+            Map.entry("model", Set.of("runtime.api")),
+            Map.entry("runtime.api", Set.of()),
+            Map.entry("runtime.internal", Set.of("runtime.api")),
+            Map.entry("runtime", Set.of("runtime.api", "runtime.internal")),
+            Map.entry("assembly", Set.of("agent", "common", "knowledge", "llm", "mcp", "runtime", "runtime.api")),
             Map.entry("auth", Set.of("common", "config")),
-            Map.entry("operation", Set.of("auth", "common")),
-            Map.entry("llm", Set.of("auth", "common", "gateway", "operation")),
-            Map.entry("mcp", Set.of("auth", "common", "config", "gateway", "operation")),
-            Map.entry("knowledge", Set.of("common", "gateway", "llm")),
+            Map.entry("operation", Set.of("auth", "common", "runtime.api")),
+            Map.entry("llm", Set.of("auth", "common", "model", "runtime.api", "operation")),
+            Map.entry("mcp", Set.of("auth", "common", "config", "runtime.api", "operation")),
+            Map.entry("knowledge", Set.of("common", "llm", "runtime.api")),
             Map.entry("agent", Set.of("common", "knowledge", "llm", "mcp")),
-            Map.entry("runtime", Set.of("common", "gateway", "knowledge", "mcp")),
-            Map.entry("session", Set.of("agent", "auth", "common", "gateway", "llm", "mcp", "runtime")),
-            Map.entry("playground", Set.of("auth", "common", "runtime", "session")),
-            Map.entry("channel", Set.of("agent", "common", "runtime", "session")),
+            Map.entry("session", Set.of("agent", "auth", "common", "llm", "assembly", "runtime.api")),
+            Map.entry("playground", Set.of("auth", "common", "runtime.api", "session")),
+            Map.entry("channel", Set.of("agent", "common", "runtime.api", "session")),
             Map.entry("channel.feishu", Set.of("channel"))
     );
 
@@ -71,6 +79,7 @@ class ArchitectureBoundaryTest {
 
     @Test
     void legacyAdminAndPersistencePackagesAreRemoved() {
+        assertThat(MAIN_ROOT.resolve("gateway")).doesNotExist();
         assertThat(MAIN_ROOT.resolve("admin")).doesNotExist();
         assertThat(MAIN_ROOT.resolve("persistence")).doesNotExist();
     }
@@ -88,7 +97,7 @@ class ArchitectureBoundaryTest {
                 disallowed.add("Unregistered module: " + sourceMod + " (" + relative(file) + ")");
                 continue;
             }
-            for (String imported : projectImports(file)) {
+            for (String imported : projectReferences(file)) {
                 String targetMod = moduleOfImport(imported);
                 if (targetMod.equals(sourceMod)) {
                     continue;
@@ -101,7 +110,7 @@ class ArchitectureBoundaryTest {
         }
 
         assertThat(disallowed)
-                .as("All cross-module imports must follow the vertical bounded-context dependency matrix")
+                .as("All cross-module references must follow the vertical bounded-context dependency matrix")
                 .isEmpty();
 
         List<String> cycles = findCycles(graph);
@@ -111,120 +120,141 @@ class ArchitectureBoundaryTest {
     }
 
     @Test
-    void feishuAdapterOnlyDependsOnChannelCoreContracts() throws IOException {
-        Set<String> disallowedChannelInternals = Set.of(
-                "com.agentfoundry.channel.ChannelAdminController",
-                "com.agentfoundry.channel.ChannelAdminService",
-                "com.agentfoundry.channel.ChannelEntity",
-                "com.agentfoundry.channel.ChannelInboxEntity",
-                "com.agentfoundry.channel.ChannelMapper",
-                "com.agentfoundry.channel.ChannelInboxMapper",
-                "com.agentfoundry.channel.ChannelView",
-                "com.agentfoundry.channel.InboxView",
-                "com.agentfoundry.channel.SaveChannelRequest",
-                "com.agentfoundry.channel.ToggleChannelRequest"
-        );
-        List<String> violations = new ArrayList<>();
-        for (Path file : javaFiles(MAIN_ROOT.resolve("channel/feishu"))) {
-            for (String imported : projectImports(file)) {
-                boolean allowed = imported.startsWith("com.agentfoundry.channel.")
-                        && !imported.startsWith("com.agentfoundry.channel.feishu.")
-                        && !disallowedChannelInternals.contains(imported);
-                if (!allowed) {
-                    violations.add(relative(file) + " -> " + imported);
-                }
-            }
-        }
-        assertThat(violations)
-                .as("channel.feishu must only depend on channel core contracts")
-                .isEmpty();
-    }
+    void adaptersOnlyUsePublicContracts() throws IOException {
+        Set<String> channelContracts = Set.of("ChannelAdapter", "ChannelChatType", "ChannelConnection",
+                "ChannelCredentials", "ChannelMessage", "StreamingReplySink");
+        Set<String> eventContracts = Set.of("AgentEvent", "AgentEventListener", "RunFailureCode", "CancellationToken");
+        Set<String> sessionContracts = Set.of("ChatType", "DispatchHandle", "DispatchOutcome",
+                "InboundMessage", "MessageDispatcher");
+        Set<String> channelSessionContracts = Set.of("ChannelExistenceLookup", "ChannelRunLookup", "RunStarted");
+        Set<String> playgroundContracts = Set.of("PlaygroundHistory", "PlaygroundRunCanceller",
+                "PlaygroundSessionStore", "PlaygroundSessionSummary");
 
-    @Test
-    void channelAndPlaygroundRespectSessionAndRuntimeContracts() throws IOException {
         List<String> violations = new ArrayList<>();
         for (String layer : List.of("channel", "playground")) {
             for (Path file : javaFiles(MAIN_ROOT.resolve(layer))) {
-                for (String imported : projectImports(file)) {
-                    if (imported.equals("com.agentfoundry.session.DefaultSessionDispatcher")
-                            || imported.equals("com.agentfoundry.session.DefaultPlaygroundSessionStore")
-                            || imported.equals("com.agentfoundry.session.AgentRunAdminService")
-                            || imported.equals("com.agentfoundry.session.AgentRunAdminController")
-                            || imported.equals("com.agentfoundry.runtime.NativeAgentExecutor")
-                            || imported.equals("com.agentfoundry.runtime.AgentExecutor")
-                            || imported.equals("com.agentfoundry.runtime.AgentExecutorRegistry")
-                            || (layer.equals("channel") && imported.equals("com.agentfoundry.session.PlaygroundRunCanceller"))) {
-                        violations.add(relative(file) + " -> " + imported);
+                String source = moduleOfFile(file);
+                for (String reference : projectReferences(file)) {
+                    String target = moduleOfImport(reference);
+                    String type = reference.split("\\.")[3];
+                    if (source.equals("channel.feishu") && target.equals("channel") && !channelContracts.contains(type)) {
+                        violations.add(relative(file) + " -> " + reference);
+                    }
+                    if (target.equals("runtime.api") && !eventContracts.contains(reference.split("\\.")[4])) {
+                        violations.add(relative(file) + " -> " + reference);
+                    }
+                    if (target.equals("session") && !sessionContracts.contains(type)
+                            && !(layer.equals("channel") ? channelSessionContracts : playgroundContracts).contains(type)) {
+                        violations.add(relative(file) + " -> " + reference);
                     }
                 }
             }
         }
-        assertThat(violations)
-                .as("channel and playground must interact via session/runtime contracts only")
-                .isEmpty();
+        assertThat(violations).as("Adapters must only use public channel and session contracts").isEmpty();
     }
 
     @Test
     void allMyBatisMappersArePackagePrivateAndResideInOwningContexts() throws IOException {
         List<String> violations = new ArrayList<>();
-        int mapperCount = 0;
+        List<String> mappers = new ArrayList<>();
 
         for (Path file : javaFiles(MAIN_ROOT)) {
-            String content = Files.readString(file);
+            String content = javaSource(file);
             boolean isMyBatisMapper = MAPPER_ANNOTATION.matcher(content).find()
                     || (file.getFileName().toString().endsWith("Mapper.java")
                     && !file.getFileName().toString().equals("FeishuMessageMapper.java"));
             if (!isMyBatisMapper) {
                 continue;
             }
-            mapperCount++;
+            String name = file.getFileName().toString().replaceFirst("\\.java$", "");
             String module = moduleOfFile(file);
-            if (!CONTEXT_OWNED_TABLES.containsKey(module)) {
+            mappers.add("com.agentfoundry." + module + "." + name);
+            if (!CONTEXT_OWNED_TABLES.containsKey(module) || !file.getParent().equals(MAIN_ROOT.resolve(module))
+                    || !content.contains("package com.agentfoundry." + module + ";")) {
                 violations.add("Mapper in non-data-owning module " + module + ": " + relative(file));
             }
             if (!MAPPER_ANNOTATION.matcher(content).find()) {
                 violations.add("Missing @Mapper annotation: " + relative(file));
             }
-            if (Pattern.compile("(?m)^public\\s+interface\\s+").matcher(content).find()) {
+            if (!Pattern.compile("(?m)^\\s*interface\\s+" + name + "\\b").matcher(content).find()
+                    || Pattern.compile("\\bpublic\\s+interface\\s+" + name + "\\b").matcher(content).find()) {
                 violations.add("MyBatis mapper must be package-private: " + relative(file));
             }
         }
 
-        assertThat(mapperCount).as("Expected all 16 vertical context mappers").isEqualTo(16);
+        List<String> namespaces = new ArrayList<>();
+        for (Path xml : mapperXmls()) {
+            Matcher matcher = NAMESPACE_PATTERN.matcher(Files.readString(xml));
+            if (matcher.find()) {
+                namespaces.add(matcher.group(1));
+            }
+        }
+        assertThat(namespaces).as("Each mapper must have exactly one matching XML namespace")
+                .containsExactlyInAnyOrderElementsOf(mappers);
         assertThat(violations)
                 .as("All MyBatis mappers must be package-private, annotated with @Mapper, and in data-owning contexts")
                 .isEmpty();
     }
 
     @Test
-    void runtimeNeverDependsOnCryptoOrMyBatis() throws IOException {
+    void sdkAndAssemblyStayIndependentOfPersistenceAndCrypto() throws IOException {
+        assertThat(javaFiles(MAIN_ROOT.resolve("runtime")).stream()
+                .filter(file -> moduleOfFile(file).equals("runtime")).toList())
+                .containsExactly(MAIN_ROOT.resolve("runtime/AgentRuntime.java"));
         List<String> violations = new ArrayList<>();
-        for (Path file : javaFiles(MAIN_ROOT.resolve("runtime"))) {
-            for (String line : Files.readAllLines(file)) {
-                String trimmed = line.trim();
-                if (trimmed.startsWith("import ")
-                        && (trimmed.contains("com.agentfoundry.common.crypto.")
-                        || trimmed.contains("org.apache.ibatis.")
-                        || trimmed.contains("org.mybatis."))) {
-                    violations.add(relative(file) + " -> " + trimmed);
+        for (String layer : List.of("runtime", "assembly")) {
+            for (Path file : javaFiles(MAIN_ROOT.resolve(layer))) {
+                String module = moduleOfFile(file);
+                String code = javaCode(file);
+                Matcher references = EXTERNAL_REFERENCE.matcher(code);
+                while (references.find()) {
+                    String name = references.group(1);
+                    if (name.startsWith("com.agentfoundry.")) {
+                        continue;
+                    }
+                    boolean forbidden = name.startsWith("java.sql.") || name.startsWith("javax.sql.")
+                            || name.startsWith("javax.crypto.") || name.startsWith("java.security.")
+                            || name.startsWith("org.apache.ibatis.") || name.startsWith("org.mybatis.")
+                            || name.startsWith("org.springframework.jdbc.") || name.startsWith("org.springframework.data.")
+                            || name.startsWith("jakarta.persistence.") || name.startsWith("org.hibernate.");
+                    boolean allowed = name.startsWith("java.") || module.equals("assembly")
+                            || (module.equals("runtime.internal")
+                            && (name.startsWith("org.slf4j.") || name.startsWith("tools.jackson.")));
+                    if (forbidden || !allowed) {
+                        violations.add(relative(file) + " -> " + name);
+                    }
+                }
+                for (String name : projectReferences(file)) {
+                    if (name.startsWith("com.agentfoundry.common.crypto.") || name.endsWith("Entity")
+                            || name.endsWith("Mapper") || name.endsWith("CryptoService")) {
+                        violations.add(relative(file) + " -> " + name);
+                    }
                 }
             }
         }
-        assertThat(violations)
-                .as("runtime must stay decoupled from persistence/MyBatis and credential decryption")
-                .isEmpty();
+        assertThat(violations).as("SDK dependencies and assembly persistence boundaries").isEmpty();
+    }
+
+    @Test
+    void everyMigratedTableHasExactlyOneOwner() throws IOException {
+        List<String> tables = new ArrayList<>();
+        Pattern createTable = Pattern.compile("(?i)\\bCREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(\\w+)");
+        try (Stream<Path> migrations = Files.walk(Path.of("src/main/resources/db/postgresql"))) {
+            for (Path migration : migrations.filter(file -> file.toString().endsWith(".sql")).toList()) {
+                Matcher matcher = createTable.matcher(Files.readString(migration));
+                while (matcher.find()) {
+                    tables.add(matcher.group(1).toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        assertThat(CONTEXT_OWNED_TABLES.values().stream().flatMap(Set::stream).toList())
+                .containsExactlyInAnyOrderElementsOf(tables);
     }
 
     @Test
     void mapperXmlsOnlyAccessTablesOwnedByTheirContext() throws IOException {
         List<String> violations = new ArrayList<>();
-        List<Path> xmlFiles;
-        try (Stream<Path> stream = Files.walk(MAPPER_XML_ROOT)) {
-            xmlFiles = stream.filter(p -> p.toString().endsWith(".xml")).sorted().toList();
-        }
-        assertThat(xmlFiles).hasSize(16);
-
-        for (Path xmlFile : xmlFiles) {
+        for (Path xmlFile : mapperXmls()) {
             String raw = Files.readString(xmlFile);
             Matcher nsMatcher = NAMESPACE_PATTERN.matcher(raw);
             if (!nsMatcher.find()) {
@@ -239,9 +269,10 @@ class ArchitectureBoundaryTest {
                 continue;
             }
 
-            // Strip XML comments, replace tags with ';' statement boundaries, and strip FOR UPDATE / DO UPDATE SET clauses
+            // Remove XML markup and update clauses that do not name a table.
             String sql = raw.replaceAll("(?s)<!--.*?-->", " ")
-                    .replaceAll("(?s)<[^>]+>", " ; ");
+                    .replaceAll("(?s)<[^>]+>", " ")
+                    .replace("\"", " ");
             sql = FOR_UPDATE_CLAUSE.matcher(sql).replaceAll(" ");
             sql = DO_UPDATE_CLAUSE.matcher(sql).replaceAll(" ");
 
@@ -254,7 +285,7 @@ class ArchitectureBoundaryTest {
             Matcher tableMatcher = SQL_TABLE_PATTERN.matcher(sql);
             while (tableMatcher.find()) {
                 String table = tableMatcher.group(1).toLowerCase(Locale.ROOT);
-                if (cteNames.contains(table) || table.equals("set")) {
+                if (cteNames.contains(table)) {
                     continue;
                 }
                 if (!ownedTables.contains(table)) {
@@ -313,23 +344,22 @@ class ArchitectureBoundaryTest {
         if (rel.getNameCount() == 1) {
             return "(root)";
         }
-        String first = rel.getName(0).toString();
-        if (first.equals("channel") && rel.getNameCount() > 2 && rel.getName(1).toString().equals("feishu")) {
-            return "channel.feishu";
-        }
-        return first;
+        return moduleOfImport("com.agentfoundry." + rel.toString().replace('/', '.').replaceFirst("\\.java$", ""));
     }
 
     private static String moduleOfImport(String imported) {
-        String rest = imported.substring("com.agentfoundry.".length());
-        String[] parts = rest.split("\\.");
+        String[] parts = imported.substring("com.agentfoundry.".length()).split("\\.");
         if (parts.length == 1) {
             return "(root)";
         }
-        if (parts[0].equals("channel") && parts.length > 2 && parts[1].equals("feishu")) {
-            return "channel.feishu";
+        String nested = parts[0] + "." + parts[1];
+        return ALLOWED_MODULE_DEPS.containsKey(nested) ? nested : parts[0];
+    }
+
+    private static List<Path> mapperXmls() throws IOException {
+        try (Stream<Path> stream = Files.walk(MAPPER_XML_ROOT)) {
+            return stream.filter(path -> path.toString().endsWith(".xml")).sorted().toList();
         }
-        return parts[0];
     }
 
     private static List<Path> javaFiles(Path dir) throws IOException {
@@ -338,15 +368,18 @@ class ArchitectureBoundaryTest {
         }
     }
 
-    private static List<String> projectImports(Path file) throws IOException {
-        List<String> imports = new ArrayList<>();
-        for (String line : Files.readAllLines(file)) {
-            Matcher matcher = IMPORT_PATTERN.matcher(line.trim());
-            if (matcher.find()) {
-                imports.add(matcher.group(1));
-            }
-        }
-        return imports;
+    private static String javaSource(Path file) throws IOException {
+        return JAVA_LITERALS_AND_COMMENTS.matcher(Files.readString(file)).replaceAll(" ");
+    }
+
+    private static String javaCode(Path file) throws IOException {
+        return javaSource(file)
+                .replaceAll("(?m)^\\s*package\\s+[^;]+;", " ")
+                .replaceAll("\\s*\\.\\s*", ".");
+    }
+
+    private static List<String> projectReferences(Path file) throws IOException {
+        return PROJECT_REFERENCE.matcher(javaCode(file)).results().map(match -> match.group()).toList();
     }
 
     private static String relative(Path file) {

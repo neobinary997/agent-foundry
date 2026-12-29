@@ -1,7 +1,7 @@
 package com.agentfoundry.mcp;
 
 import com.agentfoundry.common.crypto.CryptoService;
-import com.agentfoundry.common.concurrent.CancellationToken;
+import com.agentfoundry.runtime.api.CancellationToken;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
 

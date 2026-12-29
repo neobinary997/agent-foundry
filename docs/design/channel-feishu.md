@@ -30,7 +30,7 @@
 
 ## 发送失败与排查
 
-[ChannelEventBridge](../../src/main/java/com/agentfoundry/channel/ChannelEventBridge.java) 统一将 [AgentEvent](../../src/main/java/com/agentfoundry/runtime/AgentEvent.java) 翻译为面向渠道的 [StreamingReplySink](../../src/main/java/com/agentfoundry/channel/StreamingReplySink.java) 回调：只转发安全工具短名、正文增量和按 [RunFailureCode](../../src/main/java/com/agentfoundry/runtime/RunFailureCode.java) 映射的对外失败提示，拦截思考、参数与工具结果。[流式卡片](../../src/main/java/com/agentfoundry/channel/feishu/FeishuStreamingCardSink.java)仅依赖 `channel` 契约，专注合并增量、工具进度展示与降级发送。
+[ChannelEventBridge](../../src/main/java/com/agentfoundry/channel/ChannelEventBridge.java) 统一将 [AgentEvent](../../src/main/java/com/agentfoundry/runtime/api/AgentEvent.java) 翻译为面向渠道的 [StreamingReplySink](../../src/main/java/com/agentfoundry/channel/StreamingReplySink.java) 回调：只转发安全工具短名、正文增量和按 [RunFailureCode](../../src/main/java/com/agentfoundry/runtime/api/RunFailureCode.java) 映射的对外失败提示，拦截思考、参数与工具结果。[流式卡片](../../src/main/java/com/agentfoundry/channel/feishu/FeishuStreamingCardSink.java)仅依赖 `channel` 契约，专注合并增量、工具进度展示与降级发送。
 
 | 现象 | 判断与处理 |
 | --- | --- |

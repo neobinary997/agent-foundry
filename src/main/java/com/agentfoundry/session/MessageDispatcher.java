@@ -1,7 +1,7 @@
 package com.agentfoundry.session;
 
-import com.agentfoundry.common.concurrent.CancellationToken;
-import com.agentfoundry.runtime.AgentEventListener;
+import com.agentfoundry.runtime.api.CancellationToken;
+import com.agentfoundry.runtime.api.AgentEventListener;
 
 public interface MessageDispatcher {
 

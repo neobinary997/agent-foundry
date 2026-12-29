@@ -1,8 +1,9 @@
 package com.agentfoundry.channel;
 
-import com.agentfoundry.runtime.AgentEvent;
-import com.agentfoundry.runtime.AgentEventListener;
-import com.agentfoundry.runtime.RunFailureCode;
+import com.agentfoundry.runtime.api.AgentEvent;
+import com.agentfoundry.runtime.api.AgentEventListener;
+import com.agentfoundry.runtime.api.RunFailureCode;
+import com.agentfoundry.session.RunStarted;
 
 import java.util.function.LongConsumer;
 
@@ -25,7 +26,7 @@ final class ChannelEventBridge implements AgentEventListener {
             return;
         }
         switch (event) {
-            case AgentEvent.RunStarted started -> {
+            case RunStarted started -> {
                 if (onRunStarted != null) {
                     onRunStarted.accept(started.runId());
                 }
@@ -47,14 +48,14 @@ final class ChannelEventBridge implements AgentEventListener {
         return toolName;
     }
 
-    static String toSafeFailureMessage(RunFailureCode code) {
+    static String toSafeFailureMessage(String code) {
         if (code == null) {
             return DEFAULT_FAILURE_MESSAGE;
         }
         return switch (code) {
-            case MAX_STEPS_EXCEEDED -> "任务步骤已达到上限，请拆分问题后重试。";
-            case TIMEOUT -> "任务处理超时，请稍后重试。";
-            case CANCELLED -> "任务已取消。";
+            case RunFailureCode.MAX_STEPS_EXCEEDED -> "任务步骤已达到上限，请拆分问题后重试。";
+            case RunFailureCode.TIMEOUT -> "任务处理超时，请稍后重试。";
+            case RunFailureCode.CANCELLED -> "任务已取消。";
             default -> DEFAULT_FAILURE_MESSAGE;
         };
     }

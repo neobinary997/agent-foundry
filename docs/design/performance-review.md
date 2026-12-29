@@ -60,7 +60,7 @@
 
 ### 上下文计算
 
-使用 JDK 25 对照当前 [ContextBudgetManager](../../src/main/java/com/agentfoundry/runtime/ContextBudgetManager.java) 和临时生成的增量原型。上下文窗口 65,536，保留输出 4,096。每个场景独立运行 3 个 JVM，每个 JVM 交替执行两种实现，预热 16 组、测量 51 组，表中给出各次 p50 的范围。只测 `prepare`，不含读取历史、调用模型或执行工具。
+使用 JDK 25 对照当前 [ContextBudgetManager](../../src/main/java/com/agentfoundry/runtime/internal/ContextBudgetManager.java) 和临时生成的增量原型。上下文窗口 65,536，保留输出 4,096。每个场景独立运行 3 个 JVM，每个 JVM 交替执行两种实现，预热 16 组、测量 51 组，表中给出各次 p50 的范围。只测 `prepare`，不含读取历史、调用模型或执行工具。
 
 | 历史与工具负载 | 当前 p50（ms） | 原型 p50（ms） | 同轮加速比 |
 | --- | ---: | ---: | ---: |
@@ -103,10 +103,10 @@
 
 ### 四、缩短推理准备和工具等待
 
-- [上下文预算](../../src/main/java/com/agentfoundry/runtime/ContextBudgetManager.java) 第 87～157、231～271 行在逐条折叠及逐轮淘汰时反复估算整段消息。每条消息初次计算一次原始成本，折叠只更新差额，淘汰时移动起点，最后一次性切片。保留校准取整顺序、最近工具组保护、末步提醒、紧急裁剪和完整历史。只在超阈值后构建辅助结构。若跨步骤复用成本，工具定义变化、末步策略和降级重试均要使相关项失效。
-- [工具协调器](../../src/main/java/com/agentfoundry/runtime/ToolExecutionCoordinator.java) 第 104～178 行已并行执行连续只读工具，但每个通过护栏的调用都会提交，整组收齐后才依次通知完成。按 Run、MCP 服务和进程设置并发上限，等待计入总预算。可先按完成顺序更新界面，再按调用顺序写入上下文。保留取消后的落库保护，写操作与未标只读的工具保持串行。
+- [上下文预算](../../src/main/java/com/agentfoundry/runtime/internal/ContextBudgetManager.java) 第 87～157、231～271 行在逐条折叠及逐轮淘汰时反复估算整段消息。每条消息初次计算一次原始成本，折叠只更新差额，淘汰时移动起点，最后一次性切片。保留校准取整顺序、最近工具组保护、末步提醒、紧急裁剪和完整历史。只在超阈值后构建辅助结构。若跨步骤复用成本，工具定义变化、末步策略和降级重试均要使相关项失效。
+- [工具协调器](../../src/main/java/com/agentfoundry/runtime/internal/ToolExecutionCoordinator.java) 第 104～178 行已并行执行连续只读工具，但每个通过护栏的调用都会提交，整组收齐后才依次通知完成。按 Run、MCP 服务和进程设置并发上限，等待计入总预算。可先按完成顺序更新界面，再按调用顺序写入上下文。保留取消后的落库保护，写操作与未标只读的工具保持串行。
 - [MCP 客户端](../../src/main/java/com/agentfoundry/mcp/McpClientManager.java) 第 129～140、182～205 行在获取客户端后才注册调用取消，冷启动初始化在服务锁内，等待者不能及时撤回。建议同配置只初始化一次，每个等待者独立响应取消和剩余时限。配置变更时丢弃过期结果，不能因一个等待者退出就关闭其他调用共享的连接。分别测试冷启动、锁等待、在途取消与取消后的下一次调用。
-- [网关](../../src/main/java/com/agentfoundry/gateway/) 增量经 [执行器](../../src/main/java/com/agentfoundry/runtime/NativeAgentExecutor.java) 同步传到 [Playground SSE](../../src/main/java/com/agentfoundry/playground/PlaygroundService.java) 逐次序列化发送。先用慢读客户端记录发送阻塞时长。若占用明显，再采用有界队列和单写者，合并相邻正文，首段直发，结束前排空，断开即取消。保留已有的输出后禁止重试规则。
+- [协议客户端](../../src/main/java/com/agentfoundry/model/) 增量经 [执行器](../../src/main/java/com/agentfoundry/runtime/AgentRuntime.java) 同步传到 [Playground SSE](../../src/main/java/com/agentfoundry/playground/PlaygroundService.java) 逐次序列化发送。先用慢读客户端记录发送阻塞时长。若占用明显，再采用有界队列和单写者，合并相邻正文，首段直发，结束前排空，断开即取消。保留已有的输出后禁止重试规则。
 - [会话队列](../../src/main/java/com/agentfoundry/common/concurrent/InMemoryKeyedSerialExecutor.java) 限制每个键的排队量，跨键仍可同时占用上游。把排队时间单独展示，按模型端点做有界准入和超时反馈。现有取消会设置令牌，排队任务需等到出队才处理取消。测试慢 Run 前方阻塞时能否及时确认取消、释放名额并且只产生一次终态。
 
 ### 五、减少知识库和飞书的重复工作
@@ -134,6 +134,6 @@
 
 ### 覆盖与限制
 
-按代码地图对 469 个受版本控制的源文件、测试、配置及构建与部署文件做模式扫描，含 257 个生产 Java 文件、105 个前端源文件、16 个 Mapper XML 和 6 个迁移。重点追踪登录与授权、管理列表、Playground、会话调度、模型网关、MCP、知识库、飞书和启动检查。测试、CI 和部署脚本用于核对覆盖范围与现有约束。未逐行人工验证全部分支，也未做生产流量压测、第三方依赖审计或真实厂商延迟排名。
+按代码地图对 469 个受版本控制的源文件、测试、配置及构建与部署文件做模式扫描，含 257 个生产 Java 文件、105 个前端源文件、16 个 Mapper XML 和 6 个迁移。重点追踪登录与授权、管理列表、Playground、会话调度、模型协议适配、MCP、知识库、飞书和启动检查。测试、CI 和部署脚本用于核对覆盖范围与现有约束。未逐行人工验证全部分支，也未做生产流量压测、第三方依赖审计或真实厂商延迟排名。
 
 当前前端 68 项测试和生产构建通过。后端常规套件 284 项中 280 项通过，4 项依赖专用数据库的用例跳过。另在临时容器运行完整 `KnowledgePostgresTest`，6 项全部通过，其中包含上述 4 项。现有 [CI](../../.github/workflows/ci.yml) 已有前后端及真实向量库检查。建议在其基础上增加可重复的负载、请求数量、字节和输出一致性断言，耗时趋势在固定环境单独记录。

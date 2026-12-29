@@ -1,15 +1,14 @@
 package com.agentfoundry.llm;
 
-import com.agentfoundry.common.concurrent.CancellationToken;
+import com.agentfoundry.runtime.api.CancellationToken;
 import com.agentfoundry.common.crypto.CryptoService;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
-import com.agentfoundry.gateway.EmbeddingClient;
-import com.agentfoundry.gateway.LlmClient;
-import com.agentfoundry.gateway.LlmClientRegistry;
-import com.agentfoundry.gateway.LlmProtocol;
-import com.agentfoundry.gateway.LlmResponse;
-import com.agentfoundry.knowledge.EmbeddingService;
+import com.agentfoundry.model.EmbeddingClient;
+import com.agentfoundry.model.LlmClient;
+import com.agentfoundry.model.LlmClientRegistry;
+import com.agentfoundry.model.LlmProtocol;
+import com.agentfoundry.runtime.api.LlmResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;

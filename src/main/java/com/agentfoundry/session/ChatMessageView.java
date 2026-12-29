@@ -1,6 +1,6 @@
 package com.agentfoundry.session;
 
-import com.agentfoundry.gateway.ToolCall;
+import com.agentfoundry.runtime.api.ToolCall;
 
 import java.time.LocalDateTime;
 import java.util.List;

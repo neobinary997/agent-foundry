@@ -1,8 +1,8 @@
 package com.agentfoundry.session;
 
-import com.agentfoundry.gateway.LlmMessage;
-import com.agentfoundry.gateway.ToolCall;
-import com.agentfoundry.runtime.RunTools;
+import com.agentfoundry.assembly.RunContextBuilder;
+import com.agentfoundry.runtime.api.LlmMessage;
+import com.agentfoundry.runtime.api.ToolCall;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -61,7 +61,7 @@ public class SessionContextLoader {
                 case "ASSISTANT" -> {
                     var storedCalls = parseToolCalls(msg.getToolCallsJson());
                     List<ToolCall> toolCalls = storedCalls.stream()
-                            .filter(call -> !RunTools.isKnowledgeSearch(call.name())).toList();
+                            .filter(call -> RunContextBuilder.replayable(call.name())).toList();
                     if (toolCalls.isEmpty()) {
                         if (storedCalls.isEmpty() || (msg.getContent() != null && !msg.getContent().isBlank())) {
                             result.add(LlmMessage.assistant(msg.getContent(), msg.getReasoningContent(), List.of()));
@@ -80,7 +80,7 @@ public class SessionContextLoader {
                         int j = i + 1;
                         while (j < recent.size() && "TOOL".equalsIgnoreCase(recent.get(j).getRole())) {
                             ChatMessageEntity toolMsg = recent.get(j);
-                            if (!RunTools.isKnowledgeSearch(toolMsg.getToolName())
+                            if (RunContextBuilder.replayable(toolMsg.getToolName())
                                     && toolMsg.getToolCallId() != null && expectedIds.contains(toolMsg.getToolCallId())) {
                                 matchedIds.add(toolMsg.getToolCallId());
                                 followingTools.add(LlmMessage.toolResult(

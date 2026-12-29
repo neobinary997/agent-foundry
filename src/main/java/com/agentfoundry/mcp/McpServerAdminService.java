@@ -3,7 +3,7 @@ package com.agentfoundry.mcp;
 import com.agentfoundry.common.crypto.CryptoService;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
-import com.agentfoundry.common.concurrent.CancellationToken;
+import com.agentfoundry.runtime.api.CancellationToken;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;

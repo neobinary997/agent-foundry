@@ -1,7 +1,8 @@
 package com.agentfoundry.channel;
 
-import com.agentfoundry.runtime.AgentEvent;
-import com.agentfoundry.runtime.RunFailureCode;
+import com.agentfoundry.session.RunStarted;
+
+import com.agentfoundry.runtime.api.AgentEvent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -21,7 +22,7 @@ class ChannelEventBridgeTest {
         var startedRunId = new AtomicLong();
         var bridge = new ChannelEventBridge(sink, startedRunId::set);
 
-        bridge.onEvent(new AgentEvent.RunStarted(42L, 7L));
+        bridge.onEvent(new RunStarted(42L, 7L));
         bridge.onEvent(new AgentEvent.StepStarted(1));
         bridge.onEvent(new AgentEvent.ReasoningDelta("private reasoning"));
         bridge.onEvent(new AgentEvent.ToolCallStarted("c1", "dbx_list_tables", "DBX Desktop / dbx_list_tables", "{\"secret\":1}"));
@@ -49,7 +50,7 @@ class ChannelEventBridgeTest {
             "KNOWLEDGE_ERROR, 处理失败，请稍后重试。",
             "INTERNAL_ERROR, 处理失败，请稍后重试。"
     })
-    void translatesFailureCodesToSafeChannelMessages(RunFailureCode code, String expectedMessage) {
+    void translatesFailureCodesToSafeChannelMessages(String code, String expectedMessage) {
         var sink = mock(StreamingReplySink.class);
         var bridge = new ChannelEventBridge(sink, null);
 

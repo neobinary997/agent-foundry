@@ -11,7 +11,7 @@
 
 ## 工具权限
 
-工具按服务绑定。模型须支持工具，服务须启用。当前没有人工审批，优先接入只读工具和可安全重复执行的操作。
+[装配层](../../src/main/java/com/agentfoundry/assembly/ToolAssembler.java)按本轮注册表生成可调用工具，向内核提供定义、执行目标、超时与只读标记。工具按服务绑定。模型须支持工具，服务须启用。当前没有人工审批，优先接入只读工具和可安全重复执行的操作。
 
 | [白名单](../../src/main/java/com/agentfoundry/mcp/ToolAllowlist.java) | 授权范围 |
 | --- | --- |

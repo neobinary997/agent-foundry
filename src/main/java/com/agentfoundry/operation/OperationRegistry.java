@@ -1,7 +1,7 @@
 package com.agentfoundry.operation;
 
 import com.agentfoundry.auth.CurrentUser;
-import com.agentfoundry.common.concurrent.CancellationToken;
+import com.agentfoundry.runtime.api.CancellationToken;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
 import jakarta.annotation.PreDestroy;

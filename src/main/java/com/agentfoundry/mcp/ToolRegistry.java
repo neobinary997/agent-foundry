@@ -1,6 +1,6 @@
 package com.agentfoundry.mcp;
 
-import com.agentfoundry.gateway.ToolDefinition;
+import com.agentfoundry.runtime.api.ToolDefinition;
 
 import java.util.HashSet;
 import java.util.LinkedHashMap;

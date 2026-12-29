@@ -145,11 +145,15 @@ public final class ToolResultTruncator {
     }
 
     private static String truncateHeadAndTail(String text, int limit) {
-        int headCut = Math.max(1, (int) (limit * 0.65));
+        // Include the omission notice in the budget so downstream caps never discard the tail.
+        String prefix = "\n\n...[工具返回内容过长已截断：原始长度 " + text.length() + " 字符，省略中间 ";
+        String suffix = " 字符，保留首尾内容]...\n\n";
+        int available = limit - prefix.length() - suffix.length() - Integer.toString(text.length()).length();
+        int headCut = Math.max(1, (int) (available * 0.65));
         if (headCut < text.length() && Character.isHighSurrogate(text.charAt(headCut - 1))) {
             headCut--;
         }
-        int tailChars = Math.max(1, limit - headCut);
+        int tailChars = Math.max(1, available - headCut);
         int tailStart = Math.max(headCut, text.length() - tailChars);
         if (tailStart < text.length() && Character.isLowSurrogate(text.charAt(tailStart))) {
             tailStart++;
@@ -158,10 +162,7 @@ public final class ToolResultTruncator {
             return truncateHeadOnly(text, limit);
         }
         int omitted = tailStart - headCut;
-        return text.substring(0, headCut)
-                + "\n\n...[工具返回内容过长已截断：原始长度 " + text.length()
-                + " 字符，省略中间 " + omitted + " 字符，保留首尾内容]...\n\n"
-                + text.substring(tailStart);
+        return text.substring(0, headCut) + prefix + omitted + suffix + text.substring(tailStart);
     }
 
     private static String truncateHeadOnly(String text, int limit) {

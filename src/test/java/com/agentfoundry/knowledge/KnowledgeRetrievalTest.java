@@ -1,24 +1,25 @@
 package com.agentfoundry.knowledge;
 
-import com.agentfoundry.common.concurrent.CancellationToken;
-import com.agentfoundry.knowledge.KnowledgeRetrievalMapper.Source;
 import com.agentfoundry.knowledge.KnowledgeRetrievalMapper.Reference;
+import com.agentfoundry.knowledge.KnowledgeRetrievalMapper.Source;
 import com.agentfoundry.knowledge.KnowledgeRetrievalMapper.Target;
+import com.agentfoundry.llm.EmbeddingService;
 import com.agentfoundry.llm.LlmModelDirectory;
 import com.agentfoundry.llm.ModelSummary;
+import com.agentfoundry.runtime.api.CancellationToken;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
