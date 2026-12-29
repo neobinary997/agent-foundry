@@ -58,12 +58,40 @@ class FeishuHttpApiTest {
             enqueue(server, "{\"code\":0,\"tenant_access_token\":\"test-token\",\"expire\":7200}");
             enqueue(server, "{\"code\":123,\"msg\":\"sensitive\"}");
             enqueue(server, "{\"code\":0}");
-            assertEquals("直接发送到会话", api(server).sendTextWithRoute("message", "chat", "hello"));
+            assertEquals("直接发送到会话", api(server).sendTextWithRoute("message", "chat", "hello", () -> true));
             server.takeRequest();
             server.takeRequest();
             var send = server.takeRequest();
             assertEquals("/open-apis/im/v1/messages?receive_id_type=chat_id", send.getPath());
             assertEquals("chat", json.readTree(send.getBody().readUtf8()).path("receive_id").asText());
+        }
+    }
+
+    @Test
+    void replacementDuringRejectedQuoteStopsDirectSendForBothFormats() throws Exception {
+        for (boolean card : new boolean[]{true, false}) {
+            try (var server = new MockWebServer()) {
+                var current = new java.util.concurrent.atomic.AtomicBoolean(true);
+                server.setDispatcher(new okhttp3.mockwebserver.Dispatcher() {
+                    @Override
+                    public MockResponse dispatch(okhttp3.mockwebserver.RecordedRequest request) {
+                        if (request.getPath().contains("tenant_access_token")) {
+                            return new MockResponse().setBody("{\"code\":0,\"tenant_access_token\":\"test-token\",\"expire\":7200}");
+                        }
+                        current.set(false);
+                        return new MockResponse().setBody("{\"code\":123}");
+                    }
+                });
+                server.start();
+                var api = api(server);
+                assertThrows(IllegalStateException.class, () -> {
+                    if (card) api.sendCardWithRoute("message", "chat", "card", current::get);
+                    else api.sendTextWithRoute("message", "chat", "hello", current::get);
+                });
+                assertEquals(2, server.getRequestCount());
+                server.takeRequest();
+                assertTrue(server.takeRequest().getPath().endsWith("/reply"));
+            }
         }
     }
 

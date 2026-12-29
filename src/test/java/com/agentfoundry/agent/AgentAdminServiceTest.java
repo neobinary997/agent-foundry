@@ -164,6 +164,40 @@ class AgentAdminServiceTest {
                 .isInstanceOf(BizException.class).hasMessageContaining("对话模型");
     }
 
+    @Test
+    void lowEffortIsOptInAndRequiresReasoningAndOpenAiProtocol() {
+        var request = new SaveAgentRequest("助手", null, "NATIVE", "{\"reasoningEffort\":\"low\"}", 5L, "请回答",
+                null, null, 10, 180, 8000, 20, true, null, null, 3, 0.5, 2000, null);
+        var existing = new AgentEntity();
+        existing.setId(1L);
+        when(agentMapper.findById(1L)).thenReturn(existing);
+        when(agentMapper.update(existing)).thenReturn(1);
+        var anthropic = new ModelSummary(5L, 1L, "p", "ANTHROPIC", true, "model", "model", "CHAT",
+                128000, 4096, null, null, true, true, true);
+        var supported = new ModelSummary(5L, 1L, "p", "OPENAI", true, "model", "model", "CHAT",
+                128000, 4096, null, null, true, true, true);
+        when(modelDirectory.findModelForUpdate(5L)).thenReturn(Optional.of(chatModel(5L, true)))
+                .thenReturn(Optional.of(anthropic)).thenReturn(Optional.of(supported));
+        for (int i = 0; i < 2; i++) {
+            assertThatThrownBy(() -> agentAdminService.update(1L, request))
+                    .isInstanceOf(BizException.class).hasMessageContaining("低推理强度");
+        }
+        var directory = new DefaultAgentDirectory(agentMapper, bindingMapper, new ObjectMapper());
+        assertThat(directory.findRuntimeSpec(1L).orElseThrow().lowReasoningEffort()).isFalse();
+        agentAdminService.update(1L, request);
+        assertThat(directory.findRuntimeSpec(1L).orElseThrow().lowReasoningEffort()).isTrue();
+    }
+
+    @Test
+    void runtimeConfigRejectsMalformedOrUnsupportedEffortWithoutEchoingContent() {
+        var mapper = new ObjectMapper();
+        assertThat(NativeRuntimeConfig.lowReasoningEffort(mapper, "{\"unrelated\":1}")).isFalse();
+        for (String config : List.of("private", "[]", "{\"reasoningEffort\":\"private\"}", "{\"reasoningEffort\":1}")) {
+            assertThatThrownBy(() -> NativeRuntimeConfig.lowReasoningEffort(mapper, config))
+                    .isInstanceOf(BizException.class).hasMessageNotContaining("private");
+        }
+    }
+
     private SaveAgentRequest agentWithKnowledge(List<Long> ids) {
         return agentWithKnowledge(ids, null);
     }

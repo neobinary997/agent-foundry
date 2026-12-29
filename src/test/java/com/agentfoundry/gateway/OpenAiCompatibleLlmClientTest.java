@@ -97,6 +97,7 @@ class OpenAiCompatibleLlmClientTest {
         assertThat(recorded.getHeader("X-Custom-Trace")).isEqualTo("trace-1");
 
         JsonNode sentBody = objectMapper.readTree(recorded.getBody().readUtf8());
+        assertThat(sentBody.has("reasoning_effort")).isFalse();
         assertThat(sentBody.path("stream").asBoolean()).isTrue();
         assertThat(sentBody.path("stream_options").path("include_usage").asBoolean()).isTrue();
         assertThat(sentBody.path("messages").get(0).path("role").asString()).isEqualTo("system");
@@ -297,7 +298,8 @@ class OpenAiCompatibleLlmClientTest {
                 null,
                 null,
                 15,
-                ToolChoice.NONE
+                ToolChoice.NONE,
+                true
         );
 
         LlmResponse response = client.streamChat(request, LlmStreamHandler.NOOP, CancellationToken.none());
@@ -305,6 +307,7 @@ class OpenAiCompatibleLlmClientTest {
         RecordedRequest recorded = server.takeRequest(2, TimeUnit.SECONDS);
         assertThat(recorded).isNotNull();
         JsonNode sentBody = objectMapper.readTree(recorded.getBody().readUtf8());
+        assertThat(sentBody.path("reasoning_effort").asString()).isEqualTo("low");
         assertThat(sentBody.path("tools")).hasSize(1);
         assertThat(sentBody.path("tool_choice").asString()).isEqualTo("none");
         assertThat(response.tokenUsage()).isEqualTo(new TokenUsage(500, 20, 420));

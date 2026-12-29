@@ -327,6 +327,35 @@ class ChannelInboxServiceTest {
     }
 
     @Test
+    void directMessageReleasesDraftBeforeLookupButNeverDispatchesAfterReplacement() throws Exception {
+        channel.setAgentId(3L);
+        channel.setAgentEnabled(true);
+        org.mockito.Mockito.doReturn(noticeRow("m1", "PENDING_AGENT")).when(inbox).insert(any());
+        when(inbox.queue(1L, 3L)).thenReturn(1);
+        var draft = mock(ChannelConnection.Draft.class);
+        var sink = mock(StreamingReplySink.class);
+        when(connection.prepareReply("m1", "chat")).thenReturn(draft);
+        when(draft.publish(any())).thenReturn(sink);
+        var lookup = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(connection.senderName("a")).thenAnswer(call -> {
+            lookup.countDown();
+            release.await(5, TimeUnit.SECONDS);
+            return "成员";
+        });
+        try {
+            service.receive(1, connection, new ChannelMessage("m1", "chat", "a", ChannelChatType.DM, "hello"));
+            assertTrue(lookup.await(2, TimeUnit.SECONDS));
+            verify(draft).publish(any());
+            when(connections.current(1L, connection)).thenReturn(false);
+        } finally {
+            release.countDown();
+        }
+        verify(sink, timeout(2000)).close();
+        verifyNoInteractions(dispatcher);
+    }
+
+    @Test
     void replacementDuringSenderLookupDoesNotDispatchToOldConnection() throws Exception {
         channel.setAgentId(3L);
         channel.setAgentEnabled(true);

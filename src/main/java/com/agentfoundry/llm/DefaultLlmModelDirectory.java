@@ -154,7 +154,8 @@ class DefaultLlmModelDirectory implements LlmModelDirectory {
                 model.getContextWindow(),
                 model.getMaxOutputTokens(),
                 timeout,
-                Boolean.TRUE.equals(model.getSupportTools())
+                Boolean.TRUE.equals(model.getSupportTools()),
+                Boolean.TRUE.equals(model.getSupportReasoning())
         );
     }
 

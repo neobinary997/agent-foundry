@@ -89,7 +89,7 @@ class SessionDispatcherTest {
                 throw new BizException(ErrorCode.CONFIGURATION_ERROR, "知识库工具检索需要支持工具调用的对话模型");
             }
             return new ResolvedChatModel(2L, 3L, LlmProtocol.OPENAI, "https://example.invalid", "sk", Map.of(),
-                    "gpt", 65536, null, 30, modelSupportsTools.get());
+                    "gpt", 65536, null, 30, modelSupportsTools.get(), true);
         });
         session.setId(4L);
         session.setSessionKey("PLAYGROUND:1:sample");
@@ -109,7 +109,7 @@ class SessionDispatcherTest {
 
     private static AgentRuntimeSpec spec(long id, String prompt, List<Long> kbIds, String kbMode, int topK) {
         return new AgentRuntimeSpec(id, "Agent-" + id, "NATIVE", 2L, prompt, null, null,
-                10, 180, 8000, 20, true, kbIds, kbMode, topK, 0.3, 6000, List.of());
+                10, 180, 8000, 20, true, kbIds, kbMode, topK, 0.3, 6000, List.of(), false);
     }
 
     @AfterEach
@@ -273,7 +273,13 @@ class SessionDispatcherTest {
         var outcome = handle.completion().toCompletableFuture().get(3, TimeUnit.SECONDS);
         assertThat(outcome.succeeded()).isFalse();
         assertThat(outcome.errorMessage()).doesNotContain("internal detail");
-        assertThat(events).containsExactly(new AgentEvent.RunStarted(5L, 4L),
+        assertThat(events).hasSize(2);
+        assertThat(events.getFirst()).isInstanceOfSatisfying(AgentEvent.RunStarted.class, started -> {
+            assertThat(started.runId()).isEqualTo(5L);
+            assertThat(started.sessionId()).isEqualTo(4L);
+            assertThat(started.queueMs()).isNotNegative();
+        });
+        assertThat(events.getLast()).isEqualTo(
                 new AgentEvent.RunFailed(5L, RunFailureCode.INTERNAL_ERROR, outcome.errorMessage()));
         verify(runs).updateFinished(eq(5L), eq("FAILED"), eq(0), eq(0), eq(0), eq(0),
                 eq(outcome.errorMessage()), any(), anyLong());

@@ -88,7 +88,8 @@ class DefaultAgentDirectory implements AgentDirectory {
                 entity.getKnowledgeTopK(),
                 entity.getKnowledgeMinScore(),
                 entity.getKnowledgeMaxChars(),
-                bindings
+                bindings,
+                NativeRuntimeConfig.lowReasoningEffort(objectMapper, entity.getRuntimeConfigJson())
         ));
     }
 

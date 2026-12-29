@@ -1,11 +1,13 @@
 package com.agentfoundry.channel;
 
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 public interface ChannelConnection extends AutoCloseable {
     void start(Consumer<ChannelMessage> inbound, Consumer<String> status) throws Exception;
     interface Draft extends AutoCloseable {
-        StreamingReplySink publish();
+        /** Recheck ownership on the sending thread, including before any fallback. */
+        StreamingReplySink publish(BooleanSupplier current);
 
         @Override
         void close();

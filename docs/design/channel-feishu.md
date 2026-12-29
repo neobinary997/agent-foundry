@@ -19,8 +19,14 @@
 - SDK 回调只做[解析过滤](../../src/main/java/com/agentfoundry/channel/feishu/FeishuMessageMapper.java)和异步投递，返回后即可 ACK。同一连接的待处理消息达到上限时，回调等待空位，状态变更不占消息名额。持续过载可能推迟 ACK，使用外部消息 ID 去重。**ACK 不保证落库**，此时若进程退出，尚未写入收件箱的消息可能丢失。
 - [收件箱](../../src/main/java/com/agentfoundry/channel/ChannelInboxService.java)按渠道和外部消息 ID 去重，插入成功时直接返回记录，[补跑](../business-rules.md#积压与补跑)时按 ID 分批读取，条件更新避免重复认领。换绑时核对[历史归属](../business-rules.md#飞书换绑后的历史会话)。
 - 用户私聊或群聊 @ 当前机器人时，非文本消息去重后记为 `IGNORED`，正常模式下排队发送仅支持文本的提示。无法解析的文本或移除机器人 @ 后为空的文本直接丢弃，不进收件箱。
-- 通知、正式回复和 Agent 运行使用各自独立的 [KeyedSerialExecutor](../../src/main/java/com/agentfoundry/common/concurrent/KeyedSerialExecutor.java) 实例，渠道队列与会话执行队列物理隔离，避免回复任务占用执行队列并等待自身。过期提示应跳过。回复任务可并行创建私有卡片和查询姓名。发送前再次核对连接，换代时只关闭已创建的卡片，不发送消息或降级文本。
+- 通知、正式回复和 Agent 运行使用各自独立的 [KeyedSerialExecutor](../../src/main/java/com/agentfoundry/common/concurrent/KeyedSerialExecutor.java) 实例，渠道队列与会话执行队列物理隔离，避免回复任务占用执行队列并等待自身。过期提示应跳过。私聊可在姓名查询期间并行发出占位卡，群聊仍等发言人解析完成再发卡。模型投递前、卡片发布与更新前、引用被拒后转直发或降级文本前均复核连接归属。换代后只对已创建的卡片关流。
 - 渠道层通过 [MessageDispatcher](../../src/main/java/com/agentfoundry/session/MessageDispatcher.java) 投递 `InboundMessage.ChannelInbound`，不拼装执行会话键，也不依赖 `session` 内部调度实现；管理端收件箱查询由 [ChannelAdminService](../../src/main/java/com/agentfoundry/channel/ChannelAdminService.java) 负责。
+
+## 占位卡与更新
+
+- [连接级预创建](../../src/main/java/com/agentfoundry/channel/feishu/FeishuCardReserve.java)默认开启。连接就绪及成功发卡后，后台最多保留一张未发送、无会话信息的通用占位卡。每张只由一个回复认领，创建中可等待同一请求。空缺或预建失败走普通建卡。未认领的卡片在过期、断连或停机时尝试关流，过期后不会空闲循环补建。
+- 预创建把一次建卡请求移出消息路径，可能多出一张未使用卡片的创建和关流成本。设置 `--channel.feishu.precreate-card=false` 可关闭，只接收模式始终禁用。预创建不绕过去重、排队或连接检查。
+- [流式回复](../../src/main/java/com/agentfoundry/channel/feishu/FeishuStreamingCardSink.java)保留 400 ms 节流。若最终正文与上次成功更新的正文相同且没有待展示的工具进度，直接关流。DEBUG 日志区分预建命中、草稿就绪、发送接口耗时和关流耗时，含义见[实测报告](../iterations/latency-results.md)。
 
 ## 发送失败与排查
 

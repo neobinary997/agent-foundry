@@ -29,7 +29,7 @@ flowchart LR
 
 | 模块 | 职责与边界 |
 | --- | --- |
-| [飞书渠道](design/channel-feishu.md#连接与入站) | 管理渠道配置、连接生命周期与收件箱去重，经 [ChannelEventBridge](../src/main/java/com/agentfoundry/channel/ChannelEventBridge.java) 将执行事件脱敏后转发给 [StreamingReplySink](../src/main/java/com/agentfoundry/channel/StreamingReplySink.java) 更新飞书卡片。`channel.feishu` 仅依赖 `channel` 核心契约。 |
+| [飞书渠道](design/channel-feishu.md#连接与入站) | 管理渠道配置、连接生命周期与收件箱去重，经 [ChannelEventBridge](../src/main/java/com/agentfoundry/channel/ChannelEventBridge.java) 将执行事件脱敏后转发给 [StreamingReplySink](../src/main/java/com/agentfoundry/channel/StreamingReplySink.java) 更新飞书卡片。[ChannelConnection](../src/main/java/com/agentfoundry/channel/ChannelConnection.java) 在草稿发布时传递连接归属检查，`channel.feishu` 仅依赖 `channel` 核心契约。 |
 | [Playground](business-rules.md#playground-归属) | 无直接持久化依赖。按登录用户校验会话归属，通过 [PlaygroundSessionStore](../src/main/java/com/agentfoundry/session/PlaygroundSessionStore.java)、[MessageDispatcher](../src/main/java/com/agentfoundry/session/MessageDispatcher.java) 和 [PlaygroundRunCanceller](../src/main/java/com/agentfoundry/session/PlaygroundRunCanceller.java) 管理会话与流式对话。 |
 | [会话调度](design/agent-runtime.md#会话与上下文) | 拥有会话、消息与运行记录表，提供管理端运行记录查询，负责会话键归属、同会话串行执行与历史加载；出队时经 `agent`/`llm` 目录与 `mcp` 工具路由器装配只读运行规约与本轮可用工具，再交给执行器。 |
 | [Agent 执行器](design/agent-runtime.md#步数与超时) | 纯执行内核，不访问数据库、不接触加密服务。基于传入的运行规约与记录回调控制推理、[知识库检索](design/knowledge-base.md#agent-检索模式)和远程 MCP 工具调用。 |

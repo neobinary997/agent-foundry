@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -14,7 +16,7 @@ class FeishuStreamingCardSinkTest {
     @Test
     void abandonedDraftClosesWithoutSendingOrFallingBack() {
         var api = new RecordingApi();
-        FeishuStreamingCardSink.prepare(api, "message", "chat").close();
+        FeishuStreamingCardSink.prepare(api, "message", "chat", null).close();
         assertEquals(List.of("create", "close"), api.calls);
         var unavailable = new RecordingApi() {
             @Override
@@ -22,20 +24,97 @@ class FeishuStreamingCardSinkTest {
                 throw new IllegalStateException("unavailable");
             }
         };
-        FeishuStreamingCardSink.prepare(unavailable, "message", "chat").close();
+        FeishuStreamingCardSink.prepare(unavailable, "message", "chat", null).close();
         assertTrue(unavailable.calls.isEmpty());
+    }
+
+    @Test
+    void replacedConnectionClosesDraftWithoutCardOrTextSend() {
+        var api = new RecordingApi();
+        try (var draft = FeishuStreamingCardSink.prepare(api, "message", "chat", null)) {
+            var sink = draft.publish(() -> false);
+            sink.onCompleted("done");
+            assertThrows(IllegalStateException.class, sink::close);
+        }
+        assertEquals(List.of("create", "close"), api.calls);
+    }
+
+    @Test
+    void replacementAfterSendingOnlyClosesTheCard() {
+        var current = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var api = new RecordingApi() {
+            @Override
+            public void sendCard(String messageId, String chatId, String cardId) {
+                super.sendCard(messageId, chatId, cardId);
+                current.set(false);
+            }
+        };
+        try (var draft = FeishuStreamingCardSink.prepare(api, "message", "chat", null)) {
+            var sink = draft.publish(current::get);
+            sink.onCompleted("done");
+            assertThrows(IllegalStateException.class, sink::close);
+            assertTrue(sink.deliverySummary().contains("停止更新"));
+        }
+        assertEquals(List.of("create", "send", "close"), api.calls);
+    }
+
+    @Test
+    void replacementAfterCardRejectionSuppressesTextFallback() {
+        var current = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var api = new RecordingApi() {
+            @Override
+            public void sendCard(String messageId, String chatId, String cardId) {
+                current.set(false);
+                throw new IllegalStateException("rejected");
+            }
+        };
+        try (var draft = FeishuStreamingCardSink.prepare(api, "message", "chat", null)) {
+            var sink = draft.publish(current::get);
+            sink.onCompleted("done");
+            assertThrows(IllegalStateException.class, sink::close);
+        }
+        assertEquals(List.of("create", "close"), api.calls);
     }
 
     @Test
     void draftIsPublishedOnlyOnceAndClosedByTheSink() {
         var api = new RecordingApi();
-        try (var draft = FeishuStreamingCardSink.prepare(api, "message", "chat")) {
-            var sink = draft.publish();
-            assertThrows(IllegalStateException.class, draft::publish);
+        try (var draft = FeishuStreamingCardSink.prepare(api, "message", "chat", null)) {
+            var sink = draft.publish(() -> true);
+            assertThrows(IllegalStateException.class, () -> draft.publish(() -> true));
             sink.onCompleted("done");
             sink.close();
         }
         assertEquals(List.of("create", "send", "update:done", "close"), api.calls);
+    }
+
+    @Test
+    void skipsRepeatedTerminalUpdateAfterSuccessfulBodyUpdate() throws Exception {
+        var api = new ObservedUpdateApi();
+        var sink = new FeishuStreamingCardSink(api, "message", "chat");
+        sink.onTextDelta("done");
+        try {
+            assertTrue(api.updated.await(5, TimeUnit.SECONDS));
+            sink.onCompleted("done");
+        } finally {
+            sink.close();
+        }
+        assertEquals(List.of("create", "send", "update:done", "close"), api.calls);
+        assertTrue(sink.deliverySummary().contains("更新 1 次"));
+    }
+
+    @Test
+    void deliversChangedTerminalBodyAfterPartialUpdate() throws Exception {
+        var api = new ObservedUpdateApi();
+        var sink = new FeishuStreamingCardSink(api, "message", "chat");
+        sink.onTextDelta("partial");
+        try {
+            assertTrue(api.updated.await(5, TimeUnit.SECONDS));
+            sink.onCompleted("complete");
+        } finally {
+            sink.close();
+        }
+        assertEquals(List.of("create", "send", "update:partial", "update:complete", "close"), api.calls);
     }
 
     @Test
@@ -193,6 +272,16 @@ class FeishuStreamingCardSinkTest {
         sink.close();
         assertTrue(sink.deliverySummary().contains("关流失败"));
         assertTrue(sink.deliverySummary().contains("456"));
+    }
+
+    private static final class ObservedUpdateApi extends RecordingApi {
+        final CountDownLatch updated = new CountDownLatch(1);
+
+        @Override
+        public void updateCard(String cardId, String text, int sequence) {
+            super.updateCard(cardId, text, sequence);
+            updated.countDown();
+        }
     }
 
     private static class RecordingApi implements FeishuCardApi {

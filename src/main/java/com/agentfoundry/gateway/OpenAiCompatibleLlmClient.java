@@ -139,6 +139,9 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         ObjectNode root = objectMapper.createObjectNode();
         root.put("model", request.modelCode());
         root.put("stream", true);
+        if (request.lowReasoningEffort()) {
+            root.put("reasoning_effort", "low");
+        }
         ObjectNode streamOptions = root.putObject("stream_options");
         streamOptions.put("include_usage", true);
 

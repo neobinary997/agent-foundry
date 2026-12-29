@@ -15,7 +15,8 @@ public record LlmRequest(
         BigDecimal temperature,
         Integer maxTokens,
         int timeoutSeconds,
-        ToolChoice toolChoice
+        ToolChoice toolChoice,
+        boolean lowReasoningEffort
 ) {
     public LlmRequest(
             String baseUrl,
@@ -29,7 +30,7 @@ public record LlmRequest(
             Integer maxTokens,
             int timeoutSeconds
     ) {
-        this(baseUrl, apiKey, extraHeaders, modelCode, systemPrompt, messages, tools, temperature, maxTokens, timeoutSeconds, ToolChoice.AUTO);
+        this(baseUrl, apiKey, extraHeaders, modelCode, systemPrompt, messages, tools, temperature, maxTokens, timeoutSeconds, ToolChoice.AUTO, false);
     }
 
     public LlmRequest {

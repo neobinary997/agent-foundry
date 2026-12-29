@@ -27,6 +27,8 @@
 
 [网关](../../src/main/java/com/agentfoundry/gateway/)负责协议转换、错误脱敏和取消，不自行重放请求。模型配置、凭据与维度由调用方校验。SSE 分片、工具参数拼接和批量向量顺序见[协议测试](../../src/test/java/com/agentfoundry/gateway/)。
 
+- 在 [Agent 编辑页](../../frontend/src/pages/AgentsPage.tsx)按 Agent 选择「低推理强度」。默认沿用供应商策略，只有标记支持推理的 OpenAI 兼容模型可选。切换模型后需重新选择。保存沿用 [运行时配置](../../src/main/java/com/agentfoundry/agent/NativeRuntimeConfig.java)，Playground 和渠道共用，作用于该 Agent 的所有推理步骤。低强度可能损失复杂任务质量，启用前应验证模型和工作负载。百炼 GLM-5.4 支持 [`reasoning_effort=low`](https://help.aliyun.com/zh/model-studio/glm)，仍可产生思考片段。
+- 仅在无流式输出、未取消且服务端以 400 或 422 明确拒绝 `reasoning_effort` 时，执行器可在剩余重试和时间预算内移除参数，同一 Run 后续步骤沿用供应商默认值。思考与正文首个非空白片段分别记 DEBUG 耗时，从本步骤请求准入前起算，包含等待与重试。用户侧测量另见[实测报告](../iterations/latency-results.md)。
 - [厂商地址](../../src/main/java/com/agentfoundry/gateway/LlmUrlUtils.java)使用非 `/v1` 版本前缀时应填写完整接口路径。地址会在管理端显示，凭据填入 API Key 或额外请求头。
 - SSE 流关闭时若既无结束标记（OpenAI `[DONE]` / Anthropic `message_stop`）也无 `finish_reason`/`stop_reason`，判定为流式提前中断：首字节前按可重试异常处理，已流式输出后以 `LLM_ERROR` 结束。模型因 `length`/`max_tokens` 截断时，最终正文附带截断提示，工具调用参数截断则直接失败而不执行。
 - 网关支持显式 `tool_choice` 约束（OpenAI `"none"` / Anthropic `{"type":"none"}`）与 Prompt Cache 遥测：OpenAI/DashScope 兼容响应解析 `cached_tokens` / `prompt_cache_hit_tokens`，Anthropic 请求自动在系统提示、工具列表与末尾消息注入 `ephemeral` 缓存断点并解析 `cache_read_input_tokens`。

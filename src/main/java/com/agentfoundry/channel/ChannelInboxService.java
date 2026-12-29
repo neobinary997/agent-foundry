@@ -21,6 +21,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.function.BooleanSupplier;
 
 @Service
 public class ChannelInboxService {
@@ -243,14 +244,16 @@ public class ChannelInboxService {
         }
         StreamingReplySink sink = null;
         String failure = null;
-        // Create a private draft while resolving the name. Send only after rechecking the connection.
+        // A DM placeholder needs no display name. The adapter rechecks ownership just before sending.
+        BooleanSupplier current = () -> connections.current(row.channelId(), connection);
         try (var draft = connection.prepareReply(row.externalMessageId(), row.externalChatId())) {
+            ChatType chatType = toSessionChatType(ChannelChatType.valueOf(row.chatType()));
+            if (draft != null && chatType == ChatType.DM) sink = draft.publish(current);
             String senderName = resolveName(row, connection);
-            if (!connections.current(row.channelId(), connection)) {
+            if (!current.getAsBoolean()) {
                 failure = "渠道连接已更换，未投递";
                 return;
             }
-            ChatType chatType = toSessionChatType(ChannelChatType.valueOf(row.chatType()));
             InboundMessage message = new InboundMessage.ChannelInbound(
                     row.channelId(),
                     agentId,
@@ -261,7 +264,9 @@ public class ChannelInboxService {
                     row.content(),
                     row.id()
             );
-            sink = draft == null ? connection.reply(row.externalMessageId(), row.externalChatId()) : draft.publish();
+            if (sink == null) {
+                sink = draft == null ? connection.reply(row.externalMessageId(), row.externalChatId()) : draft.publish(current);
+            }
             ChannelEventBridge bridge = new ChannelEventBridge(sink, runId -> inbox.processing(row.id(), runId));
             DispatchHandle handle = dispatcher.dispatch(message, bridge);
             try {

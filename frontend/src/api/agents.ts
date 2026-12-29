@@ -58,6 +58,7 @@ export type SaveAgentPayload = KnowledgeSettings & {
   name: string
   description: string | null
   runtimeType: string
+  runtimeConfigJson: string | null
   modelId: number
   systemPrompt: string
   temperature: number | null

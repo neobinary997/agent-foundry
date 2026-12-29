@@ -18,14 +18,16 @@ final class FeishuChannelConnection implements ChannelConnection {
     private final ChannelCredentials credentials;
     private final FeishuHttpApi api;
     private final FeishuMessageMapper mapper;
+    private final FeishuCardReserve reserve;
     private Client client;
     private boolean started;
     private volatile boolean closed;
 
-    FeishuChannelConnection(ChannelCredentials credentials, FeishuHttpApi api, ObjectMapper json) {
+    FeishuChannelConnection(ChannelCredentials credentials, FeishuHttpApi api, ObjectMapper json, boolean precreate) {
         this.credentials = credentials;
         this.api = api;
         this.mapper = new FeishuMessageMapper(json);
+        this.reserve = precreate ? new FeishuCardReserve(api) : null;
     }
 
     @Override
@@ -70,7 +72,7 @@ final class FeishuChannelConnection implements ChannelConnection {
                     dispose(ws);
                     throw new IllegalStateException("飞书连接已关闭");
                 }
-                status.accept("CONNECTED");
+                report(status, "CONNECTED");
             }
         } catch (Exception ex) {
             close();
@@ -84,17 +86,21 @@ final class FeishuChannelConnection implements ChannelConnection {
     private synchronized void report(Consumer<String> status, String value) {
         if (!closed) {
             status.accept(value);
+            if (reserve != null) {
+                if ("CONNECTED".equals(value)) reserve.connected();
+                else reserve.disconnected();
+            }
         }
     }
 
     @Override
     public Draft prepareReply(String messageId, String chatId) {
-        return FeishuStreamingCardSink.prepare(api, messageId, chatId);
+        return FeishuStreamingCardSink.prepare(api, messageId, chatId, reserve);
     }
 
     @Override
     public StreamingReplySink reply(String messageId, String chatId) {
-        return new FeishuStreamingCardSink(api, messageId, chatId);
+        return new FeishuStreamingCardSink(api, messageId, chatId, reserve);
     }
 
     @Override
@@ -108,11 +114,18 @@ final class FeishuChannelConnection implements ChannelConnection {
     }
 
     @Override
-    public synchronized void close() {
-        closed = true;
-        if (client != null) {
-            dispose(client);
+    public void close() {
+        Client ws;
+        synchronized (this) {
+            closed = true;
+            if (reserve != null) reserve.disconnected();
+            ws = client;
             client = null;
+        }
+        try {
+            if (ws != null) dispose(ws);
+        } finally {
+            if (reserve != null) reserve.close();
         }
     }
 

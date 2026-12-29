@@ -260,6 +260,42 @@ class NativeAgentExecutorTest {
     }
 
     @Test
+    void explicitEffortRejectionFallsBackOnceAndStaysOffForFollowingSteps() {
+        var calls = new java.util.ArrayList<Boolean>();
+        var client = new StubOpenAiClient((req, handler, token) -> {
+            calls.add(req.lowReasoningEffort());
+            if (calls.size() == 1) throw new LlmApiException(422, false, "unsupported reasoning_effort");
+            if (calls.size() == 2) return new LlmResponse("", "", List.of(new ToolCall("tc", "mcp_1__get_order", "{}")),
+                    "tool_calls", TokenUsage.ZERO);
+            return new LlmResponse("ok", "", List.of(), "stop", TokenUsage.ZERO);
+        });
+        executor = new NativeAgentExecutor(new LlmClientRegistry(List.of(client)), mcpToolRouter,
+                new ObjectMapper(), knowledgeContext());
+        when(mcpToolRouter.execute(any(), any(), anyInt(), any()))
+                .thenReturn(new ToolExecutionResult(false, "ok", 5L, "erp / get_order"));
+        var result = executor.execute(buildContext(3, 30, List.of(), "AUTO", true, true),
+                AgentEventListener.NOOP, CancellationToken.none());
+        assertThat(result.status()).isEqualTo(AgentRunStatus.COMPLETED);
+        assertThat(calls).containsExactly(true, false, false);
+    }
+
+    @Test
+    void effortRejectionNeverReplaysAfterAReasoningDelta() {
+        var calls = new AtomicInteger();
+        var client = new StubOpenAiClient((req, handler, token) -> {
+            calls.incrementAndGet();
+            handler.onReasoningDelta("partial");
+            throw new LlmApiException(400, false, "invalid reasoning_effort");
+        });
+        executor = new NativeAgentExecutor(new LlmClientRegistry(List.of(client)), mcpToolRouter,
+                new ObjectMapper(), knowledgeContext());
+        var result = executor.execute(buildContext(1, 30, List.of(), "AUTO", true, true),
+                AgentEventListener.NOOP, CancellationToken.none());
+        assertThat(result.status()).isEqualTo(AgentRunStatus.FAILED);
+        assertThat(calls.get()).isEqualTo(1);
+    }
+
+    @Test
     void finalStepFallsBackToOmittingToolsWhenProviderRejectsToolChoiceNone() {
         AtomicInteger callIndex = new AtomicInteger();
         LlmClient client = new StubOpenAiClient((req, handler, token) -> {
@@ -813,6 +849,11 @@ class NativeAgentExecutorTest {
     }
 
     private AgentExecutionContext buildContext(int maxSteps, int timeoutSeconds, List<Long> kbIds, String kbMode, boolean withMcp) {
+        return buildContext(maxSteps, timeoutSeconds, kbIds, kbMode, withMcp, false);
+    }
+
+    private AgentExecutionContext buildContext(int maxSteps, int timeoutSeconds, List<Long> kbIds, String kbMode,
+                                               boolean withMcp, boolean lowEffort) {
         AgentRunSpec agent = new AgentRunSpec(
                 5L,
                 "You are helpful.",
@@ -825,7 +866,8 @@ class NativeAgentExecutorTest {
                 kbMode,
                 5,
                 0.3,
-                6000
+                6000,
+                lowEffort
         );
 
         ToolRegistry registry = ToolRegistry.empty();

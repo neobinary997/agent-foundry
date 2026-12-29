@@ -15,7 +15,8 @@ public record AgentRunSpec(
         String knowledgeMode,
         int knowledgeTopK,
         double knowledgeMinScore,
-        int knowledgeMaxChars
+        int knowledgeMaxChars,
+        boolean lowReasoningEffort
 ) {
     public AgentRunSpec {
         knowledgeBaseIds = knowledgeBaseIds == null ? List.of() : List.copyOf(knowledgeBaseIds);

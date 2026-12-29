@@ -27,7 +27,7 @@ class KnowledgeSearchToolTest {
 
     private static AgentRunSpec spec(int maxChars) {
         return new AgentRunSpec(11L, "sys", null, null, 10, 180, 8000,
-                List.of(42L), "TOOL", 2, 0.7, maxChars);
+                List.of(42L), "TOOL", 2, 0.7, maxChars, false);
     }
 
     @ParameterizedTest

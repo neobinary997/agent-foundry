@@ -158,7 +158,7 @@ public class AgentAdminService {
         String runtimeType = validateRuntimeType(req.runtimeType());
         AgentEntity entity = new AgentEntity();
         configureKnowledge(entity, req);
-        validateModelBinding(runtimeType, req.modelId(), entity.usesKnowledgeTool());
+        validateModelBinding(runtimeType, req.modelId(), entity.usesKnowledgeTool(), req.runtimeConfigJson());
         int maxSteps = validateMaxSteps(req.maxSteps());
         validateMcpBindings(req.mcpBindings());
 
@@ -195,7 +195,7 @@ public class AgentAdminService {
 
         String runtimeType = validateRuntimeType(req.runtimeType());
         configureKnowledge(existing, req);
-        validateModelBinding(runtimeType, req.modelId(), existing.usesKnowledgeTool());
+        validateModelBinding(runtimeType, req.modelId(), existing.usesKnowledgeTool(), req.runtimeConfigJson());
         int maxSteps = req.maxSteps() != null ? validateMaxSteps(req.maxSteps()) : existing.getMaxSteps();
         if (req.mcpBindings() != null) {
             validateMcpBindings(req.mcpBindings());
@@ -390,7 +390,7 @@ public class AgentAdminService {
         return normalized;
     }
 
-    private void validateModelBinding(String runtimeType, Long modelId, boolean requiresKnowledgeTool) {
+    private void validateModelBinding(String runtimeType, Long modelId, boolean requiresKnowledgeTool, String config) {
         if (RUNTIME_NATIVE.equals(runtimeType)) {
             if (modelId == null) {
                 throw new BizException(ErrorCode.BAD_REQUEST, "NATIVE 模式必须绑定一个具体模型");
@@ -401,6 +401,10 @@ public class AgentAdminService {
             }
             if (!model.isChat()) {
                 throw new BizException(ErrorCode.BAD_REQUEST, "Agent 只能绑定对话模型");
+            }
+            if (NativeRuntimeConfig.lowReasoningEffort(objectMapper, config)
+                    && (!"OPENAI".equals(model.providerProtocol()) || !model.supportReasoning())) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "低推理强度需要支持推理的 OpenAI 兼容模型");
             }
             if (requiresKnowledgeTool && !model.supportTools()) {
                 throw new BizException(ErrorCode.BAD_REQUEST, "知识库工具检索需要支持工具调用的对话模型");

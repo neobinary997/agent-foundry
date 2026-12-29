@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BooleanSupplier;
 
 public final class FeishuHttpApi implements FeishuCardApi {
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
@@ -60,12 +61,13 @@ public final class FeishuHttpApi implements FeishuCardApi {
 
     @Override
     public void sendCard(String messageId, String chatId, String cardId) {
-        sendCardWithRoute(messageId, chatId, cardId);
+        sendCardWithRoute(messageId, chatId, cardId, () -> true);
     }
 
     @Override
-    public String sendCardWithRoute(String messageId, String chatId, String cardId) {
-        return send(messageId, chatId, "interactive", encode(Map.of("type", "card", "data", Map.of("card_id", cardId))));
+    public String sendCardWithRoute(String messageId, String chatId, String cardId, BooleanSupplier current) {
+        return send(messageId, chatId, "interactive",
+                encode(Map.of("type", "card", "data", Map.of("card_id", cardId))), current);
     }
 
     @Override
@@ -83,18 +85,18 @@ public final class FeishuHttpApi implements FeishuCardApi {
 
     @Override
     public void sendText(String messageId, String chatId, String text) {
-        sendTextWithRoute(messageId, chatId, text);
+        sendTextWithRoute(messageId, chatId, text, () -> true);
     }
 
     @Override
-    public String sendTextWithRoute(String messageId, String chatId, String text) {
-        return send(messageId, chatId, "text", encode(Map.of("text", text)));
+    public String sendTextWithRoute(String messageId, String chatId, String text, BooleanSupplier current) {
+        return send(messageId, chatId, "text", encode(Map.of("text", text)), current);
     }
 
-    private String send(String messageId, String chatId, String type, String content) {
+    private String send(String messageId, String chatId, String type, String content, BooleanSupplier current) {
         if (messageId != null && !messageId.isBlank()) {
             try {
-                call("POST", path("im", "v1", "messages", messageId, "reply"),
+                sendMessage(current, path("im", "v1", "messages", messageId, "reply"),
                         Map.of("msg_type", type, "content", content));
                 return "引用回复";
             } catch (FeishuApiException ex) {
@@ -106,8 +108,15 @@ public final class FeishuHttpApi implements FeishuCardApi {
         }
         HttpUrl url = path("im", "v1", "messages").newBuilder()
                 .addQueryParameter("receive_id_type", "chat_id").build();
-        call("POST", url, Map.of("receive_id", chatId, "msg_type", type, "content", content));
+        sendMessage(current, url, Map.of("receive_id", chatId, "msg_type", type, "content", content));
         return "直接发送到会话";
+    }
+
+    private void sendMessage(BooleanSupplier current, HttpUrl destination, Object body) {
+        String bearer = accessToken();
+        // Token refresh and a rejected quote can both outlive the connection that accepted the message.
+        if (!current.getAsBoolean()) throw new IllegalStateException("渠道连接已更换");
+        request("POST", destination, body, bearer);
     }
 
     public String botOpenId() {

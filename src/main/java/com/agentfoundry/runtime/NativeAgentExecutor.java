@@ -5,6 +5,7 @@ import com.agentfoundry.gateway.LlmApiException;
 import com.agentfoundry.gateway.LlmClient;
 import com.agentfoundry.gateway.LlmClientRegistry;
 import com.agentfoundry.gateway.LlmMessage;
+import com.agentfoundry.gateway.LlmProtocol;
 import com.agentfoundry.gateway.LlmRequest;
 import com.agentfoundry.gateway.LlmResponse;
 import com.agentfoundry.gateway.LlmStreamHandler;
@@ -120,6 +121,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
 
         try {
             LlmClient llmClient = llmClientRegistry.getClient(model.protocol());
+            var lowEffort = new AtomicBoolean(agent.lowReasoningEffort() && model.protocol() == LlmProtocol.OPENAI);
             Integer effectiveMaxTokens = agent.maxTokens() != null ? agent.maxTokens() : model.maxOutputTokens();
             int providerTimeout = model.timeoutSeconds() > 0 ? model.timeoutSeconds() : 120;
             boolean allowTools = model.supportTools();
@@ -214,7 +216,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                 LlmResponse response;
                 try {
                     response = invokeLlmWithRetry(
-                            context.runId(), model.baseUrl(), llmClient,
+                            context.runId(), model.baseUrl(), llmClient, lowEffort,
                             timeoutSec -> new LlmRequest(
                                     model.baseUrl(),
                                     model.apiKey(),
@@ -226,7 +228,8 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                                     agent.temperature(),
                                     effectiveMaxTokens,
                                     timeoutSec,
-                                    stepToolChoice
+                                    stepToolChoice,
+                                    lowEffort.get()
                             ),
                             deadlineNanos,
                             providerTimeout,
@@ -235,7 +238,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                             token
                     );
                 } catch (LlmApiException ex) {
-                    if (stepToolChoice == ToolChoice.NONE
+                    if (stepToolChoice == ToolChoice.NONE && !effortRejected(ex)
                             && !token.isCancelled()
                             && (ex.statusCode() == 400 || ex.statusCode() == 422)) {
                         log.info("Provider rejected tool_choice=none on final step (status={}), falling back to omitting tools: runId={}",
@@ -246,7 +249,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                         );
                         ContextBudgetManager.PreparedContext fallbackPrepared = prepared;
                         response = invokeLlmWithRetry(
-                                context.runId(), model.baseUrl(), llmClient,
+                                context.runId(), model.baseUrl(), llmClient, lowEffort,
                                 timeoutSec -> new LlmRequest(
                                         model.baseUrl(),
                                         model.apiKey(),
@@ -258,7 +261,8 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                                         agent.temperature(),
                                         effectiveMaxTokens,
                                         timeoutSec,
-                                        ToolChoice.AUTO
+                                        ToolChoice.AUTO,
+                                        lowEffort.get()
                                 ),
                                 deadlineNanos,
                                 providerTimeout,
@@ -499,8 +503,13 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
         }
     }
 
+    private static boolean effortRejected(LlmApiException error) {
+        return (error.statusCode() == 400 || error.statusCode() == 422)
+                && error.safeMessage() != null && error.safeMessage().contains("reasoning_effort");
+    }
+
     private LlmResponse invokeLlmWithRetry(
-            long runId, String endpoint, LlmClient llmClient,
+            long runId, String endpoint, LlmClient llmClient, AtomicBoolean lowEffort,
             IntFunction<LlmRequest> requestFactory,
             long deadlineNanos,
             int providerTimeoutSeconds,
@@ -508,14 +517,23 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
             AgentEventListener listener,
             CancellationToken token
     ) {
+        long started = System.nanoTime();
         int attempt = 0;
         while (true) {
             AtomicBoolean emittedAny = new AtomicBoolean(false);
             LlmStreamHandler streamHandler = new LlmStreamHandler() {
+                private boolean firstReasoning;
+                private boolean firstBody;
+
                 @Override
                 public void onReasoningDelta(String delta) {
                     if (delta != null && !delta.isEmpty()) {
                         emittedAny.set(true);
+                        if (!firstReasoning && !delta.isBlank()) {
+                            firstReasoning = true;
+                            log.debug("Model first reasoning: runId={}, durationMs={}", runId,
+                                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+                        }
                         safeEmit(listener, new AgentEvent.ReasoningDelta(delta));
                     }
                 }
@@ -524,6 +542,11 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                 public void onTextDelta(String delta) {
                     if (delta != null && !delta.isEmpty()) {
                         emittedAny.set(true);
+                        if (!firstBody && !delta.isBlank()) {
+                            firstBody = true;
+                            log.debug("Model first body: runId={}, durationMs={}", runId,
+                                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+                        }
                         safeEmit(listener, new AgentEvent.TextDelta(delta));
                     }
                 }
@@ -548,9 +571,16 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                     timedOut.set(true);
                     token.cancel();
                 }
-                if (!ex.retryable() || emittedAny.get() || token.isCancelled() || attempt >= MAX_PRE_STREAM_RETRIES) {
+                if (emittedAny.get() || token.isCancelled() || attempt >= MAX_PRE_STREAM_RETRIES) {
                     throw ex;
                 }
+                // Only an explicit parameter rejection may fall back, once per run, before any stream output.
+                if (effortRejected(ex) && lowEffort.compareAndSet(true, false)) {
+                    attempt++;
+                    log.debug("Provider rejected reasoning_effort, using default: runId={}", runId);
+                    continue;
+                }
+                if (!ex.retryable()) throw ex;
                 long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
                 if (remainingMs <= 0L) {
                     timedOut.set(true);

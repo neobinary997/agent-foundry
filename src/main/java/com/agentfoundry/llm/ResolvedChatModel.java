@@ -15,7 +15,8 @@ public record ResolvedChatModel(
         Integer contextWindow,
         Integer maxOutputTokens,
         int timeoutSeconds,
-        boolean supportTools
+        boolean supportTools,
+        boolean supportReasoning
 ) {
     public ResolvedChatModel {
         extraHeaders = extraHeaders == null ? Map.of() : Map.copyOf(extraHeaders);

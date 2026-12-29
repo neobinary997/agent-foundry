@@ -18,6 +18,7 @@ import { useCollection, useListResult } from '../hooks/use-collection'
 import { useListQuery } from '../hooks/use-list-query'
 import { useEditor } from '../hooks/use-editor'
 import { listModels } from '../api/models'
+import { canLowerReasoning, runtimeOptions, withReasoningEffort } from '../utils/agent-runtime'
 import { listMcpServers } from '../api/mcp'
 import {
   createAgent,
@@ -34,6 +35,7 @@ type AgentDraft = KnowledgeDraft & {
   name: string
   description: string
   runtimeType: string
+  lowReasoningEffort: boolean
   modelId: string
   systemPrompt: string
   temperature: string
@@ -51,6 +53,7 @@ function createEmptyDraft(defaultModelId: string): AgentDraft {
     name: '',
     description: '',
     runtimeType: 'NATIVE',
+    lowReasoningEffort: false,
     modelId: defaultModelId,
     systemPrompt: '你是一个专业、严谨的企业内部助手，请清晰简洁地回答用户问题。',
     temperature: '',
@@ -73,6 +76,7 @@ function toDraft(item: AgentView): AgentDraft {
     name: item.name,
     description: item.description ?? '',
     runtimeType: item.runtimeType,
+    lowReasoningEffort: runtimeOptions(item.runtimeConfigJson)?.reasoningEffort === 'low',
     modelId: item.modelId != null ? String(item.modelId) : '',
     systemPrompt: item.systemPrompt,
     temperature: item.temperature != null ? String(item.temperature) : '',
@@ -189,10 +193,13 @@ export function AgentsPage() {
     }
 
     const knowledge = draft.knowledgeBaseIds.length ? draft : editing ? toDraft(editing) : createEmptyDraft('')
+    const options = runtimeOptions(editing?.runtimeConfigJson)
+    if (!options) return failOn('basic', '运行时配置格式有误，请先修复原配置，以免覆盖已有设置。')
     const payload = {
       name: draft.name.trim(),
       description: draft.description.trim() || null,
       runtimeType: draft.runtimeType,
+      runtimeConfigJson: withReasoningEffort(options, canLowerReasoning(boundModel) && draft.lowReasoningEffort),
       modelId,
       systemPrompt: draft.systemPrompt.trim(),
       temperature,
@@ -405,7 +412,7 @@ export function AgentsPage() {
                 required
                 value={draft.modelId}
                 placeholder='请选择模型'
-                onValueChange={(modelId) => setDraft({ ...draft, modelId })}
+                onValueChange={(modelId) => setDraft({ ...draft, modelId, lowReasoningEffort: false })}
                 options={models.rows.map((m) => ({
                   value: String(m.id),
                   label:
@@ -440,6 +447,14 @@ export function AgentsPage() {
             </Label>
           </FieldGroup>
 
+          {canLowerReasoning(boundModel) && (
+            <SwitchField
+              label='低推理强度'
+              hint='适合简短问答，可更快显示正文。复杂任务的回答质量可能下降。请确认该模型支持 reasoning_effort=low。'
+              checked={draft.lowReasoningEffort}
+              onChange={(lowReasoningEffort) => setDraft({ ...draft, lowReasoningEffort })}
+            />
+          )}
           <SwitchField
             label='启用 Agent'
             hint='保存后从下一次任务开始生效。'

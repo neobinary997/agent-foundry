@@ -23,7 +23,8 @@ public record AgentRuntimeSpec(
         int knowledgeTopK,
         double knowledgeMinScore,
         int knowledgeMaxChars,
-        List<McpBindingSpec> mcpBindings
+        List<McpBindingSpec> mcpBindings,
+        boolean lowReasoningEffort
 ) {
     public AgentRuntimeSpec {
         knowledgeBaseIds = knowledgeBaseIds == null ? List.of() : List.copyOf(knowledgeBaseIds);

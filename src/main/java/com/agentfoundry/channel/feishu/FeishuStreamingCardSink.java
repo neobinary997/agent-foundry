@@ -7,16 +7,18 @@ import org.slf4j.LoggerFactory;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 public final class FeishuStreamingCardSink implements StreamingReplySink {
     private static final Logger log = LoggerFactory.getLogger(FeishuStreamingCardSink.class);
     private static final long INTERVAL_NANOS = TimeUnit.MILLISECONDS.toNanos(400);
-    private static final String INITIAL = "⏳ 已收到，正在处理…";
+    static final String INITIAL = "⏳ 已收到，正在处理…";
     private static final String TOOL_PROGRESS = "🔧 正在调用工具…";
     private static final String FAILED = "处理失败，请稍后重试。";
 
     private final FeishuCardApi api;
-    private final CompletableFuture<Boolean> publish;
+    private final FeishuCardReserve reserve;
+    private final CompletableFuture<BooleanSupplier> publish;
     private final String messageId;
     private final String chatId;
     private final Thread worker;
@@ -30,28 +32,33 @@ public final class FeishuStreamingCardSink implements StreamingReplySink {
     private String pendingTool;
 
     public FeishuStreamingCardSink(FeishuCardApi api, String messageId, String chatId) {
-        this(api, messageId, chatId, CompletableFuture.completedFuture(true));
+        this(api, messageId, chatId, null);
     }
 
-    static ChannelConnection.Draft prepare(FeishuCardApi api, String messageId, String chatId) {
-        var publish = new CompletableFuture<Boolean>();
-        var sink = new FeishuStreamingCardSink(api, messageId, chatId, publish);
+    FeishuStreamingCardSink(FeishuCardApi api, String messageId, String chatId, FeishuCardReserve reserve) {
+        this(api, messageId, chatId, reserve, CompletableFuture.completedFuture(() -> true));
+    }
+
+    static ChannelConnection.Draft prepare(FeishuCardApi api, String messageId, String chatId, FeishuCardReserve reserve) {
+        var publish = new CompletableFuture<BooleanSupplier>();
+        var sink = new FeishuStreamingCardSink(api, messageId, chatId, reserve, publish);
         return new ChannelConnection.Draft() {
-            public StreamingReplySink publish() {
-                if (!publish.complete(true)) throw new IllegalStateException("卡片已处理");
+            public StreamingReplySink publish(BooleanSupplier current) {
+                if (!publish.complete(current)) throw new IllegalStateException("卡片已处理");
                 return sink;
             }
 
             public void close() {
-                if (publish.complete(false)) sink.close();
+                if (publish.complete(null)) sink.close();
             }
         };
     }
 
     private FeishuStreamingCardSink(FeishuCardApi api, String messageId, String chatId,
-                                    CompletableFuture<Boolean> publish) {
+                                    FeishuCardReserve reserve, CompletableFuture<BooleanSupplier> publish) {
         this.publish = publish;
         this.api = api;
+        this.reserve = reserve;
         this.messageId = messageId;
         this.chatId = chatId;
         this.worker = Thread.ofVirtual().name("feishu-card-reply").start(this::deliver);
@@ -130,6 +137,15 @@ public final class FeishuStreamingCardSink implements StreamingReplySink {
         return summary;
     }
 
+    private boolean canSend(boolean sent) {
+        BooleanSupplier current = publish.join();
+        if (current == null) return false; // Abandoned draft.
+        if (current.getAsBoolean()) return true;
+        deliveryFailed = true;
+        summary = sent ? "已发送卡片，渠道连接已更换，停止更新" : "渠道连接已更换，未发送";
+        return false;
+    }
+
     private void deliver() {
         long start = System.nanoTime();
         String cardId = null;
@@ -141,19 +157,33 @@ public final class FeishuStreamingCardSink implements StreamingReplySink {
         int sequence = 0;
         int toolUpdates = 0;
         try {
-            cardId = api.createCard(INITIAL);
-            if (!publish.join()) return;
+            var pending = reserve == null ? null : reserve.claim();
+            if (pending != null) cardId = pending.join();
+            boolean precreated = cardId != null;
+            if (!precreated) cardId = api.createCard(INITIAL);
+            long cardReady = System.nanoTime();
+            if (!canSend(false)) return;
             stage = "发送卡片";
-            route = api.sendCardWithRoute(messageId, chatId, cardId);
-            log.debug("Feishu card sent, draftToSendMs={}", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
+            long sending = System.nanoTime();
+            route = api.sendCardWithRoute(messageId, chatId, cardId, publish.join());
+            long sent = System.nanoTime();
+            log.debug("Feishu card sent, draftToSendMs={}, precreated={}, cardReadyMs={}, sendMs={}",
+                    TimeUnit.NANOSECONDS.toMillis(sent - start), precreated,
+                    TimeUnit.NANOSECONDS.toMillis(cardReady - start), TimeUnit.NANOSECONDS.toMillis(sent - sending));
+            if (reserve != null) reserve.refill();
             stage = "更新卡片";
             long nextUpdate = System.nanoTime();
-            while (true) {
+            String lastSent = null;
+            updates: while (true) {
                 String content;
                 boolean terminal;
                 boolean showingTool;
                 synchronized (this) {
                     while (true) {
+                        // A successful update already displayed the final body. Closing does not require another PUT.
+                        if (finished && pendingTool == null && lastSent != null && lastSent.equals(finalText)) {
+                            break updates;
+                        }
                         boolean ready = finished || dirty || pendingTool != null;
                         long delay = nextUpdate - System.nanoTime();
                         if (ready && delay <= 0) {
@@ -175,7 +205,10 @@ public final class FeishuStreamingCardSink implements StreamingReplySink {
                     }
                     dirty = showingTool && progress.isEmpty();
                 }
-                api.updateCard(cardId, content == null || content.isBlank() ? FAILED : content, ++sequence);
+                String display = content == null || content.isBlank() ? FAILED : content;
+                if (!canSend(true)) return;
+                api.updateCard(cardId, display, ++sequence);
+                lastSent = showingTool ? null : display;
                 if (showingTool) {
                     toolUpdates++;
                 }
@@ -204,7 +237,7 @@ public final class FeishuStreamingCardSink implements StreamingReplySink {
             }
         }
         // A draft may fail to initialize before its connection is revalidated. Never fall back on abandonment.
-        if (!publish.join()) return;
+        if (publish.join() == null) return;
         if (reason.isEmpty()) {
             String tools = toolUpdates > 0 ? "，工具进度 " + toolUpdates + " 次" : "";
             summary = bounded("流式卡片，" + route + "，更新 " + (sequence - 1) + " 次" + tools + "，" + closeStatus);
@@ -230,8 +263,10 @@ public final class FeishuStreamingCardSink implements StreamingReplySink {
                 Thread.currentThread().interrupt();
             }
         }
+        if (!canSend(!route.isEmpty())) return;
         try {
-            String textRoute = api.sendTextWithRoute(messageId, chatId, text == null || text.isBlank() ? FAILED : text);
+            String textRoute = api.sendTextWithRoute(messageId, chatId,
+                    text == null || text.isBlank() ? FAILED : text, publish.join());
             summary = bounded("降级文本，" + textRoute + "，" + reason + "，" + closeStatus);
         } catch (RuntimeException ex) {
             deliveryFailed = true;

@@ -283,7 +283,8 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
                 agent.knowledgeMode(),
                 agent.knowledgeTopK(),
                 agent.knowledgeMinScore(),
-                agent.knowledgeMaxChars()
+                agent.knowledgeMaxChars(),
+                agent.lowReasoningEffort() && resolvedModel != null && resolvedModel.supportReasoning()
         );
         ModelEndpoint modelEndpoint = resolvedModel == null ? null : new ModelEndpoint(
                 resolvedModel.protocol(),

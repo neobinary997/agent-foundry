@@ -458,7 +458,7 @@ class ConsoleAccessTest {
     @Test
     void aQueuedRunAndItsNewSessionBelongToTheSignedInUser() throws Exception {
         var agent = new AgentRuntimeSpec(6L, "A", "NATIVE", 5L, "sys", null, null, 10, 180, 8000, 20,
-                true, List.of(), "AUTO", 5, 0.3, 6000, List.of());
+                true, List.of(), "AUTO", 5, 0.3, 6000, List.of(), false);
         when(agents.findRuntimeSpec(6L)).thenReturn(java.util.Optional.of(agent));
         when(models.checkChatModelReady(5L, false)).thenReturn(null);
         var task = ArgumentCaptor.forClass(Runnable.class);

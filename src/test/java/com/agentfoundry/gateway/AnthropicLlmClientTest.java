@@ -261,13 +261,15 @@ class AnthropicLlmClientTest {
                 null,
                 null,
                 15,
-                ToolChoice.NONE
+                ToolChoice.NONE,
+                true
         );
 
         LlmResponse response = client.streamChat(request, LlmStreamHandler.NOOP, CancellationToken.none());
         RecordedRequest recorded = server.takeRequest(2, TimeUnit.SECONDS);
         assertThat(recorded).isNotNull();
         JsonNode sent = objectMapper.readTree(recorded.getBody().readUtf8());
+        assertThat(sent.has("reasoning_effort")).isFalse();
         assertThat(sent.path("tool_choice").path("type").asString()).isEqualTo("none");
         // TOOL + trailing USER merged into single user message so roles alternate cleanly
         assertThat(sent.path("messages")).hasSize(3);
