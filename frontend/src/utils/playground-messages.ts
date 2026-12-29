@@ -46,6 +46,7 @@ export type ConversationTurn = {
   runId: number | null
   prompt?: string
   steps: ReplyStep[]
+  error?: string | null
 }
 
 export function isKnowledgeTool(name: string | null) {
@@ -128,6 +129,79 @@ export function groupMessages(messages: ChatMessageView[]): ConversationTurn[] {
         })),
       })
     }
+  }
+  return turns
+}
+
+export type HistoryPage = {
+  items: ChatMessageView[]
+  hasMore: boolean
+  reset: boolean
+}
+
+export type History = {
+  rows: ChatMessageView[]
+  turns: ConversationTurn[]
+  hasOlder: boolean
+  pending: ConversationTurn[]
+}
+
+export const EMPTY_HISTORY: History = { rows: [], turns: [], hasOlder: false, pending: [] }
+
+// A cursor can fall inside an assistant/tool group. Rebuild only that tail and the new rows.
+export function mergeHistory(previous: History, page: HistoryPage, direction: 'older' | 'newer' | 'initial'): History {
+  const fresh = page.reset || direction === 'initial'
+  const pendingAtReset = page.reset
+    ? previous.pending.filter(live => page.items.some(row => row.runId === live.runId))
+    : previous.pending
+  const base = fresh ? { ...EMPTY_HISTORY, pending: pendingAtReset } : previous
+  const older = direction === 'older' && !fresh
+  const incoming = page.items.filter(row => older
+    ? row.id < (base.rows[0]?.id ?? Infinity)
+    : row.id > (base.rows.at(-1)?.id ?? 0))
+  const rows = older ? [...incoming, ...base.rows] : [...base.rows, ...incoming]
+  const hasOlder = fresh || older ? page.hasMore : base.hasOlder
+  if (!incoming.length) return { ...base, hasOlder }
+  if (older) return { ...base, rows, hasOlder, turns: [...groupMessages(incoming), ...base.turns] }
+
+  const tail = base.turns.at(-1)
+  const continues = tail && incoming[0].role !== 'USER' && incoming[0].runId === tail.runId
+  const start = continues ? base.rows.findIndex(row => row.id === tail.id) : base.rows.length
+  const updated = groupMessages(rows.slice(start))
+  const pending = [...base.pending]
+  const turns = updated.map(turn => {
+    const index = pending.findIndex(live => live.runId === turn.runId)
+    const live = pending[index]
+    if (!live) return turn
+    const saved = turn.steps.at(-1)
+    const last = live.steps.at(-1)
+    // Keep a completed reply if a delayed response contains only its user message or a partial step.
+    if (!live.error && last?.text && (saved?.text !== last.text || turn.steps.length < live.steps.length)) {
+      return turn
+    }
+    pending.splice(index, 1)
+    const [enriched] = attachRunTelemetry([turn], { [live.runId!]: live.steps })
+    return { ...enriched, error: live.error }
+  })
+  return {
+    rows,
+    hasOlder,
+    turns: [...(continues ? base.turns.slice(0, -1) : base.turns), ...turns],
+    pending,
+  }
+}
+
+export function appendLiveTurn(history: History, turn: ConversationTurn & { runId: number }): History {
+  return { ...history, pending: [...history.pending, turn] }
+}
+
+export function visibleTurns(history: History): ConversationTurn[] {
+  if (!history.pending.length) return history.turns
+  const turns = [...history.turns]
+  for (const live of history.pending) {
+    const index = turns.findIndex(saved => saved.runId === live.runId)
+    if (index === -1) turns.push(live)
+    else turns[index] = { ...live, id: turns[index].id }
   }
   return turns
 }

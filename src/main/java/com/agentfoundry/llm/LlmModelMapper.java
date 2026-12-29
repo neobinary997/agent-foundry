@@ -8,12 +8,21 @@ import java.util.List;
 @Mapper
 interface LlmModelMapper {
 
+    List<ModelAdminService.Summary> findSummaries(
+            @Param("providerId") Long providerId,
+            @Param("keyword") String keyword,
+            @Param("enabled") Boolean enabled,
+            @Param("modelType") String modelType
+    );
+
     List<LlmModelEntity> findAll(
             @Param("providerId") Long providerId,
             @Param("keyword") String keyword,
             @Param("enabled") Boolean enabled,
             @Param("modelType") String modelType
     );
+
+    List<Long> findIdsByDisplayName(@Param("keyword") String lowerKeyword);
 
     LlmModelEntity findById(@Param("id") Long id);
 

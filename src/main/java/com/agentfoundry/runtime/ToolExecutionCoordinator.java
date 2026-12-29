@@ -11,9 +11,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
@@ -21,12 +23,15 @@ import java.util.function.Consumer;
  * - Applies ToolLoopGuard before invoking remote/built-in tools.
  * - Executes contiguous batches of read-only MCP tools concurrently on virtual threads,
  *   while keeping write/unknown tools and stateful built-in tools strictly serial.
- * - Preserves deterministic original tool-call ordering when reporting results and events.
+ * - Reports completed calls immediately and commits results in original tool-call order.
  */
 final class ToolExecutionCoordinator {
 
     private static final Logger log = LoggerFactory.getLogger(ToolExecutionCoordinator.class);
     private static final int TOOL_PREVIEW_MAX_CHARS = 400;
+    static final int MAX_PARALLEL_CALLS = 4;
+
+    private record IndexedOutcome(int index, RunTools.Outcome outcome) {}
 
     record CompletedCall(ToolCall call, RunTools.Outcome outcome, boolean executed) {}
 
@@ -93,7 +98,8 @@ final class ToolExecutionCoordinator {
                 executedCount++;
                 loopGuard.recordResult(call, outcome.result().isError(), outcome.result().content());
             }
-            finishCall(call, outcome, executed, listener, onCompleted);
+            onCompleted.accept(new CompletedCall(call, outcome, executed));
+            emitFinished(listener, call, outcome);
             i++;
         }
         return new StepExecutionResult(executedCount, false);
@@ -125,59 +131,57 @@ final class ToolExecutionCoordinator {
             }
         }
 
-        List<Future<RunTools.Outcome>> futures = new ArrayList<>(batch.size());
+        var outcomes = new RunTools.Outcome[batch.size()];
+        var pending = new ArrayList<Future<IndexedOutcome>>(MAX_PARALLEL_CALLS);
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            for (int idx = 0; idx < batch.size(); idx++) {
-                if (blockedReasons.get(idx) != null) {
-                    futures.add(null);
-                } else {
-                    ToolCall call = batch.get(idx);
-                    futures.add(pool.submit(() -> tools.execute(call, maxResultChars, token)));
-                }
-            }
-
-            List<RunTools.Outcome> outcomes = new ArrayList<>(batch.size());
-            for (int idx = 0; idx < batch.size(); idx++) {
-                String blockedMsg = blockedReasons.get(idx);
-                if (blockedMsg != null) {
-                    outcomes.add(blockedOutcome(batch.get(idx), blockedMsg));
-                    continue;
-                }
-                try {
-                    outcomes.add(futures.get(idx).get());
-                } catch (InterruptedException ex) {
-                    Thread.currentThread().interrupt();
-                    cancelPending(futures);
-                    return new StepExecutionResult(0, true);
-                } catch (ExecutionException ex) {
-                    if (token.isCancelled()) {
-                        cancelPending(futures);
-                        return new StepExecutionResult(0, true);
+            var completions = new ExecutorCompletionService<IndexedOutcome>(pool);
+            int next = 0;
+            try {
+                while (next < batch.size() || !pending.isEmpty()) {
+                    if (token.isCancelled()) return new StepExecutionResult(0, true);
+                    while (next < batch.size() && pending.size() < MAX_PARALLEL_CALLS && !token.isCancelled()) {
+                        int index = next++;
+                        ToolCall call = batch.get(index);
+                        String blocked = blockedReasons.get(index);
+                        if (blocked != null) {
+                            outcomes[index] = blockedOutcome(call, blocked);
+                            emitFinished(listener, call, outcomes[index]);
+                        } else {
+                            pending.add(completions.submit(() ->
+                                    new IndexedOutcome(index, tools.execute(call, maxResultChars, token))));
+                        }
                     }
-                    Throwable cause = ex.getCause();
-                    if (cause instanceof RuntimeException runtimeEx) {
-                        cancelPending(futures);
-                        throw runtimeEx;
-                    }
-                    cancelPending(futures);
-                    throw new IllegalStateException("Parallel tool execution failed", cause);
+                    if (pending.isEmpty()) continue;
+                    var finished = completions.poll(100, TimeUnit.MILLISECONDS);
+                    if (finished == null || token.isCancelled()) continue;
+                    pending.remove(finished);
+                    var result = finished.get();
+                    outcomes[result.index()] = result.outcome();
+                    emitFinished(listener, batch.get(result.index()), result.outcome());
                 }
-            }
-
-            if (token.isCancelled()) {
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
                 return new StepExecutionResult(0, true);
+            } catch (ExecutionException ex) {
+                if (token.isCancelled()) return new StepExecutionResult(0, true);
+                if (ex.getCause() instanceof RuntimeException cause) throw cause;
+                throw new IllegalStateException("Parallel tool execution failed", ex.getCause());
+            } finally {
+                pending.forEach(future -> future.cancel(true));
             }
 
+            if (token.isCancelled()) return new StepExecutionResult(0, true);
             int executedCount = 0;
             for (int idx = 0; idx < batch.size(); idx++) {
                 ToolCall call = batch.get(idx);
-                RunTools.Outcome outcome = outcomes.get(idx);
+                RunTools.Outcome outcome = outcomes[idx];
                 boolean executed = blockedReasons.get(idx) == null;
                 if (executed) {
                     executedCount++;
                     loopGuard.recordResult(call, outcome.result().isError(), outcome.result().content());
                 }
-                finishCall(call, outcome, executed, listener, onCompleted);
+                if (token.isCancelled()) return new StepExecutionResult(executedCount, true);
+                onCompleted.accept(new CompletedCall(call, outcome, executed));
             }
             return new StepExecutionResult(executedCount, false);
         }
@@ -192,14 +196,7 @@ final class ToolExecutionCoordinator {
         ));
     }
 
-    private void finishCall(
-            ToolCall call,
-            RunTools.Outcome outcome,
-            boolean executed,
-            AgentEventListener listener,
-            Consumer<CompletedCall> onCompleted
-    ) {
-        onCompleted.accept(new CompletedCall(call, outcome, executed));
+    private static void emitFinished(AgentEventListener listener, ToolCall call, RunTools.Outcome outcome) {
         var toolResult = outcome.result();
         safeEmit(listener, new AgentEvent.ToolCallFinished(
                 call.id(),
@@ -215,14 +212,6 @@ final class ToolExecutionCoordinator {
                 new ToolExecutionResult(true, message, 0L, tools.displayName(call)),
                 message
         );
-    }
-
-    private static void cancelPending(List<Future<RunTools.Outcome>> futures) {
-        for (Future<RunTools.Outcome> future : futures) {
-            if (future != null && !future.isDone()) {
-                future.cancel(true);
-            }
-        }
     }
 
     private static void safeEmit(AgentEventListener listener, AgentEvent event) {

@@ -12,6 +12,33 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FeishuStreamingCardSinkTest {
     @Test
+    void abandonedDraftClosesWithoutSendingOrFallingBack() {
+        var api = new RecordingApi();
+        FeishuStreamingCardSink.prepare(api, "message", "chat").close();
+        assertEquals(List.of("create", "close"), api.calls);
+        var unavailable = new RecordingApi() {
+            @Override
+            public String createCard(String initialText) {
+                throw new IllegalStateException("unavailable");
+            }
+        };
+        FeishuStreamingCardSink.prepare(unavailable, "message", "chat").close();
+        assertTrue(unavailable.calls.isEmpty());
+    }
+
+    @Test
+    void draftIsPublishedOnlyOnceAndClosedByTheSink() {
+        var api = new RecordingApi();
+        try (var draft = FeishuStreamingCardSink.prepare(api, "message", "chat")) {
+            var sink = draft.publish();
+            assertThrows(IllegalStateException.class, draft::publish);
+            sink.onCompleted("done");
+            sink.close();
+        }
+        assertEquals(List.of("create", "send", "update:done", "close"), api.calls);
+    }
+
+    @Test
     void sendsFinalTextAndClosesOnlyOnce() {
         var api = new RecordingApi();
         var sink = new FeishuStreamingCardSink(api, "message", "chat");

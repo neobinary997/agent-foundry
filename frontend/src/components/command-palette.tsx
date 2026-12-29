@@ -17,7 +17,7 @@ import {
   Wrench,
 } from 'lucide-react'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
-import { listAgents, type AgentView } from '../api/agents'
+import { listAgentOptions, type AgentOption } from '../api/agents'
 import { useAuth } from '../hooks/use-auth'
 import { type ThemeMode } from '../utils/theme'
 
@@ -46,7 +46,7 @@ export function CommandPalette({
   const { user } = useAuth()
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
-  const [agents, setAgents] = useState<AgentView[]>([])
+  const [agents, setAgents] = useState<AgentOption[]>([])
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -65,7 +65,7 @@ export function CommandPalette({
     setQuery('')
     setActiveIndex(0)
     const controller = new AbortController()
-    listAgents({}, controller.signal)
+    listAgentOptions(controller.signal)
       .then((rows) => {
         if (!controller.signal.aborted) setAgents(rows)
       })

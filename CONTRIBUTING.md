@@ -12,7 +12,7 @@
 
 - 沿用 [React、TypeScript 和 Vite](frontend/package.json)，开启严格类型检查，避免使用 `any`。页面和 [API 请求](frontend/src/api/) 分离。
 - [基础组件](frontend/src/components/ui/)使用 shadcn/ui 官方源码。新增组件时在 `frontend/` 运行 `npx shadcn add <组件名>`，沿用 [base-nova 配置](frontend/components.json)。核对生成的导入路径，现有组件从 `cn` 包导入 `cn`。主题通过 [Tailwind CSS 入口](frontend/src/index.css)和[主题变量](frontend/src/styles/theme.css)统一维护。
-- 新增控制台页面时同步[前端路由](frontend/src/App.tsx)、[后端页面路径](src/main/java/com/agentfoundry/config/ConsoleWebConfig.java)和[镜像冒烟检查](scripts/check-readiness.sh)，验证直接打开子路由及刷新页面。
+- 业务页面按路由懒加载。管理列表与总览优先请求摘要，局部失败只重试关联查询。新增控制台页面时同步[前端路由](frontend/src/App.tsx)、[后端页面路径](src/main/java/com/agentfoundry/config/ConsoleWebConfig.java)和[镜像冒烟检查](scripts/check-readiness.sh)，验证直接打开子路由及刷新页面。
 - [控制台组件](frontend/src/components/saas-ui/)组合基础组件，封装表单校验、未保存提醒、列表筛选和分页等通用行为。页面优先复用现有封装，业务规则放在基础组件目录之外。
 - 新增、编辑和详情使用[居中弹窗](frontend/src/components/saas-ui/form-dialog.tsx)，长表单只滚动内容区。选择字段使用[统一下拉框](frontend/src/components/saas-ui/select.tsx)，区分空值选项与未选择状态。
 - Playground 流式状态、错误和 `AbortController` 集中在 [usePlaygroundStream](frontend/src/hooks/use-playground-stream.ts)。密钥输入框禁止回填明文，编辑时提示“留空则保持不变”。

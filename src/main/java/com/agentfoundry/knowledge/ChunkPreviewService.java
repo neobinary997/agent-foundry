@@ -11,6 +11,7 @@ import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
 import com.agentfoundry.llm.LlmModelDirectory;
 import org.springframework.stereotype.Service;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
@@ -19,16 +20,25 @@ import tools.jackson.databind.ObjectMapper;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 
 @Service
 public class ChunkPreviewService {
     private record Settings(String chunkStrategy, Map<String, Object> chunkConfig, int chunkSize,
                             int chunkOverlap, long embeddingModelId) {}
+    private record Scope(long userId, long baseId, java.time.LocalDateTime updatedAt, long modelId,
+                         int limit, ChunkingConfig config, KnowledgeIndexMapper.Source source) {}
+    private record Cached(Scope scope, long created, ChunkPreview snapshot) {}
+    private static final int CACHE_SIZE = 2;
+    private static final long TTL = TimeUnit.MINUTES.toNanos(2);
+    private final Map<String, Cached> cache = new LinkedHashMap<>();
 
     private final KnowledgeMapper bases;
     private final LlmModelDirectory models;
@@ -47,13 +57,20 @@ public class ChunkPreviewService {
     }
 
     public ChunkPreview preview(long baseId, Long documentId, MultipartFile file, String config, int page, int pageSize) {
-        if ((documentId == null) == (file == null)) {
+        return preview(null, baseId, documentId, file, null, config, page, pageSize);
+    }
+
+    public ChunkPreview preview(Long userId, long baseId, Long documentId, MultipartFile file, String previewId,
+                                String config, int page, int pageSize) {
+        if (previewId == null ? (documentId == null) == (file == null)
+                : (file != null || userId == null || previewId.length() != 36)) {
             throw new BizException(ErrorCode.BAD_REQUEST, "请选择一个上传文件或库内文档");
         }
         if (page < 1 || pageSize < 1 || pageSize > 100) {
             throw new BizException(ErrorCode.BAD_REQUEST, "页码须为正数，每页最多 100 个分片");
         }
-        if (bases.base(baseId, false) == null) {
+        KnowledgeBase base = bases.base(baseId, false);
+        if (base == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "知识库不存在");
         }
         Settings settings = readSettings(config);
@@ -65,6 +82,22 @@ public class ChunkPreviewService {
         }
         int limit = model.maxInputTokens();
         int effectiveSize = policy.effectiveSize(limit);
+        var source = documentId == null ? null : bases.previewSource(baseId, documentId);
+        if (documentId != null && source == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "知识库中不存在该文档");
+        }
+        var scope = userId == null ? null : new Scope(userId, baseId, base.updatedAt(),
+                settings.embeddingModelId(), limit, policy, source);
+        if (previewId != null) {
+            synchronized (cache) {
+                expire();
+                Cached cached = cache.get(previewId);
+                if (cached == null || !cached.scope().equals(scope)) {
+                    throw new BizException(ErrorCode.CONFLICT, "预览已过期或配置已变化，请重新预览");
+                }
+                return cached.snapshot().page(page, pageSize);
+            }
+        }
         if (!slots.tryAcquire()) {
             throw new BizException(ErrorCode.CONFLICT, "正在处理其他预览，请稍后重试");
         }
@@ -77,14 +110,29 @@ public class ChunkPreviewService {
                 document = uploads.parse(new DocumentSource.Input(null, null, null, null, name), bytes);
                 token = fingerprint(baseId, settings.embeddingModelId(), policy, limit, name, digest(bytes));
             } else {
-                var item = bases.previewSource(baseId, documentId);
-                if (item == null) throw new BizException(ErrorCode.NOT_FOUND, "知识库中不存在该文档");
-                document = uploads.load(new DocumentSource.Input(item.sourceId(), item.sourceVersion(),
-                        item.sourceUpdatedAt(), item.storageKey(), item.fileName()));
+                document = uploads.load(new DocumentSource.Input(source.sourceId(), source.sourceVersion(),
+                        source.sourceUpdatedAt(), source.storageKey(), source.fileName()));
             }
-            return ChunkPreview.from(chunker.split(document, policy, limit), page, pageSize, effectiveSize, token);
+            String id = scope == null ? null : UUID.randomUUID().toString();
+            var snapshot = ChunkPreview.snapshot(chunker.split(document, policy, limit), effectiveSize, token, id);
+            if (scope != null) {
+                synchronized (cache) {
+                    expire();
+                    if (cache.size() >= CACHE_SIZE) cache.remove(cache.keySet().iterator().next());
+                    cache.put(id, new Cached(scope, System.nanoTime(), snapshot));
+                }
+            }
+            return snapshot.page(page, pageSize);
         } finally {
             slots.release();
+        }
+    }
+
+    @Scheduled(fixedDelay = 30000)
+    void expire() {
+        long now = System.nanoTime();
+        synchronized (cache) {
+            cache.values().removeIf(entry -> now - entry.created() >= TTL);
         }
     }
 

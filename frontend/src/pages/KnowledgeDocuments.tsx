@@ -42,7 +42,7 @@ export function KnowledgeDocuments({ base, docs, reload }: Props) {
 
   return <>
     <div className='flex flex-wrap items-center justify-between gap-2'>
-      <span className='af-muted'>{docs.length} 份文档 · {base.embeddingModelName}</span>
+      <span className='af-muted'>{base.documentCount} 份文档 · {base.embeddingModelName}</span>
       <Button type='button' disabled={disabled} onClick={() => { setError(''); setUpload(true) }}>
         <Upload size={15} />上传文档
       </Button>

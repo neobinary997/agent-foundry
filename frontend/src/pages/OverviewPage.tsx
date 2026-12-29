@@ -21,29 +21,33 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { SectionPage } from '../components/saas-ui/section-page'
 import { RunDetailDialog } from '../components/run-detail-dialog'
 import { useAuth } from '../hooks/use-auth'
-import { listAgents, type AgentView } from '../api/agents'
-import { listChannels, type ChannelView } from '../api/channels'
-import { listKnowledgeBases, type KnowledgeBase } from '../api/knowledge'
-import { listMcpServers, type McpServerView } from '../api/mcp'
-import { listModels, type ModelView } from '../api/models'
-import { listProviders, type ProviderView } from '../api/providers'
-import { listRuns, type AgentRunView } from '../api/runs'
+import { listAgentOptions } from '../api/agents'
+import { listChannelSummaries, type ChannelSummary } from '../api/channels'
+import { listKnowledgeBases } from '../api/knowledge'
+import type { McpServerView } from '../api/mcp'
+import type { ModelView } from '../api/models'
+import { apiRequest } from '../api/client'
+import { countRuns, listRuns } from '../api/runs'
+import { useListResult } from '../hooks/use-collection'
 
-type LoadFailure = {
-  label: string
-  reason: string
+const loadModels = (signal: AbortSignal) =>
+  apiRequest<Pick<ModelView, 'enabled' | 'providerEnabled' | 'modelType'>[]>('/api/admin/models?summary=true', { signal })
+const loadProviders = (signal: AbortSignal) => apiRequest<{ id: number }[]>('/api/admin/providers?summary=true', { signal })
+const loadTools = (signal: AbortSignal) =>
+  apiRequest<Pick<McpServerView, 'enabled' | 'syncStatus' | 'toolsCount'>[]>('/api/admin/mcp-servers?summary=true', { signal })
+const loadKnowledge = (signal: AbortSignal) => listKnowledgeBases(signal)
+const loadRuns = (signal: AbortSignal) => listRuns({ page: 1, pageSize: 12 }, signal)
+const loadTotal = (signal: AbortSignal) => countRuns({}, signal)
+
+function useSection<T>(label: string, loader: (signal: AbortSignal) => Promise<T>) {
+  const request = useCallback((signal: AbortSignal) => withRequestTimeout(loader, signal), [loader])
+  const section = useListResult(request)
+  return { ...section, label }
 }
 
-type OverviewSnapshot = {
-  providers: ProviderView[]
-  models: ModelView[]
-  knowledgeBases: KnowledgeBase[]
-  mcpServers: McpServerView[]
-  agents: AgentView[]
-  channels: ChannelView[]
-  runs: AgentRunView[]
-  runsTotal: number
-  failures: LoadFailure[]
+function PendingCard({ label, error }: { label: string; error?: string }) {
+  return error ? <Card className='items-center justify-center p-4 text-sm text-muted-foreground'>{label}暂不可用</Card>
+    : <Skeleton aria-label={label + '加载中'} className='h-36 rounded-(--radius-card)' />
 }
 
 const OVERVIEW_REQUEST_TIMEOUT_MS = 10_000
@@ -149,7 +153,7 @@ function formatRelativeTime(iso: string | null) {
   return date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
-function isTransitionalChannel(channel: ChannelView) {
+function isTransitionalChannel(channel: ChannelSummary) {
   return (
     channel.runtimeStatus === 'CONNECTING' ||
     (channel.enabled && channel.runtimeStatus === 'STOPPED') ||
@@ -185,132 +189,39 @@ function buildProportionalDots(
 export function OverviewPage() {
   const { user } = useAuth()
   const navigate = useNavigate()
-  const [snapshot, setSnapshot] = useState<OverviewSnapshot | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [revision, setRevision] = useState(0)
+  const providers = useSection('模型厂商', loadProviders)
+  const models = useSection('可用模型', loadModels)
+  const knowledge = useSection('知识库', loadKnowledge)
+  const tools = useSection('MCP 服务', loadTools)
+  const agents = useSection('Agent', listAgentOptions)
+  const channels = useSection('渠道', listChannelSummaries)
+  const runs = useSection('运行记录', loadRuns)
+  const count = useSection('运行总数', loadTotal)
+  const sections = [providers, models, knowledge, tools, agents, channels, runs, count]
+  const failures = sections.filter((section) => section.error)
+  const loading = sections.some((section) => section.loading)
+  const reload = () => sections.forEach((section) => section.reload())
+  const snapshot = useMemo(() => ({
+    providers: providers.data ?? [], models: models.data ?? [], knowledgeBases: knowledge.data ?? [],
+    mcpServers: tools.data ?? [], agents: agents.data ?? [], channels: channels.data ?? [], runs: runs.data?.items ?? [],
+  }), [providers.data, models.data, knowledge.data, tools.data, agents.data, channels.data, runs.data])
   const [selectedRunId, setSelectedRunId] = useState<number | null>(null)
   const [runFilter, setRunFilter] = useState<RunFilterTab>('all')
 
-  const reload = useCallback(() => setRevision((v) => v + 1), [])
-
+  const transitional = snapshot.channels.some(isTransitionalChannel)
+  const reloadChannels = channels.reload
   useEffect(() => {
-    const controller = new AbortController()
-    const { signal } = controller
-    setLoading(true)
-    Promise.allSettled([
-      withRequestTimeout((s) => listProviders({}, s), signal),
-      withRequestTimeout((s) => listModels({}, s), signal),
-      withRequestTimeout((s) => listKnowledgeBases(s), signal),
-      withRequestTimeout((s) => listMcpServers({}, s), signal),
-      withRequestTimeout((s) => listAgents({}, s), signal),
-      withRequestTimeout((s) => listChannels('', '', s), signal),
-      withRequestTimeout((s) => listRuns({ page: 1, pageSize: 12 }, s), signal),
-    ])
-      .then((results) => {
-        if (signal.aborted) return
-        const failures: LoadFailure[] = []
-        const pickList = <T,>(res: PromiseSettledResult<T[]>, label: string): T[] => {
-          if (res.status === 'fulfilled' && Array.isArray(res.value)) return res.value
-          failures.push({
-            label,
-            reason:
-              res.status === 'rejected'
-                ? res.reason instanceof Error
-                  ? res.reason.message
-                  : '加载失败'
-                : '响应格式异常',
-          })
-          return []
-        }
-        const runsRes = results[6]
-        const runsPage =
-          runsRes.status === 'fulfilled' && runsRes.value && Array.isArray(runsRes.value.items)
-            ? runsRes.value
-            : null
-        if (!runsPage) {
-          failures.push({
-            label: '运行记录',
-            reason:
-              runsRes.status === 'rejected'
-                ? runsRes.reason instanceof Error
-                  ? runsRes.reason.message
-                  : '加载失败'
-                : '响应格式异常',
-          })
-        }
-        setSnapshot({
-          providers: pickList(results[0], '模型厂商'),
-          models: pickList(results[1], '模型列表'),
-          knowledgeBases: pickList(results[2], '知识库'),
-          mcpServers: pickList(results[3], 'MCP 服务'),
-          agents: pickList(results[4], 'Agent'),
-          channels: pickList(results[5], '渠道'),
-          runs: runsPage?.items ?? [],
-          runsTotal: runsPage?.total ?? 0,
-          failures,
-        })
-      })
-      .finally(() => {
-        if (!signal.aborted) setLoading(false)
-      })
-    return () => controller.abort()
-  }, [revision])
-
-  const hasTransitionalChannel = snapshot?.channels.some(isTransitionalChannel) ?? false
-
-  // 自动轮询只请求渠道列表（该接口不续期登录空闲超时），避免后台刷新延长会话有效期。
-  useEffect(() => {
-    if (!hasTransitionalChannel || loading) return
-    let active = true
-    let controller: AbortController | null = null
-    let timer = 0
-
-    const schedule = () => {
-      window.clearTimeout(timer)
-      if (!active || document.visibilityState !== 'visible') return
-      timer = window.setTimeout(pollChannels, 2000)
-    }
-
-    const pollChannels = () => {
-      if (!active || document.visibilityState !== 'visible') return
-      controller?.abort()
-      const current = new AbortController()
-      controller = current
-      listChannels('', '', current.signal).then(
-        (channels) => {
-          if (!active || current.signal.aborted) return
-          setSnapshot((prev) => (prev ? { ...prev, channels } : prev))
-          if (channels.some(isTransitionalChannel)) {
-            schedule()
-          }
-        },
-        () => {
-          if (!active || current.signal.aborted) return
-          schedule()
-        },
-      )
-    }
-
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        pollChannels()
-      } else {
-        window.clearTimeout(timer)
-      }
-    }
-
-    schedule()
-    document.addEventListener('visibilitychange', onVisibilityChange)
+    if (!transitional || channels.loading || channels.error) return
+    const refresh = () => { if (!document.hidden) reloadChannels() }
+    const timer = window.setTimeout(refresh, 2000)
+    document.addEventListener('visibilitychange', refresh)
     return () => {
-      active = false
       window.clearTimeout(timer)
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-      controller?.abort()
+      document.removeEventListener('visibilitychange', refresh)
     }
-  }, [hasTransitionalChannel, loading])
+  }, [transitional, channels.loading, channels.error, reloadChannels])
 
   const metrics = useMemo(() => {
-    if (!snapshot) return null
     const activeModels = snapshot.models.filter((m) => m.enabled && m.providerEnabled)
     const inactiveModels = Math.max(0, snapshot.models.length - activeModels.length)
     const chatModels = activeModels.filter((m) => m.modelType === 'CHAT').length
@@ -452,7 +363,7 @@ export function OverviewPage() {
           <>
             <Button variant='outline' size='sm' onClick={reload}>
               <RefreshCw className={'size-3.5' + (loading ? ' su-spin' : '')} aria-hidden='true' />
-              {loading ? '重试' : '刷新'}
+              {loading ? '刷新中…' : '刷新'}
             </Button>
             <Button size='sm' onClick={() => navigate('/playground')}>
               <MessageSquareCode className='size-3.5' aria-hidden='true' />
@@ -462,21 +373,12 @@ export function OverviewPage() {
         }
       >
         <div className='saas-ui-enter flex flex-col gap-5 pb-6'>
-          {snapshot && snapshot.failures.length > 0 && (
-            <div className='af-alert-box' role='alert'>
-              <div className='flex items-center gap-2'>
-                <AlertTriangle className='size-4 shrink-0' aria-hidden='true' />
-                <span>
-                  部分总览数据加载失败（
-                  {snapshot.failures.map((item) => `${item.label}：${item.reason}`).join('；')}
-                  ）
-                </span>
-              </div>
-              <Button variant='outline' size='sm' className='h-7 shrink-0 text-xs' onClick={reload}>
-                重新加载
-              </Button>
+          {failures.map((section) => (
+            <div key={section.label} className='af-alert-box flex items-center justify-between gap-2' role='alert'>
+              <span>{section.label}加载失败{section.updatedAt != null ? `，显示 ${new Date(section.updatedAt).toLocaleTimeString()} 的结果` : ''}（{section.error}）</span>
+              <Button variant='outline' size='sm' onClick={section.reload}>重试{section.label}</Button>
             </div>
-          )}
+          ))}
           {metrics && metrics.alerts.length > 0 && (
             <div className='flex flex-col gap-2'>
               {metrics.alerts.map((item) => (
@@ -499,10 +401,7 @@ export function OverviewPage() {
 
           {/* KPI Bento Grid */}
           <div className='grid grid-cols-1 gap-3.5 @2xl:grid-cols-2 @5xl:grid-cols-4'>
-            {loading && !metrics ? (
-              [1, 2, 3, 4].map((key) => <Skeleton key={key} className='h-36 rounded-(--radius-card)' />)
-            ) : metrics ? (
-              <>
+            {models.data == null ? <PendingCard {...models} /> : (
                 <Link to='/providers' className='group block no-underline'>
                   <Card className='h-full justify-between gap-3 rounded-(--radius-card) p-4 transition-[border-color,box-shadow] group-hover:border-(--border-strong) group-hover:shadow-(--shadow-sm)'>
                     <div className='flex items-center justify-between gap-2'>
@@ -520,7 +419,7 @@ export function OverviewPage() {
                         variant='secondary'
                         className={`af-badge ${metrics.activeModels > 0 ? 'af-badge-info' : ''}`}
                       >
-                        {metrics.providersCount} 家厂商
+                        {providers.data ? metrics.providersCount + ' 家厂商' : providers.error ? '厂商暂不可用' : '厂商加载中'}
                       </Badge>
                     </div>
                     <div className='flex items-baseline gap-1.5 tabular-nums'>
@@ -538,7 +437,9 @@ export function OverviewPage() {
                     </div>
                   </Card>
                 </Link>
+            )}
 
+            {agents.data == null ? <PendingCard {...agents} /> : (
                 <Link to='/agents' className='group block no-underline'>
                   <Card className='h-full justify-between gap-3 rounded-(--radius-card) p-4 transition-[border-color,box-shadow] group-hover:border-(--border-strong) group-hover:shadow-(--shadow-sm)'>
                     <div className='flex items-center justify-between gap-2'>
@@ -576,13 +477,15 @@ export function OverviewPage() {
                     <div className='flex flex-col gap-1.5'>
                       <DotMatrix columns={metrics.agentDots} />
                       <div className='flex items-center justify-between text-[0.72rem] text-muted-foreground tabular-nums'>
-                        <span>{metrics.mcpCount} MCP · {metrics.totalTools} 工具</span>
+                        <span>{tools.data ? metrics.mcpCount + ' MCP · ' + metrics.totalTools + ' 工具' : tools.error ? 'MCP 暂不可用' : 'MCP 加载中'}</span>
                         <ArrowUpRight className='size-3.5 opacity-0 transition-opacity group-hover:opacity-100' aria-hidden='true' />
                       </div>
                     </div>
                   </Card>
                 </Link>
+            )}
 
+            {knowledge.data == null ? <PendingCard {...knowledge} /> : (
                 <Link to='/knowledge-bases' className='group block no-underline'>
                   <Card className='h-full justify-between gap-3 rounded-(--radius-card) p-4 transition-[border-color,box-shadow] group-hover:border-(--border-strong) group-hover:shadow-(--shadow-sm)'>
                     <div className='flex items-center justify-between gap-2'>
@@ -615,7 +518,9 @@ export function OverviewPage() {
                     </div>
                   </Card>
                 </Link>
+            )}
 
+            {channels.data == null ? <PendingCard {...channels} /> : (
                 <Link to='/channels' className='group block no-underline'>
                   <Card className='h-full justify-between gap-3 rounded-(--radius-card) p-4 transition-[border-color,box-shadow] group-hover:border-(--border-strong) group-hover:shadow-(--shadow-sm)'>
                     <div className='flex items-center justify-between gap-2'>
@@ -660,14 +565,13 @@ export function OverviewPage() {
                     <div className='flex flex-col gap-1.5'>
                       <DotMatrix columns={metrics.runPulseDots} />
                       <div className='flex items-center justify-between text-[0.72rem] text-muted-foreground tabular-nums'>
-                        <span>积压 {metrics.pendingInbox} · 总运行 {snapshot?.runsTotal ?? 0}</span>
+                        <span>积压 {metrics.pendingInbox} · 总运行 {count.data ?? '—'}</span>
                         <ArrowUpRight className='size-3.5 opacity-0 transition-opacity group-hover:opacity-100' aria-hidden='true' />
                       </div>
                     </div>
                   </Card>
                 </Link>
-              </>
-            ) : null}
+            )}
           </div>
 
           {/* Main 2-column Workspace Grid */}
@@ -715,7 +619,7 @@ export function OverviewPage() {
               </div>
 
               <div className='af-well'>
-                {loading && !snapshot ? (
+                {runs.error && !runs.data ? <p className='p-4 text-sm'>运行记录暂不可用</p> : !runs.data ? (
                   <div className='grid gap-2'>
                     {[1, 2, 3, 4].map((k) => (
                       <Skeleton key={k} className='h-20 rounded-(--radius-control)' />
@@ -808,7 +712,7 @@ export function OverviewPage() {
                 </div>
 
                 <div className='af-well'>
-                  {loading && !metrics ? (
+                  {agents.error && !agents.data ? <p className='p-4 text-sm'>Agent 暂不可用</p> : !agents.data ? (
                     <div className='grid gap-2'>
                       {[1, 2, 3].map((k) => (
                         <Skeleton key={k} className='h-14 rounded-(--radius-control)' />
@@ -842,8 +746,8 @@ export function OverviewPage() {
                               <div className='truncate text-[0.84375rem] font-medium text-foreground'>{agent.name}</div>
                               <div className='af-mono mt-0.5 truncate text-[0.71rem] text-muted-foreground'>
                                 {agent.modelDisplayName ?? agent.modelCode}
-                                {agent.knowledgeBaseIds.length > 0 && ` · ${agent.knowledgeBaseIds.length} 知识库`}
-                                {(agent.mcpBindings?.length ?? 0) > 0 && ` · ${agent.mcpBindings.length} MCP`}
+                                {agent.knowledgeCount > 0 && ` · ${agent.knowledgeCount} 知识库`}
+                                {agent.mcpCount > 0 && ` · ${agent.mcpCount} MCP`}
                               </div>
                             </div>
                             <span className='inline-flex items-center gap-1 rounded-(--radius-badge) border border-border bg-(--surface-subtle) px-2 py-1 text-xs font-medium text-muted-foreground transition-colors group-hover:border-(--brand-border) group-hover:bg-(--brand-soft) group-hover:text-(--link)'>

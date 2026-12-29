@@ -11,6 +11,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -77,19 +78,28 @@ public class KnowledgeAdminController {
         return ApiResponse.ok(service.rebuild(id));
     }
 
-    @GetMapping("/{id}/documents")
-    public ApiResponse<List<KnowledgeDocument>> documents(@PathVariable long id) {
-        return ApiResponse.ok(service.documents(id));
+    @GetMapping(value = "/{id}/documents", params = "!watch")
+    public ApiResponse<PageResult<KnowledgeDocument>> documents(@PathVariable long id,
+            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "20") int pageSize) {
+        return ApiResponse.ok(service.documents(id, page, pageSize));
+    }
+
+    @GetMapping(value = "/{id}/documents", params = "watch=true")
+    public ApiResponse<KnowledgeProgress> progress(@PathVariable long id,
+            @RequestParam(required = false) List<Long> jobIds) {
+        return ApiResponse.ok(service.progress(id, jobIds == null ? List.of() : jobIds));
     }
 
     @PostMapping("/{id}/preview")
     public ApiResponse<ChunkPreview> preview(@PathVariable long id,
+                                            @AuthenticationPrincipal(expression = "id") Long userId,
+                                            @RequestParam(required = false) String previewId,
                                             @RequestParam(required = false) MultipartFile file,
                                             @RequestParam(required = false) Long documentId,
                                             @RequestParam String config,
                                             @RequestParam(defaultValue = "1") int page,
                                             @RequestParam(defaultValue = "10") int pageSize) {
-        return ApiResponse.ok(previews.preview(id, documentId, file, config, page, pageSize));
+        return ApiResponse.ok(previews.preview(userId, id, documentId, file, previewId, config, page, pageSize));
     }
 
     @PostMapping("/{id}/documents")

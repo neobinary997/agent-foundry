@@ -36,10 +36,7 @@
         (SELECT COUNT(1) FROM llm_model m WHERE m.provider_id = p.id) AS model_count
     </sql>
 
-    <select id="findAll" resultMap="LlmProviderResultMap">
-        SELECT
-            <include refid="SelectColumns"/>
-        FROM llm_provider p
+    <sql id="ListFilter">
         <where>
             <if test="keyword != null and keyword != ''">
                 AND (
@@ -55,6 +52,20 @@
                 AND p.enabled = #{enabled}
             </if>
         </where>
+    </sql>
+
+    <select id="findSummaries" resultType="com.agentfoundry.llm.ProviderAdminService$Summary">
+        SELECT p.id
+        FROM llm_provider p
+        <include refid="ListFilter"/>
+        ORDER BY p.id DESC
+    </select>
+
+    <select id="findAll" resultMap="LlmProviderResultMap">
+        SELECT
+            <include refid="SelectColumns"/>
+        FROM llm_provider p
+        <include refid="ListFilter"/>
         ORDER BY p.id DESC
     </select>
 

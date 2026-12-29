@@ -6,6 +6,7 @@ type Result<T> = {
   source: Loader<T>
   revision: number
   rows?: T
+  updatedAt?: number
   error?: string
 }
 
@@ -19,13 +20,14 @@ export function useListResult<T>(load: Loader<T>) {
     const { signal } = controller
     load(signal).then(
       (rows) => {
-        if (!signal.aborted) setResult({ source: load, revision, rows })
+        if (!signal.aborted) setResult({ source: load, revision, rows, updatedAt: Date.now() })
       },
       (error: unknown) => {
         if (signal.aborted) return
         setResult((previous) => ({
           source: load,
           revision,
+          updatedAt: previous?.source === load ? previous.updatedAt : undefined,
           rows: previous?.source === load ? previous.rows : undefined,
           error: error instanceof Error ? error.message : '加载数据失败',
         }))
@@ -38,6 +40,7 @@ export function useListResult<T>(load: Loader<T>) {
   const loading = current?.revision !== revision
   return {
     data: current?.rows,
+    updatedAt: current?.updatedAt,
     loading,
     error: loading ? undefined : current?.error,
     reload,

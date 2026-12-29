@@ -1,9 +1,11 @@
 package com.agentfoundry.channel.feishu;
 
+import com.agentfoundry.channel.ChannelConnection;
 import com.agentfoundry.channel.StreamingReplySink;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 public final class FeishuStreamingCardSink implements StreamingReplySink {
@@ -14,6 +16,7 @@ public final class FeishuStreamingCardSink implements StreamingReplySink {
     private static final String FAILED = "处理失败，请稍后重试。";
 
     private final FeishuCardApi api;
+    private final CompletableFuture<Boolean> publish;
     private final String messageId;
     private final String chatId;
     private final Thread worker;
@@ -27,6 +30,27 @@ public final class FeishuStreamingCardSink implements StreamingReplySink {
     private String pendingTool;
 
     public FeishuStreamingCardSink(FeishuCardApi api, String messageId, String chatId) {
+        this(api, messageId, chatId, CompletableFuture.completedFuture(true));
+    }
+
+    static ChannelConnection.Draft prepare(FeishuCardApi api, String messageId, String chatId) {
+        var publish = new CompletableFuture<Boolean>();
+        var sink = new FeishuStreamingCardSink(api, messageId, chatId, publish);
+        return new ChannelConnection.Draft() {
+            public StreamingReplySink publish() {
+                if (!publish.complete(true)) throw new IllegalStateException("卡片已处理");
+                return sink;
+            }
+
+            public void close() {
+                if (publish.complete(false)) sink.close();
+            }
+        };
+    }
+
+    private FeishuStreamingCardSink(FeishuCardApi api, String messageId, String chatId,
+                                    CompletableFuture<Boolean> publish) {
+        this.publish = publish;
         this.api = api;
         this.messageId = messageId;
         this.chatId = chatId;
@@ -107,6 +131,7 @@ public final class FeishuStreamingCardSink implements StreamingReplySink {
     }
 
     private void deliver() {
+        long start = System.nanoTime();
         String cardId = null;
         String stage = "创建卡片";
         String reason = "";
@@ -117,8 +142,10 @@ public final class FeishuStreamingCardSink implements StreamingReplySink {
         int toolUpdates = 0;
         try {
             cardId = api.createCard(INITIAL);
+            if (!publish.join()) return;
             stage = "发送卡片";
             route = api.sendCardWithRoute(messageId, chatId, cardId);
+            log.debug("Feishu card sent, draftToSendMs={}", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
             stage = "更新卡片";
             long nextUpdate = System.nanoTime();
             while (true) {
@@ -169,12 +196,15 @@ public final class FeishuStreamingCardSink implements StreamingReplySink {
                 try {
                     api.closeCard(cardId, ++sequence);
                     closeStatus = "关流成功";
+                    log.debug("Feishu card closed, draftToCloseMs={}", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
                 } catch (RuntimeException ex) {
                     closeStatus = describe("关流", ex);
                     log.warn("飞书流式卡片关闭失败");
                 }
             }
         }
+        // A draft may fail to initialize before its connection is revalidated. Never fall back on abandonment.
+        if (!publish.join()) return;
         if (reason.isEmpty()) {
             String tools = toolUpdates > 0 ? "，工具进度 " + toolUpdates + " 次" : "";
             summary = bounded("流式卡片，" + route + "，更新 " + (sequence - 1) + " 次" + tools + "，" + closeStatus);

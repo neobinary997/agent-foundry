@@ -1,5 +1,8 @@
 server:
   forward-headers-strategy: none
+  compression:
+    enabled: true
+    mime-types: text/html,text/css,text/javascript,application/javascript,image/svg+xml
   port: 8080
   servlet:
     session:
@@ -53,6 +56,10 @@ mybatis:
 auth:
   idle-timeout: ${AUTH_IDLE_TIMEOUT:2h}
   max-lifetime: ${AUTH_MAX_LIFETIME:24h}
+
+runtime:
+  model-max-active: ${MODEL_MAX_ACTIVE:16}
+  model-max-waiting: ${MODEL_MAX_WAITING:48}
 
 crypto:
   master-key: ${CRYPTO_KEY:}

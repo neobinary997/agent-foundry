@@ -147,7 +147,7 @@ export function MoreActions({ name, enabled, busy, disabled, onToggle, onDelete 
   )
 }
 
-type PaginationProps = { total: number; page: number; pages: number } & (
+type PaginationProps = { total: number | null; page: number; pages: number; hasMore?: boolean } & (
   | { query: ListQuery }
   | { onPageChange: (page: number) => void; disabled: boolean }
 )
@@ -159,7 +159,7 @@ export function Pagination(props: PaginationProps) {
   const disabled = 'disabled' in props && props.disabled
   return (
     <PaginationRoot className='su-pagination mx-0 w-auto justify-end' aria-label='分页'>
-      <span>共 {total} 条</span>
+      {total != null && <span>共 {total} 条</span>}
       {query && <>
         <Select aria-label='每页行数' value={String(query.pageSize)}
           onValueChange={(value) => query.setPageSize(Number(value))}
@@ -169,8 +169,8 @@ export function Pagination(props: PaginationProps) {
       </>}
       <Button type='button' variant='ghost' size='icon' aria-label='上一页' disabled={disabled || page <= 1}
         onClick={() => setPage(page - 1)}><ChevronLeft size={16} /></Button>
-      <span aria-live='polite' className='su-page-index'>{page} / {pages}</span>
-      <Button type='button' variant='ghost' size='icon' aria-label='下一页' disabled={disabled || page >= pages}
+      <span aria-live='polite' className='su-page-index'>{total == null ? `第 ${page} 页` : `${page} / ${pages}`}</span>
+      <Button type='button' variant='ghost' size='icon' aria-label='下一页' disabled={disabled || (props.hasMore == null ? page >= pages : !props.hasMore)}
         onClick={() => setPage(page + 1)}><ChevronRight size={16} /></Button>
       {query && (
         <Button type='button' variant='ghost' size='icon' className='su-end-page' aria-label='末页'

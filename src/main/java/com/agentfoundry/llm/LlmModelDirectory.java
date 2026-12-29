@@ -2,9 +2,12 @@ package com.agentfoundry.llm;
 
 import java.util.Collection;
 import java.util.Map;
+import java.util.List;
 import java.util.Optional;
 
 public interface LlmModelDirectory {
+
+    List<Long> findIdsByDisplayName(String lowerKeyword);
 
     Optional<ModelSummary> findModel(long modelId);
 

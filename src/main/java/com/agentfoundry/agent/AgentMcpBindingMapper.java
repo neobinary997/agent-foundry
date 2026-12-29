@@ -14,7 +14,7 @@ interface AgentMcpBindingMapper {
 
     long countByMcpServerId(@Param("mcpServerId") Long mcpServerId);
 
-    int insert(AgentMcpBindingEntity entity);
+    int insertBatch(@Param("rows") List<AgentMcpBindingEntity> rows);
 
     int deleteByAgentId(@Param("agentId") Long agentId);
 

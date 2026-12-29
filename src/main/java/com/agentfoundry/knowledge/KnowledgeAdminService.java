@@ -130,9 +130,21 @@ public class KnowledgeAdminService {
         mapper.deleteBase(id);
     }
 
-    public List<KnowledgeDocument> documents(long id) {
-        requireBase(id, false);
-        return mapper.documents(id, null);
+    public PageResult<KnowledgeDocument> documents(long id, int page, int pageSize) {
+        var base = requireBase(id, false);
+        int size = Math.clamp(pageSize, 1, 100);
+        int current = Math.max(1, page);
+        var rows = mapper.documents(id, null, (long) (current - 1) * size, size);
+        return new PageResult<>(rows, base.documentCount(), current, size);
+    }
+
+    public KnowledgeProgress progress(long id, List<Long> ids) {
+        if (ids.size() > 100 || ids.stream().anyMatch(value -> value == null || value <= 0)) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "任务标识无效或数量超过 100");
+        }
+        var state = mapper.state(id);
+        if (state == null) throw new BizException(ErrorCode.NOT_FOUND, "知识库不存在");
+        return new KnowledgeProgress(state, mapper.progress(id, ids));
     }
 
     public KnowledgeDocument upload(long id, MultipartFile file) {
@@ -221,7 +233,7 @@ public class KnowledgeAdminService {
     }
 
     private KnowledgeDocument requireDocument(long id, long docId) {
-        return mapper.documents(id, docId).stream().findFirst()
+        return mapper.documents(id, docId, 0, 1).stream().findFirst()
                 .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "文档不存在"));
     }
 

@@ -12,16 +12,7 @@ import { discardCsrf } from './api/client'
 import { LoginPage } from './pages/LoginPage'
 import { ChangePasswordPage } from './pages/ChangePasswordPage'
 import { ConsoleLayout } from './pages/ConsoleLayout'
-import { OverviewPage } from './pages/OverviewPage'
-import { ProvidersPage } from './pages/ProvidersPage'
-import { KnowledgeBasesPage } from './pages/KnowledgeBasesPage'
 import { legacyModelPath } from './utils/provider-models'
-import { McpServersPage } from './pages/McpServersPage'
-import { AgentsPage } from './pages/AgentsPage'
-import { PlaygroundPage } from './pages/PlaygroundPage'
-import { ChannelsPage } from './pages/ChannelsPage'
-import { RunsPage } from './pages/RunsPage'
-import { UsersPage } from './pages/UsersPage'
 
 function LegacyModelsRoute() {
   return <Navigate replace to={legacyModelPath(useLocation().search)} />
@@ -80,19 +71,19 @@ const router = createBrowserRouter([
     hydrateFallbackElement: <LoadingSplash text='正在加载控制台…' />,
     Component: ProtectedConsole,
     children: [
-      { index: true, Component: OverviewPage },
-      { path: 'providers', Component: ProvidersPage },
-      { path: 'knowledge-bases', Component: KnowledgeBasesPage },
+      { index: true, lazy: async () => ({ Component: (await import('./pages/OverviewPage')).OverviewPage }) },
+      { path: 'providers', lazy: async () => ({ Component: (await import('./pages/ProvidersPage')).ProvidersPage }) },
+      { path: 'knowledge-bases', lazy: async () => ({ Component: (await import('./pages/KnowledgeBasesPage')).KnowledgeBasesPage }) },
       { path: 'models', Component: LegacyModelsRoute },
-      { path: 'mcp-servers', Component: McpServersPage },
-      { path: 'channels', Component: ChannelsPage },
-      { path: 'agents', Component: AgentsPage },
-      { path: 'playground', Component: PlaygroundPage },
-      { path: 'runs', Component: RunsPage },
+      { path: 'mcp-servers', lazy: async () => ({ Component: (await import('./pages/McpServersPage')).McpServersPage }) },
+      { path: 'channels', lazy: async () => ({ Component: (await import('./pages/ChannelsPage')).ChannelsPage }) },
+      { path: 'agents', lazy: async () => ({ Component: (await import('./pages/AgentsPage')).AgentsPage }) },
+      { path: 'playground', lazy: async () => ({ Component: (await import('./pages/PlaygroundPage')).PlaygroundPage }) },
+      { path: 'runs', lazy: async () => ({ Component: (await import('./pages/RunsPage')).RunsPage }) },
       {
         Component: SuperAdminRoute,
         children: [
-          { path: 'users', Component: UsersPage },
+          { path: 'users', lazy: async () => ({ Component: (await import('./pages/UsersPage')).UsersPage }) },
           { path: 'login-logs', lazy: async () => ({ Component: (await import('./pages/LoginLogsPage')).LoginLogsPage }) },
         ],
       },

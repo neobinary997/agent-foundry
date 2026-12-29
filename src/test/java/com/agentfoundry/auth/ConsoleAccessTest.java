@@ -25,6 +25,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.*;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
 import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
@@ -38,6 +39,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
@@ -52,6 +54,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -286,7 +289,7 @@ class ConsoleAccessTest {
                     .andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].sessionKey")
                             .value("PLAYGROUND:3:" + own));
             mvc.perform(get(path + "/PLAYGROUND:3:" + own + "/messages").session(client))
-                    .andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].content").value(own));
+                    .andExpect(jsonPath("$.data.items.length()").value(1)).andExpect(jsonPath("$.data.items[0].content").value(own));
             for (String suffix : List.of(foreign, "legacy", "missing", "conflict")) {
                 String key = "PLAYGROUND:3:" + suffix;
                 mvc.perform(get(path + "/" + key + "/messages").session(client)).andExpect(status().isNotFound());
@@ -318,13 +321,138 @@ class ConsoleAccessTest {
         mvc.perform(write(mine, delete(path + "/PLAYGROUND:3:mine"))).andExpect(status().isConflict());
         mvc.perform(get("/api/admin/runs/14").session(other)).andExpect(status().isNotFound());
         mvc.perform(get(path + "/PLAYGROUND:3:mine/messages").session(mine))
-                .andExpect(jsonPath("$.data[0].content").value("mine"));
+                .andExpect(jsonPath("$.data.items[0].content").value("mine"));
         mvc.perform(write(mine, delete(path + "/PLAYGROUND:4:removable"))).andExpect(status().isOk());
         mvc.perform(get("/api/admin/runs").session(mine).param("sourceType", "PLAYGROUND").param("agentId", "4"))
                 .andExpect(jsonPath("$.data.total").value(1)).andExpect(jsonPath("$.data.items[0].id").value(19));
         mvc.perform(get("/api/admin/runs/19").session(mine)).andExpect(jsonPath("$.data.messages").isEmpty());
         mvc.perform(get("/api/admin/runs/19").session(other)).andExpect(status().isNotFound());
         assertThat(runAdminService.getDetail(19L, 7L).run().sourceType()).isEqualTo("PLAYGROUND");
+    }
+
+    @Test
+    @Transactional
+    void playgroundHistoryPagesByWholeTurnsAndResetsMissingCursors() throws Exception {
+        var jdbc = new JdbcTemplate(transactions.getDataSource());
+        jdbc.update("""
+                INSERT INTO chat_session(id, session_key, source_type, owner_user_id, agent_id)
+                VALUES (800, 'PLAYGROUND:80:cursor', 'PLAYGROUND', 80, 80)
+                """);
+        jdbc.update("""
+                INSERT INTO agent_run(id, session_id, agent_id, owner_user_id, status) VALUES
+                (810, 800, 80, 80, 'COMPLETED'), (811, 800, 80, 80, 'COMPLETED'),
+                (812, 800, 80, 80, 'COMPLETED'), (813, 800, 80, 81, 'COMPLETED')
+                """);
+        jdbc.update("""
+                INSERT INTO chat_message(id, session_id, run_id, role, content) VALUES
+                (820, 800, 810, 'USER', 'first'), (821, 800, 810, 'ASSISTANT', 'one'),
+                (822, 800, 811, 'USER', 'second'), (823, 800, 811, 'ASSISTANT', 'call'),
+                (824, 800, 811, 'TOOL', 'result'), (825, 800, 811, 'ASSISTANT', 'two'),
+                (826, 800, 812, 'USER', 'third'), (827, 800, 812, 'ASSISTANT', 'three'),
+                (828, 800, 813, 'USER', 'foreign')
+                """);
+        String path = "/api/playground/sessions/PLAYGROUND:80:cursor/messages";
+        var owner = signedIn(80, "ADMIN");
+        mvc.perform(get(path).session(owner).param("limit", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[*].id", contains(826, 827)))
+                .andExpect(jsonPath("$.data.hasMore").value(true)).andExpect(jsonPath("$.data.reset").value(false));
+        mvc.perform(get(path).session(owner).param("beforeId", "824").param("limit", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[*].id", contains(826, 827)))
+                .andExpect(jsonPath("$.data.reset").value(true));
+        mvc.perform(get(path).session(owner).param("beforeId", "826").param("limit", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[*].id", contains(822, 823, 824, 825)))
+                .andExpect(jsonPath("$.data.hasMore").value(true));
+        mvc.perform(get(path).session(owner).param("beforeId", "822").param("limit", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[*].id", contains(820, 821)))
+                .andExpect(jsonPath("$.data.hasMore").value(false));
+        mvc.perform(get(path).session(owner).param("afterId", "821").param("limit", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[*].id", contains(822, 823, 824, 825)))
+                .andExpect(jsonPath("$.data.hasMore").value(true));
+        mvc.perform(get(path).session(owner).param("afterId", "823").param("limit", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[*].id", contains(824, 825, 826, 827)))
+                .andExpect(jsonPath("$.data.hasMore").value(false));
+        mvc.perform(get(path).session(owner).param("afterId", "827"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
+        mvc.perform(get(path).session(owner).param("beforeId", "826").param("afterId", "823"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(path).session(owner).param("limit", "51")).andExpect(status().isBadRequest());
+        for (String cursor : List.of("beforeId", "afterId")) {
+            mvc.perform(get(path).session(signedIn(81, "SUPER_ADMIN")).param(cursor, "823"))
+                    .andExpect(status().isNotFound());
+            mvc.perform(get(path).session(owner).param(cursor, "828").param("limit", "1"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.reset").value(true))
+                    .andExpect(jsonPath("$.data.items[*].id", contains(826, 827)));
+        }
+        mvc.perform(write(owner, delete(path))).andExpect(status().isOk());
+        for (String cursor : List.of("beforeId", "afterId")) {
+            mvc.perform(get(path).session(owner).param(cursor, "823"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.reset").value(true))
+                    .andExpect(jsonPath("$.data.hasMore").value(false)).andExpect(jsonPath("$.data.items").isEmpty());
+        }
+        assertThat(jdbc.queryForList("SELECT id FROM chat_message WHERE session_id=800", Long.class))
+                .containsExactly(828L);
+    }
+
+    @Test
+    @Transactional
+    void queuedAndRunningPlaygroundRunsBlockClearingAndDeletionAcrossTabs() throws Exception {
+        var jdbc = new JdbcTemplate(transactions.getDataSource());
+        jdbc.update("""
+                INSERT INTO chat_session(id, session_key, source_type, owner_user_id, agent_id)
+                VALUES (830, 'PLAYGROUND:81:active', 'PLAYGROUND', 81, 81)
+                """);
+        jdbc.update("""
+                INSERT INTO agent_run(id, session_id, agent_id, owner_user_id, status)
+                VALUES (831, 830, 81, 81, 'QUEUED')
+                """);
+        jdbc.update("""
+                INSERT INTO chat_message(id, session_id, run_id, role, content)
+                VALUES (832, 830, 831, 'USER', 'keep')
+                """);
+        String path = "/api/playground/sessions/PLAYGROUND:81:active";
+        var owner = signedIn(81, "ADMIN");
+        for (String state : List.of("QUEUED", "RUNNING")) {
+            jdbc.update("UPDATE agent_run SET status=? WHERE id=831", state);
+            mvc.perform(write(owner, delete(path + "/messages"))).andExpect(status().isConflict());
+            mvc.perform(write(owner, delete(path))).andExpect(status().isConflict());
+            mvc.perform(get(path + "/messages").session(owner)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.items[*].content", contains("keep")));
+        }
+        jdbc.update("UPDATE agent_run SET status='FAILED' WHERE id=831");
+        mvc.perform(write(owner, delete(path + "/messages"))).andExpect(status().isOk());
+        mvc.perform(write(owner, delete(path))).andExpect(status().isOk());
+        mvc.perform(get("/api/admin/runs/831").session(owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.messages").isEmpty());
+    }
+
+    @Test
+    void runCursorAndCountRespectTheSameVisibilityAndFilters() throws Exception {
+        String path = "/api/admin/runs";
+        for (long id : List.of(7L, 8L)) {
+            var owner = signedIn(id, id == 7 ? "ADMIN" : "SUPER_ADMIN");
+            int first = id == 7 ? 18 : 11;
+            int total = id == 7 ? 2 : 1;
+            mvc.perform(get(path).session(owner).param("agentId", "3").param("sourceType", "playground")
+                            .param("countOnly", "true"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data").value(total));
+            mvc.perform(get(path).session(owner).param("agentId", "3").param("sourceType", "playground")
+                            .param("pageSize", "1").param("includeTotal", "false"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(nullValue()))
+                    .andExpect(jsonPath("$.data.hasMore").value(total > 1))
+                    .andExpect(jsonPath("$.data.items[*].id", contains(first)));
+            var next = mvc.perform(get(path).session(owner).param("agentId", "3").param("sourceType", "playground")
+                            .param("page", "2").param("pageSize", "1").param("beforeId", String.valueOf(first)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(total))
+                    .andExpect(jsonPath("$.data.hasMore").value(false));
+            if (id == 7) next.andExpect(jsonPath("$.data.items[*].id", contains(10)));
+            else next.andExpect(jsonPath("$.data.items").isEmpty());
+            mvc.perform(get(path).session(owner).param("channelId", "6").param("countOnly", "true"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data").value(1));
+            mvc.perform(get(path).session(owner).param("channelId", "6").param("includeTotal", "false"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.items[*].id", contains(13)));
+        }
+        mvc.perform(get(path).session(signedIn(7, "ADMIN")).param("beforeId", "0"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

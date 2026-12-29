@@ -53,6 +53,45 @@
         a.updated_at
     </sql>
 
+    <sql id="ListFilter">
+        <where>
+            <if test="enabled != null">AND a.enabled = #{enabled}</if>
+            <if test="keyword != null">
+                AND (strpos(lower(a.name), #{keyword}) &gt; 0
+                    OR strpos(lower(a.description), #{keyword}) &gt; 0
+                    <if test="modelIds != null and !modelIds.isEmpty()">
+                        OR a.model_id IN
+                        <foreach collection="modelIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+                    </if>)
+            </if>
+        </where>
+    </sql>
+
+    <select id="findSummaries" resultType="com.agentfoundry.agent.AgentMapper$SummaryRow">
+        SELECT a.id, a.name, a.description, a.enabled, a.model_id,
+               COALESCE(k.total, 0) AS knowledge_count, COALESCE(m.total, 0) AS mcp_count,
+               a.max_steps, a.history_window_size
+        FROM agent a
+        LEFT JOIN (SELECT agent_id, count(*) AS total FROM agent_knowledge_binding GROUP BY agent_id) k
+            ON k.agent_id = a.id
+        LEFT JOIN (SELECT agent_id, count(*) AS total FROM agent_mcp_binding GROUP BY agent_id) m
+            ON m.agent_id = a.id
+        <include refid="ListFilter"/>
+        ORDER BY a.id DESC
+    </select>
+
+    <select id="findPage" resultMap="AgentResultMap">
+        SELECT <include refid="SelectColumns"/>
+        FROM agent a
+        <include refid="ListFilter"/>
+        ORDER BY a.id DESC LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countFiltered" resultType="long">
+        SELECT count(*) FROM agent a
+        <include refid="ListFilter"/>
+    </select>
+
     <select id="findAll" resultMap="AgentResultMap">
         SELECT
             <include refid="SelectColumns"/>
@@ -72,9 +111,8 @@
         WHERE a.id = #{id}
     </select>
 
-    <select id="findByIds" resultMap="AgentResultMap">
-        SELECT
-            <include refid="SelectColumns"/>
+    <select id="findSummariesByIds" resultType="com.agentfoundry.agent.AgentSummary">
+        SELECT a.id, a.name, a.enabled
         FROM agent a
         WHERE a.id IN
         <foreach collection="ids" item="id" open="(" separator="," close=")">

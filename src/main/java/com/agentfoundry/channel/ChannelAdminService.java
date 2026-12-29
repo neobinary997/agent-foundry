@@ -49,6 +49,12 @@ public class ChannelAdminService {
         this.events = events;
     }
 
+    public record Summary(long id, String name, boolean enabled, String runtimeStatus, long pendingCount) {}
+
+    public List<Summary> summaries() {
+        return channels.summaries();
+    }
+
     public List<ChannelView> list(String keyword, Boolean enabled) {
         List<ChannelEntity> rows = channels.findAll(trimToNull(keyword), enabled);
         if (rows.isEmpty()) {

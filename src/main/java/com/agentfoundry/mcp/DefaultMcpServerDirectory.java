@@ -18,7 +18,7 @@ class DefaultMcpServerDirectory implements McpServerDirectory {
 
     @Override
     public boolean exists(long mcpServerId) {
-        return mapper.findById(mcpServerId) != null;
+        return !mapper.findSummariesByIds(List.of(mcpServerId)).isEmpty();
     }
 
     @Override
@@ -31,14 +31,8 @@ class DefaultMcpServerDirectory implements McpServerDirectory {
             return Map.of();
         }
         Map<Long, McpServerSummary> result = new LinkedHashMap<>();
-        for (McpServerEntity entity : mapper.findByIds(ids)) {
-            result.put(entity.getId(), new McpServerSummary(
-                    entity.getId(),
-                    entity.getName(),
-                    entity.getTransportType(),
-                    entity.getSyncStatus(),
-                    Boolean.TRUE.equals(entity.getEnabled())
-            ));
+        for (McpServerSummary summary : mapper.findSummariesByIds(ids)) {
+            result.put(summary.id(), summary);
         }
         return result;
     }

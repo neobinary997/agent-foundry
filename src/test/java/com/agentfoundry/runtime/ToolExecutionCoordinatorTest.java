@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -44,6 +45,7 @@ class ToolExecutionCoordinatorTest {
         ), null).build();
 
         var bothStarted = new CountDownLatch(2);
+        var fastResultVisible = new CountDownLatch(1);
         when(router.execute(any(), any(), anyInt(), any())).thenAnswer(inv -> {
             ToolCall call = inv.getArgument(1);
             bothStarted.countDown();
@@ -51,7 +53,7 @@ class ToolExecutionCoordinatorTest {
                     .as("Both read-only tools must execute concurrently")
                     .isTrue();
             if ("tc_a".equals(call.id())) {
-                Thread.sleep(60L);
+                assertThat(fastResultVisible.await(3, TimeUnit.SECONDS)).isTrue();
                 return new ToolExecutionResult(false, "result-a", 60L, "erp / read_a");
             }
             return new ToolExecutionResult(false, "result-b", 5L, "erp / read_b");
@@ -71,7 +73,12 @@ class ToolExecutionCoordinatorTest {
                         new ToolCall("tc_b", "mcp_1__read_b", "{\"id\":2}")
                 ),
                 8000,
-                events::add,
+                event -> {
+                    events.add(event);
+                    if (event instanceof AgentEvent.ToolCallFinished finished && finished.toolCallId().equals("tc_b")) {
+                        fastResultVisible.countDown();
+                    }
+                },
                 CancellationToken.none(),
                 completed -> completedIds.add(completed.call().id() + ":" + completed.outcome().result().content())
         );
@@ -85,8 +92,47 @@ class ToolExecutionCoordinatorTest {
                 "tool_call_finished",
                 "tool_call_finished"
         );
-        assertThat(((AgentEvent.ToolCallFinished) events.get(2)).toolCallId()).isEqualTo("tc_a");
-        assertThat(((AgentEvent.ToolCallFinished) events.get(3)).toolCallId()).isEqualTo("tc_b");
+        assertThat(((AgentEvent.ToolCallFinished) events.get(2)).toolCallId()).isEqualTo("tc_b");
+        assertThat(((AgentEvent.ToolCallFinished) events.get(3)).toolCallId()).isEqualTo("tc_a");
+    }
+
+    @Test
+    void limitsActiveReadOnlyCallsAndPreservesOrderAcrossBatches() throws Exception {
+        var router = mock(McpToolRouter.class);
+        var registry = ToolRegistry.builder().registerServerTools(server(), List.of(
+                new McpToolDescriptor("read_a", "读A", Map.of(), true)
+        ), null).build();
+        var started = new CountDownLatch(ToolExecutionCoordinator.MAX_PARALLEL_CALLS);
+        var release = new CountDownLatch(1);
+        var active = new AtomicInteger();
+        var peak = new AtomicInteger();
+        when(router.execute(any(), any(), anyInt(), any())).thenAnswer(inv -> {
+            peak.accumulateAndGet(active.incrementAndGet(), Math::max);
+            started.countDown();
+            try {
+                assertThat(release.await(3, TimeUnit.SECONDS)).isTrue();
+                return new ToolExecutionResult(false, "ok", 1, "erp");
+            } finally {
+                active.decrementAndGet();
+            }
+        });
+        var coordinator = new ToolExecutionCoordinator(new RunTools(registry, router, null, ignored -> {}),
+                new ToolLoopGuard(objectMapper));
+        var calls = java.util.stream.IntStream.range(0, 12)
+                .mapToObj(i -> new ToolCall("tc_" + i, "mcp_1__read_a", "{\"id\":" + i + "}")).toList();
+        var completed = new ArrayList<ToolCall>();
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var result = pool.submit(() -> coordinator.executeStep(99, 1, calls, 8000, AgentEventListener.NOOP,
+                    CancellationToken.none(), item -> completed.add(item.call())));
+            try {
+                assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
+            } finally {
+                release.countDown();
+            }
+            assertThat(result.get(3, TimeUnit.SECONDS).executedCount()).isEqualTo(12);
+        }
+        assertThat(peak.get()).isEqualTo(ToolExecutionCoordinator.MAX_PARALLEL_CALLS);
+        assertThat(completed).isEqualTo(calls);
     }
 
     @Test

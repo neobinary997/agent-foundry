@@ -38,10 +38,7 @@
         updated_at
     </sql>
 
-    <select id="findAll" resultMap="McpServerResultMap">
-        SELECT
-            <include refid="BaseColumns"/>
-        FROM mcp_server
+    <sql id="ListFilter">
         <where>
             <if test="keyword != null and keyword != ''">
                 AND (
@@ -57,6 +54,29 @@
                 AND enabled = #{enabled}
             </if>
         </where>
+    </sql>
+
+    <select id="findSummaries" resultType="com.agentfoundry.mcp.McpServerAdminService$Summary">
+        SELECT id, name, enabled, sync_status, tools_count
+        FROM mcp_server
+        <include refid="ListFilter"/>
+        ORDER BY id DESC
+    </select>
+
+    <select id="findCompact" resultType="com.agentfoundry.mcp.McpServerAdminService$ListItem">
+        SELECT id, name, description, transport_type, endpoint_url,
+               (NULLIF(btrim(auth_headers_encrypted), '') IS NOT NULL) AS has_auth_headers,
+               sync_status, tools_count, enabled
+        FROM mcp_server
+        <include refid="ListFilter"/>
+        ORDER BY id DESC
+    </select>
+
+    <select id="findAll" resultMap="McpServerResultMap">
+        SELECT
+            <include refid="BaseColumns"/>
+        FROM mcp_server
+        <include refid="ListFilter"/>
         ORDER BY id DESC
     </select>
 
@@ -72,6 +92,13 @@
             <include refid="BaseColumns"/>
         FROM mcp_server
         WHERE LOWER(name) = LOWER(#{name})
+    </select>
+
+    <select id="findSummariesByIds" resultType="com.agentfoundry.mcp.McpServerSummary">
+        SELECT id, name, transport_type, sync_status, enabled FROM mcp_server
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY id ASC
     </select>
 
     <select id="findByIds" resultMap="McpServerResultMap">

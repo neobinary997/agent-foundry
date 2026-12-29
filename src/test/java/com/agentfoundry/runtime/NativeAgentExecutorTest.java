@@ -142,6 +142,7 @@ class NativeAgentExecutorTest {
         assertThat(result.completionTokens()).isEqualTo(50);
         assertThat(result.finalText()).isEqualTo("订单 1001 已签收。");
         assertThat(events).extracting(AgentEvent::eventType).containsExactly(
+                "retrieval_started",
                 "step_started",
                 "reasoning_delta",
                 "tool_call_started",
@@ -152,18 +153,21 @@ class NativeAgentExecutorTest {
                 "step_finished",
                 "run_completed"
         );
-        AgentEvent.StepFinished firstStep = (AgentEvent.StepFinished) events.get(4);
+        var steps = events.stream().filter(AgentEvent.StepFinished.class::isInstance)
+                .map(AgentEvent.StepFinished.class::cast).toList();
+        AgentEvent.StepFinished firstStep = steps.getFirst();
         assertThat(firstStep.step()).isEqualTo(1);
         assertThat(firstStep.finishReason()).isEqualTo("tool_calls");
         assertThat(firstStep.promptTokens()).isEqualTo(100);
         assertThat(firstStep.completionTokens()).isEqualTo(20);
         assertThat(firstStep.toolCallsCount()).isEqualTo(1);
         assertThat(firstStep.contextCompacted()).isFalse();
-        AgentEvent.StepFinished secondStep = (AgentEvent.StepFinished) events.get(7);
+        AgentEvent.StepFinished secondStep = steps.getLast();
         assertThat(secondStep.step()).isEqualTo(2);
         assertThat(secondStep.finishReason()).isEqualTo("stop");
         assertThat(secondStep.toolCallsCount()).isZero();
-        AgentEvent.ToolCallStarted startedTool = (AgentEvent.ToolCallStarted) events.get(2);
+        AgentEvent.ToolCallStarted startedTool = events.stream().filter(AgentEvent.ToolCallStarted.class::isInstance)
+                .map(AgentEvent.ToolCallStarted.class::cast).findFirst().orElseThrow();
         assertThat(startedTool.toolName()).isEqualTo("get_order");
         assertThat(startedTool.displayName()).isEqualTo("erp / get_order");
         verify(recorder, atLeastOnce()).recordAssistantMessage(eq(88L), eq(99L), any(), any(), any());

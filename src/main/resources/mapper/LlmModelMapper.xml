@@ -42,11 +42,7 @@
         p.enabled AS provider_enabled
     </sql>
 
-    <select id="findAll" resultMap="LlmModelResultMap">
-        SELECT
-            <include refid="SelectColumns"/>
-        FROM llm_model m
-        LEFT JOIN llm_provider p ON p.id = m.provider_id
+    <sql id="ListFilter">
         <where>
             <if test="providerId != null">
                 AND m.provider_id = #{providerId}
@@ -65,7 +61,27 @@
                 AND m.model_type = #{modelType}
             </if>
         </where>
+    </sql>
+
+    <select id="findSummaries" resultType="com.agentfoundry.llm.ModelAdminService$Summary">
+        SELECT m.id, m.enabled, COALESCE(p.enabled, false) AS provider_enabled, m.model_type
+        FROM llm_model m
+        LEFT JOIN llm_provider p ON p.id = m.provider_id
+        <include refid="ListFilter"/>
         ORDER BY m.id DESC
+    </select>
+
+    <select id="findAll" resultMap="LlmModelResultMap">
+        SELECT
+            <include refid="SelectColumns"/>
+        FROM llm_model m
+        LEFT JOIN llm_provider p ON p.id = m.provider_id
+        <include refid="ListFilter"/>
+        ORDER BY m.id DESC
+    </select>
+
+    <select id="findIdsByDisplayName" resultType="long">
+        SELECT id FROM llm_model WHERE strpos(lower(display_name), #{keyword}) &gt; 0
     </select>
 
     <select id="findById" resultMap="LlmModelResultMap">

@@ -18,6 +18,11 @@ public class ChannelAdminController {
         this.inbox = inbox;
     }
 
+    @GetMapping(params = "summary=true")
+    public ApiResponse<List<ChannelAdminService.Summary>> summaries() {
+        return ApiResponse.ok(channels.summaries());
+    }
+
     @GetMapping
     public ApiResponse<List<ChannelView>> list(@RequestParam(name = "keyword", required = false) String keyword,
                                                 @RequestParam(name = "enabled", required = false) Boolean enabled) {

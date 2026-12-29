@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -31,7 +32,8 @@ public class ChannelLifecycleManager {
     private final CryptoService crypto;
     private final ObjectMapper json;
     private final Map<Long, ScheduledThreadPoolExecutor> workers = new ConcurrentHashMap<>();
-    private boolean stopping;
+    static final int MAX_PENDING_CALLBACKS = 128;
+    private volatile boolean stopping;
 
     public ChannelLifecycleManager(List<ChannelAdapter> adapters, ChannelMapper channels,
                                    ChannelConnections connections, ChannelInboxService inbox,
@@ -121,10 +123,10 @@ public class ChannelLifecycleManager {
                 fail(id);
             }
         }, 45, TimeUnit.SECONDS);
+        var capacity = new Semaphore(MAX_PENDING_CALLBACKS, true);
         Thread.startVirtualThread(() -> {
             try {
-                connection.start(message -> submit(worker, id, connection,
-                        () -> inbox.receive(id, connection, message)), status ->
+                connection.start(message -> enqueueMessage(worker, id, connection, capacity, message), status ->
                         submit(worker, id, connection, () -> {
                             boolean ready = "CONNECTED".equals(status);
                             if (ready) {
@@ -138,6 +140,29 @@ public class ChannelLifecycleManager {
                         }));
             } catch (Exception e) {
                 submit(worker, id, connection, () -> fail(id));
+            }
+        });
+    }
+
+    // Apply backpressure before returning to the SDK. The callback never performs database or model work.
+    private void enqueueMessage(ScheduledThreadPoolExecutor worker, long id, ChannelConnection connection,
+                                Semaphore capacity, ChannelMessage message) {
+        long received = System.nanoTime();
+        try {
+            while (!capacity.tryAcquire(50, TimeUnit.MILLISECONDS)) {
+                if (stopping || !connections.current(id, connection)) return;
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new java.util.concurrent.RejectedExecutionException("渠道接收已中断", ex);
+        }
+        // The semaphore belongs to this connection only. Discarded generations are never reused.
+        submit(worker, id, connection, () -> {
+            try {
+                inbox.receive(id, connection, message);
+            } finally {
+                capacity.release();
+                log.debug("Channel {} inbox callbackMs={}", id, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - received));
             }
         });
     }

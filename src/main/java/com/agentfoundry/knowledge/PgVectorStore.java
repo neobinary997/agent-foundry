@@ -35,6 +35,22 @@ public class PgVectorStore implements VectorStore {
         return mapper.search(scope, encode(query, scope.dimension()), topK, minScore);
     }
 
+    @Override
+    public List<Candidate> searchGroup(List<Scope> scopes, float[] query, int topK, double minScore) {
+        if (scopes.isEmpty()) return List.of();
+        var first = scopes.getFirst();
+        if (scopes.stream().anyMatch(scope -> scope.modelId() != first.modelId()
+                || scope.dimension() != first.dimension() || scope.documentId() != null)) {
+            throw new IllegalArgumentException("批量检索须使用同一模型和维度，且范围为整库");
+        }
+        if (scopes.size() == 1) {
+            return search(first, query, topK, minScore).stream()
+                    .map(match -> new Candidate(first.baseId(), match.chunkId(), match.score())).toList();
+        }
+        return mapper.searchGroup(scopes, first.modelId(), first.dimension(), encode(query, first.dimension()),
+                topK, minScore);
+    }
+
     private static String encode(float[] values, int dimension) {
         if (values.length != dimension || dimension == 0) throw new IllegalArgumentException("向量维度不匹配");
         boolean nonZero = false;

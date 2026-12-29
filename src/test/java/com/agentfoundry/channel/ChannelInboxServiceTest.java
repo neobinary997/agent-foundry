@@ -16,7 +16,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
-import org.springframework.dao.DuplicateKeyException;
 
 import java.util.List;
 import java.util.Optional;
@@ -61,7 +60,7 @@ class ChannelInboxServiceTest {
         service = new ChannelInboxService(inbox, channels, agents, connections, dispatcher, noticeExecutor, replyExecutor, false);
         channel = new ChannelEntity();
         channel.setEnabled(true);
-        when(channels.findById(1L)).thenReturn(channel);
+        when(channels.routing(1L)).thenReturn(channel);
         when(agents.findSummary(anyLong())).thenAnswer(call -> {
             long id = call.getArgument(0);
             return Optional.of(new AgentSummary(id, "Agent-" + id, Boolean.TRUE.equals(channel.getAgentEnabled())));
@@ -71,7 +70,7 @@ class ChannelInboxServiceTest {
         when(inbox.insert(any())).thenAnswer(call -> {
             ChannelInboxEntity row = call.getArgument(0);
             inserted.put(row.externalMessageId(), row);
-            return 1;
+            return row;
         });
         when(inbox.findByExternalId(eq(1L), anyString())).thenAnswer(call -> inserted.get(call.getArgument(1)));
     }
@@ -141,7 +140,7 @@ class ChannelInboxServiceTest {
 
     @Test
     void duplicateDoesNotSendAnotherNotice() {
-        doThrow(new DuplicateKeyException("duplicate")).when(inbox).insert(any());
+        org.mockito.Mockito.doReturn(null).when(inbox).insert(any());
         service.receive(1, connection, new ChannelMessage("m1", "chat", "user", ChannelChatType.DM, "hello"));
         verify(connection, never()).sendText(any(), any(), any());
         verifyNoInteractions(dispatcher);
@@ -176,8 +175,23 @@ class ChannelInboxServiceTest {
     @Test
     void replayDoesNotQueueWithoutAvailableAgent() {
         assertEquals(0, service.replay(1));
-        verify(inbox, never()).pending(anyLong());
+        verify(inbox, never()).pending(anyLong(), anyLong(), org.mockito.ArgumentMatchers.anyInt());
         verifyNoInteractions(dispatcher);
+    }
+
+    @Test
+    void replayMovesPastAnEntireBatchOfAlreadyClaimedRows() {
+        channel.setAgentId(3L);
+        channel.setAgentEnabled(true);
+        when(connections.connected(1L)).thenReturn(connection);
+        int size = ChannelInboxService.REPLAY_BATCH;
+        var rows = java.util.stream.LongStream.rangeClosed(1, size + 1)
+                .mapToObj(id -> new ChannelInboxEntity(id, 1L, "m" + id, "1:GROUP:g", null, "GROUP", "g",
+                        "u", "成员", "hello", "PENDING_AGENT", null, null, null, null, null)).toList();
+        when(inbox.pending(1L, 0, size)).thenReturn(rows.subList(0, size));
+        when(inbox.pending(1L, size, size)).thenReturn(rows.subList(size, size + 1));
+        assertEquals(0, service.replay(1));
+        verify(inbox).queue(size + 1L, 3L);
     }
 
     @ParameterizedTest
@@ -194,7 +208,7 @@ class ChannelInboxServiceTest {
         var row = new ChannelInboxEntity(10L, 1L, "m1", "1:GROUP:g", null, "GROUP", "g", "u", "成员",
                 "hello", "PENDING_AGENT", null, null, null, null, null);
         when(connections.connected(1L)).thenReturn(connection);
-        when(inbox.pending(1L)).thenReturn(List.of(row));
+        when(inbox.pending(1L, 0L, ChannelInboxService.REPLAY_BATCH)).thenReturn(List.of(row));
         when(inbox.queue(10L, 3L)).thenReturn(1, 0);
         when(connection.reply("m1", "g")).thenReturn(sink);
         var future = new CompletableFuture<DispatchOutcome>();
@@ -226,12 +240,12 @@ class ChannelInboxServiceTest {
         var first = new CompletableFuture<DispatchOutcome>();
         var done = DispatchOutcome.completed(12L, "ok");
         var started = new CountDownLatch(1);
-        when(inbox.findByExternalId(eq(1L), anyString())).thenAnswer(call -> {
-            String id = call.getArgument(1);
+        org.mockito.Mockito.doAnswer(call -> {
+            String id = call.<ChannelInboxEntity>getArgument(0).externalMessageId();
             String user = id.equals("3") ? "b" : "a";
             return new ChannelInboxEntity(Long.valueOf(id), 1L, id, "1:DM:" + user, null, "DM", "chat", user, "成员",
                     "hello", "PENDING_AGENT", null, null, null, null, null);
-        });
+        }).when(inbox).insert(any());
         when(inbox.queue(anyLong(), anyLong())).thenReturn(1);
         when(connection.reply(any(), any())).thenAnswer(call -> {
             var reply = mock(StreamingReplySink.class);
@@ -319,7 +333,7 @@ class ChannelInboxServiceTest {
         var row = new ChannelInboxEntity(10L, 1L, "m1", "1:GROUP:g", null, "GROUP", "g", "u", null,
                 "hello", "PENDING_AGENT", null, null, null, null, null);
         when(connections.connected(1L)).thenReturn(connection);
-        when(inbox.pending(1L)).thenReturn(List.of(row));
+        when(inbox.pending(1L, 0L, ChannelInboxService.REPLAY_BATCH)).thenReturn(List.of(row));
         when(inbox.queue(10L, 3L)).thenReturn(1);
         var lookup = new CountDownLatch(1);
         var release = new CountDownLatch(1);

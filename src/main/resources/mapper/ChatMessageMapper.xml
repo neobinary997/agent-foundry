@@ -79,11 +79,26 @@
         ORDER BY id ASC
     </select>
 
-    <select id="findBySessionId" resultMap="ChatMessageResultMap">
-        SELECT
-            <include refid="BaseColumns"/>
-        FROM chat_message
-        WHERE session_id = #{sessionId}
+    <select id="hasCursor" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM chat_message WHERE session_id = #{sessionId} AND id = #{cursor}
+                      <if test="turnStart">AND role = 'USER'</if>
+                      AND <include refid="OwnedPlaygroundMessage"/>)
+    </select>
+
+    <select id="turnStarts" resultType="long">
+        SELECT id FROM chat_message
+        WHERE session_id = #{sessionId} AND role = 'USER'
+          AND <include refid="OwnedPlaygroundMessage"/>
+        <if test="beforeId != null">AND id &lt; #{beforeId}</if>
+        <if test="afterId != null">AND id &gt; #{afterId}</if>
+        ORDER BY id <choose><when test="afterId != null">ASC</when><otherwise>DESC</otherwise></choose>
+        LIMIT #{limit}
+    </select>
+
+    <select id="historyRange" resultMap="ChatMessageResultMap">
+        SELECT <include refid="BaseColumns"/> FROM chat_message
+        WHERE session_id = #{sessionId} AND id &gt;= #{first}
+          <if test="end != null">AND id &lt; #{end}</if>
           AND <include refid="OwnedPlaygroundMessage"/>
         ORDER BY id ASC
     </select>

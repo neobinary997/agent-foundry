@@ -91,19 +91,27 @@ export type RunListFilter = {
   pageSize?: number
 }
 
+export type RunPage = Omit<PageResult<AgentRunView>, 'total'> & { total: number | null; hasMore: boolean }
+
+export function countRuns(filter: Omit<RunListFilter, 'page' | 'pageSize'>, signal: AbortSignal) {
+  return apiRequest<number>('/api/admin/runs' + buildQuery({ ...filter, countOnly: true }), { signal })
+}
+
 export function listRuns(
-  filter: RunListFilter,
+  filter: RunListFilter & { beforeId?: number },
   signal?: AbortSignal,
-): Promise<PageResult<AgentRunView>> {
+): Promise<RunPage> {
   const qs = buildQuery({
     agentId: filter.agentId,
     channelId: filter.channelId,
     status: filter.status,
     sourceType: filter.sourceType,
+    beforeId: filter.beforeId,
+    includeTotal: false,
     page: filter.page ?? 1,
     pageSize: filter.pageSize ?? 20,
   })
-  return apiRequest<PageResult<AgentRunView>>(`/api/admin/runs${qs}`, { signal })
+  return apiRequest<RunPage>(`/api/admin/runs${qs}`, { signal })
 }
 
 export function getRunDetail(id: number, signal?: AbortSignal): Promise<AgentRunDetailView> {

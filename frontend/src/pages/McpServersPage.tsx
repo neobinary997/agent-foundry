@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { LockKeyhole, Wrench } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -9,7 +9,8 @@ import { McpConfigEditor } from '../components/mcp-config-editor'
 import { McpHeaderFields } from '../components/mcp-header-fields'
 import { McpToolsDialog } from '../components/mcp-tools-dialog'
 import { Select } from '../components/saas-ui/select'
-import { FieldGroup, FormDialog, SwitchField } from '../components/saas-ui/form-dialog'
+import { toast } from '../components/saas-ui/toast'
+import { DialogFrame, FieldGroup, FormDialog, SwitchField } from '../components/saas-ui/form-dialog'
 import { ListFilter } from '../components/saas-ui/list-controls'
 import { useCollection } from '../hooks/use-collection'
 import { useEditor } from '../hooks/use-editor'
@@ -18,7 +19,9 @@ import { changeConfig, changeForm, EMPTY_DRAFT, resolveAuthHeaders, type McpDraf
 import {
   createMcpServer,
   deleteMcpServer,
-  listMcpServers,
+  listMcpServerItems,
+  getMcpServer,
+  type McpListItem,
   toggleMcpServerEnabled,
   updateMcpServer,
   type McpServerView,
@@ -53,7 +56,7 @@ export function McpServersPage() {
   const query = useListQuery('transportType')
   const { keyword, transportType, enabled } = query.filters
   const data = useCollection(useCallback(
-    (signal: AbortSignal) => listMcpServers({ keyword, transportType, enabled }, signal),
+    (signal: AbortSignal) => listMcpServerItems({ keyword, transportType, enabled }, signal),
     [keyword, transportType, enabled],
   ))
   const editor = useEditor(EMPTY_DRAFT, toDraft, data.reload)
@@ -77,9 +80,47 @@ export function McpServersPage() {
     editor.setDraft(changeConfig(draft, text))
   }
 
-  const latestToolsTarget = toolsTarget
-    ? (data.rows.find((row) => row.id === toolsTarget.id) ?? toolsTarget)
-    : null
+  const request = useRef<AbortController | null>(null)
+  const [pending, setPending] = useState<{ item: McpListItem; action: 'edit' | 'tools'; error?: string } | null>(null)
+  useEffect(() => () => request.current?.abort(), [])
+
+  function closePending() {
+    request.current?.abort()
+    setPending(null)
+  }
+
+  async function openDetail(item: McpListItem, action: 'edit' | 'tools') {
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    setPending({ item, action })
+    try {
+      const server = await getMcpServer(item.id, controller.signal)
+      if (controller.signal.aborted) return
+      if (server.id !== item.id) throw new Error('服务详情与所选服务不一致')
+      setPending(null)
+      if (action === 'edit') editor.edit(server)
+      else setToolsTarget(server)
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setPending({ item, action, error: error instanceof Error ? error.message : '加载服务详情失败' })
+      }
+    }
+  }
+
+  function refreshTools(id: number) {
+    data.reload()
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    void getMcpServer(id, controller.signal).then(server => {
+      if (!controller.signal.aborted && server.id === id) {
+        setToolsTarget(current => current?.id === id ? server : current)
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) toast.error('工具详情刷新失败，请重新打开工具列表')
+    })
+  }
 
   function save() {
     if (blocked) return
@@ -151,7 +192,7 @@ export function McpServersPage() {
             cell: (item) => (
               <span className='af-credentials'>
                 <LockKeyhole size={13} aria-hidden='true' />
-                {item.authHeaderKeys.join(', ') || (item.hasAuthHeaders ? '无法读取' : '无请求头')}
+                {item.hasAuthHeaders ? '已配置' : '无请求头'}
               </span>
             ),
           },
@@ -176,12 +217,12 @@ export function McpServersPage() {
         ]}
         emptyHint='添加远程 MCP 服务（Streamable HTTP / SSE），同步工具列表后即可绑定给 Agent 调用。'
         create={() => editor.create()}
-        edit={editor.edit}
+        edit={(item) => void openDetail(item, 'edit')}
         toggle={toggleMcpServerEnabled}
         remove={deleteMcpServer}
         deleteHint='此操作不可恢复。若仍有 Agent 绑定该 MCP 服务，请先解除绑定。'
         extraAction={(item) => (
-          <Button variant='link' type='button' className='af-link-btn' onClick={() => setToolsTarget(item)}>
+          <Button variant='link' type='button' className='af-link-btn' onClick={() => void openDetail(item, 'tools')}>
             工具
           </Button>
         )}
@@ -289,12 +330,30 @@ export function McpServersPage() {
         />
       </FormDialog>
 
-      {latestToolsTarget && (
+      {pending && (
+        <DialogFrame
+          open
+          title={`加载 MCP 服务 · ${pending.item.name}`}
+          labels={{ cancel: '关闭', save: '重试', saving: '加载中…' }}
+          saving={!pending.error}
+          allowCloseWhileBusy
+          onClose={closePending}
+          onSave={() => void openDetail(pending.item, pending.action)}
+          error={pending.error}
+        >
+          {!pending.error && <span role='status'>正在加载服务详情…</span>}
+        </DialogFrame>
+      )}
+
+      {toolsTarget && (
         <McpToolsDialog
-          key={latestToolsTarget.id}
-          server={latestToolsTarget}
-          onSynced={data.reload}
-          onClose={() => setToolsTarget(null)}
+          key={toolsTarget.id}
+          server={toolsTarget}
+          onSynced={() => refreshTools(toolsTarget.id)}
+          onClose={() => {
+            request.current?.abort()
+            setToolsTarget(null)
+          }}
         />
       )}
     </>

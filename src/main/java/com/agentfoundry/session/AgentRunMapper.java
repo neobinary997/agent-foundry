@@ -19,7 +19,8 @@ interface AgentRunMapper {
             @Param("sourceType") String sourceType,
             @Param("existingChannelIds") List<Long> existingChannelIds,
             @Param("limit") int limit,
-            @Param("offset") int offset
+            @Param("offset") long offset,
+            @Param("beforeId") Long beforeId
     );
 
     long countAll(
@@ -40,6 +41,8 @@ interface AgentRunMapper {
     List<RunSessionKey> findSessionKeysByRunIds(@Param("runIds") List<Long> runIds);
 
     int insert(AgentRunEntity entity);
+
+    int failInterrupted();
 
     int updateRunning(
             @Param("id") Long id,

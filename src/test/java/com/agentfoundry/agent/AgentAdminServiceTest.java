@@ -6,6 +6,7 @@ import com.agentfoundry.knowledge.KnowledgeBaseDirectory;
 import com.agentfoundry.llm.LlmModelDirectory;
 import com.agentfoundry.llm.ModelSummary;
 import com.agentfoundry.mcp.McpServerDirectory;
+import com.agentfoundry.mcp.McpServerSummary;
 import org.springframework.context.ApplicationEventPublisher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,12 +16,15 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -81,10 +85,11 @@ class AgentAdminServiceTest {
         var agent = new AgentEntity();
         agent.setId(1L);
         when(agentMapper.findById(1L)).thenReturn(agent);
-        when(mcpServerDirectory.exists(2L)).thenReturn(true);
-        when(bindingMapper.insert(any())).thenAnswer(call -> {
-            AgentMcpBindingEntity saved = call.getArgument(0);
-            when(bindingMapper.findByAgentId(1L)).thenReturn(List.of(saved));
+        when(mcpServerDirectory.findByIds(Set.of(2L))).thenReturn(Map.of(2L,
+                new McpServerSummary(2L, "erp", "SSE", "OK", true)));
+        when(bindingMapper.insertBatch(any())).thenAnswer(call -> {
+            List<AgentMcpBindingEntity> saved = call.getArgument(0);
+            when(bindingMapper.findByAgentId(1L)).thenReturn(saved);
             return 1;
         });
         var allowAll = agentAdminService.updateMcpBindings(1L, List.of(new AgentMcpBindingItem(2L, null)));
@@ -92,6 +97,50 @@ class AgentAdminServiceTest {
 
         var updated = agentAdminService.updateMcpBindings(1L, List.of(new AgentMcpBindingItem(2L, List.of())));
         assertThat(updated.mcpBindings().getFirst().allowedTools()).isEmpty();
+    }
+
+    @Test
+    void validatesAllBindingsBeforeDeletingAndInsertsInOneBatch() {
+        var agent = new AgentEntity();
+        agent.setId(1L);
+        when(agentMapper.findById(1L)).thenReturn(agent);
+        var bindings = List.of(new AgentMcpBindingItem(2L, null), new AgentMcpBindingItem(3L, List.of("read")));
+        var first = new McpServerSummary(2L, "erp", "SSE", "OK", true);
+        var second = new McpServerSummary(3L, "orders", "SSE", "OK", true);
+        when(mcpServerDirectory.findByIds(Set.of(2L, 3L)))
+                .thenReturn(Map.of(2L, first), Map.of(2L, first, 3L, second));
+        assertThatThrownBy(() -> agentAdminService.updateMcpBindings(1L, bindings))
+                .isInstanceOf(BizException.class).hasMessageContaining("id=3");
+        verify(bindingMapper, never()).deleteByAgentId(1L);
+
+        agentAdminService.updateMcpBindings(1L, bindings);
+        verify(bindingMapper).insertBatch(org.mockito.ArgumentMatchers.argThat(rows -> rows.size() == 2
+                && rows.get(0).getAllowedToolsJson() == null
+                && "[\"read\"]".equals(rows.get(1).getAllowedToolsJson())));
+    }
+
+    @Test
+    void summaryAndFilteredPageUseLightweightModelLookups() {
+        var model = chatModel(5L, true);
+        when(modelDirectory.findIdsByDisplayName("gpt")).thenReturn(List.of(5L));
+        when(agentMapper.findSummaries(true, "gpt", List.of(5L))).thenReturn(List.of(
+                new AgentMapper.SummaryRow(1L, "助手", null, true, 5L, 3, 4, 10, 20)));
+        when(modelDirectory.findModelsByIds(List.of(5L))).thenReturn(Map.of(5L, model));
+        assertThat(agentAdminService.summaries(" GPT ", true)).containsExactly(
+                new AgentAdminService.Summary(1L, "助手", null, true, true, "gpt", "GPT", 3, 4, 10, 20));
+        verify(bindingMapper, never()).findByAgentIds(any());
+
+        when(agentMapper.countFiltered(true, "gpt", List.of(5L))).thenReturn(25L);
+        var agent = new AgentEntity();
+        agent.setId(1L);
+        agent.setModelId(5L);
+        when(agentMapper.findPage(true, "gpt", List.of(5L), 20, 20L)).thenReturn(List.of(agent));
+        var page = agentAdminService.page(" GPT ", true, 2, 20);
+        assertThat(page.total()).isEqualTo(25);
+        assertThat(page.items()).hasSize(1);
+        assertThat(page.items().getFirst().modelAvailable()).isTrue();
+        assertThat(agentAdminService.page("gpt", true, Integer.MAX_VALUE, 100).items()).isEmpty();
+        assertThatThrownBy(() -> agentAdminService.page(null, null, 1, 101)).isInstanceOf(BizException.class);
     }
 
     @Test

@@ -8,7 +8,7 @@ public interface PlaygroundSessionStore {
 
     PlaygroundSessionSummary createSession(long ownerUserId, long agentId, String title);
 
-    List<ChatMessageView> listMessages(long ownerUserId, String sessionKey);
+    PlaygroundHistory history(long ownerUserId, String sessionKey, int limit, Long beforeId, Long afterId);
 
     void clearMessages(long ownerUserId, String sessionKey);
 

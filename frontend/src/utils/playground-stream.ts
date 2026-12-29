@@ -1,4 +1,5 @@
-import type { ReplyStep, ReplyStepMetrics, ReplyTool } from './playground-messages.ts'
+import { attachRunTelemetry, groupMessages, type ReplyStep, type ReplyStepMetrics, type ReplyTool } from './playground-messages.ts'
+import type { AgentRunDetailView } from '../api/runs'
 
 export type StreamMetrics = {
   runId: number
@@ -11,6 +12,13 @@ export type StreamMetrics = {
 export type PlaygroundStreamState = {
   streaming: boolean
   runId: number | null
+  sessionKey?: string
+  sessionId?: number
+  started?: boolean
+  queueMs?: number
+  retrieving?: boolean
+  confirming?: boolean
+  checking?: boolean
   step: number
   steps: ReplyStep[]
   metrics: StreamMetrics | null
@@ -26,6 +34,28 @@ export const INITIAL_STREAM_STATE: PlaygroundStreamState = {
   metrics: null,
   contextCompacted: false,
   error: null,
+}
+
+export function confirmedOutcome({ run, messages }: AgentRunDetailView) {
+  if (!['COMPLETED', 'FAILED', 'TIMEOUT', 'MAX_STEPS_EXCEEDED'].includes(run.status)) return null
+  const completed = run.status === 'COMPLETED'
+  // A disconnected stream may have delivered only a prefix. Use the persisted reply as the
+  // reconciliation source and keep any step metrics received before the disconnect.
+  const saved = completed ? groupMessages(messages).find(turn => turn.runId === run.id) : undefined
+  return (prev: PlaygroundStreamState): PlaygroundStreamState => ({
+    ...prev,
+    streaming: false,
+    checking: false,
+    confirming: false,
+    steps: saved ? attachRunTelemetry([saved], { [run.id]: prev.steps })[0].steps : completed ? [] : prev.steps,
+    error: completed ? null : run.errorMessage || '运行已结束，请查看运行详情',
+    metrics: completed ? {
+      runId: run.id,
+      steps: run.stepsCount,
+      promptTokens: run.promptTokens,
+      completionTokens: run.completionTokens,
+    } : null,
+  })
 }
 
 function updateLastStep(
@@ -45,14 +75,24 @@ export function applyPlaygroundStreamEvent(
     case 'session_info':
     case 'run_started': {
       const runId = Number(parsed.runId)
-      if (!Number.isFinite(runId)) return prev
-      return { ...prev, runId }
+      if (!Number.isSafeInteger(runId) || runId <= 0) return prev
+      return {
+        ...prev,
+        runId,
+        sessionKey: typeof parsed.sessionKey === 'string' ? parsed.sessionKey : prev.sessionKey,
+        sessionId: Number(parsed.sessionId) || prev.sessionId,
+        started: eventName === 'run_started' || prev.started,
+        queueMs: typeof parsed.queueMs === 'number' ? parsed.queueMs : prev.queueMs,
+      }
     }
+    case 'retrieval_started':
+      return { ...prev, retrieving: true }
     case 'step_started': {
       const step = Number(parsed.step ?? 0)
       return {
         ...prev,
         step,
+        retrieving: false,
         steps: [...prev.steps, { step: step > 0 ? step : prev.steps.length + 1, text: '', reasoning: '', tools: [] }],
       }
     }
@@ -155,6 +195,7 @@ export function applyPlaygroundStreamEvent(
       const userMessage = String(parsed.userMessage ?? '执行失败')
       return {
         ...prev,
+        runId: Number(parsed.runId) || prev.runId,
         streaming: false,
         error: userMessage,
       }
@@ -162,4 +203,41 @@ export function applyPlaygroundStreamEvent(
     default:
       return prev
   }
+}
+
+type StreamEvent = { name: string; data: Record<string, unknown> }
+
+// The first delta is visible immediately. Forward control events only after preceding deltas.
+export function createStreamBatch(emit: (event: StreamEvent) => void) {
+  let pending: StreamEvent | undefined
+  let frame: number | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let first = true
+  function flush() {
+    if (frame != null) cancelAnimationFrame(frame)
+    clearTimeout(timer)
+    frame = undefined
+    timer = undefined
+    const event = pending
+    pending = undefined
+    if (event) emit(event)
+  }
+  function push(event: StreamEvent) {
+    const delta = event.name === 'text_delta' || event.name === 'reasoning_delta'
+    if (!delta || first) {
+      flush()
+      emit(event)
+      first = !delta
+      return
+    }
+    if (pending?.name === event.name) {
+      pending.data.delta = String(pending.data.delta ?? '') + String(event.data.delta ?? '')
+      return
+    }
+    flush()
+    pending = { name: event.name, data: { ...event.data } }
+    frame = requestAnimationFrame(flush)
+    timer = setTimeout(flush, 80)
+  }
+  return { push, flush }
 }

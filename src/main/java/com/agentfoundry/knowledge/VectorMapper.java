@@ -15,4 +15,8 @@ interface VectorMapper {
                 @Param("version") Long version, @Param("keepVersion") boolean keepVersion);
     List<VectorStore.Match> search(@Param("scope") VectorStore.Scope scope, @Param("query") String query,
                                    @Param("topK") int topK, @Param("minScore") double minScore);
+    List<VectorStore.Candidate> searchGroup(@Param("scopes") List<VectorStore.Scope> scopes,
+                                           @Param("modelId") long modelId, @Param("dimension") int dimension,
+                                           @Param("query") String query, @Param("topK") int topK,
+                                           @Param("minScore") double minScore);
 }

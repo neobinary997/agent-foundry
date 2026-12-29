@@ -16,10 +16,10 @@
 ## 连接与入站
 
 - [渠道生命周期](../../src/main/java/com/agentfoundry/channel/ChannelLifecycleManager.java)按渠道串行处理配置和回调，握手独立执行。换连接后丢弃旧回调，但已发出的请求无法撤回。
-- SDK 回调只做[解析过滤](../../src/main/java/com/agentfoundry/channel/feishu/FeishuMessageMapper.java)和异步投递，返回后即可 ACK。**ACK 不保证落库**，此时若进程退出，尚未写入收件箱的消息可能丢失。
-- [收件箱](../../src/main/java/com/agentfoundry/channel/ChannelInboxService.java)按渠道和外部消息 ID 去重，[补跑](../business-rules.md#积压与补跑)时用条件更新避免重复认领。换绑时核对[历史归属](../business-rules.md#飞书换绑后的历史会话)。
+- SDK 回调只做[解析过滤](../../src/main/java/com/agentfoundry/channel/feishu/FeishuMessageMapper.java)和异步投递，返回后即可 ACK。同一连接的待处理消息达到上限时，回调等待空位，状态变更不占消息名额。持续过载可能推迟 ACK，使用外部消息 ID 去重。**ACK 不保证落库**，此时若进程退出，尚未写入收件箱的消息可能丢失。
+- [收件箱](../../src/main/java/com/agentfoundry/channel/ChannelInboxService.java)按渠道和外部消息 ID 去重，插入成功时直接返回记录，[补跑](../business-rules.md#积压与补跑)时按 ID 分批读取，条件更新避免重复认领。换绑时核对[历史归属](../business-rules.md#飞书换绑后的历史会话)。
 - 用户私聊或群聊 @ 当前机器人时，非文本消息去重后记为 `IGNORED`，正常模式下排队发送仅支持文本的提示。无法解析的文本或移除机器人 @ 后为空的文本直接丢弃，不进收件箱。
-- 通知、正式回复和 Agent 运行使用各自独立的 [KeyedSerialExecutor](../../src/main/java/com/agentfoundry/common/concurrent/KeyedSerialExecutor.java) 实例，渠道队列与会话执行队列物理隔离，避免回复任务占用执行队列并等待自身。过期提示应跳过。回复任务在查询姓名前后核对连接，连接被替换时终止投递。
+- 通知、正式回复和 Agent 运行使用各自独立的 [KeyedSerialExecutor](../../src/main/java/com/agentfoundry/common/concurrent/KeyedSerialExecutor.java) 实例，渠道队列与会话执行队列物理隔离，避免回复任务占用执行队列并等待自身。过期提示应跳过。回复任务可并行创建私有卡片和查询姓名。发送前再次核对连接，换代时只关闭已创建的卡片，不发送消息或降级文本。
 - 渠道层通过 [MessageDispatcher](../../src/main/java/com/agentfoundry/session/MessageDispatcher.java) 投递 `InboundMessage.ChannelInbound`，不拼装执行会话键，也不依赖 `session` 内部调度实现；管理端收件箱查询由 [ChannelAdminService](../../src/main/java/com/agentfoundry/channel/ChannelAdminService.java) 负责。
 
 ## 发送失败与排查

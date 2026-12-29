@@ -15,12 +15,22 @@
         <result property="updatedAt" column="updated_at"/>
         <result property="pendingCount" column="pending_count"/>
     </resultMap>
-    <sql id="SelectChannel">
-        SELECT c.id, c.name, c.type, c.agent_id, c.config_encrypted, c.config_summary,
-               c.enabled, c.runtime_status, c.last_error, c.created_at, c.updated_at,
+    <sql id="PendingCount">
                (SELECT COUNT(*) FROM channel_inbound_message i
                 WHERE i.channel_id = c.id AND i.status = 'PENDING_AGENT'
                   AND i.received_at &gt;= (statement_timestamp() AT TIME ZONE 'UTC') - INTERVAL '24 hours') AS pending_count
+    </sql>
+    <select id="summaries" resultType="com.agentfoundry.channel.ChannelAdminService$Summary">
+        SELECT c.id, c.name, c.enabled, c.runtime_status, <include refid="PendingCount"/>
+        FROM channel c ORDER BY c.id DESC
+    </select>
+    <select id="routing" resultMap="ChannelResultMap">
+        SELECT id, agent_id, enabled FROM channel WHERE id = #{id}
+    </select>
+    <sql id="SelectChannel">
+        SELECT c.id, c.name, c.type, c.agent_id, c.config_encrypted, c.config_summary,
+               c.enabled, c.runtime_status, c.last_error, c.created_at, c.updated_at,
+               <include refid="PendingCount"/>
         FROM channel c
     </sql>
     <select id="findAll" resultMap="ChannelResultMap">

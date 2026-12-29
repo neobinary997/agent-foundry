@@ -19,9 +19,12 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.locks.ReentrantLock;
+
 
 @Component
 public class McpClientManager implements DisposableBean {
@@ -30,8 +33,20 @@ public class McpClientManager implements DisposableBean {
     private static final String CLIENT_NAME = "AgentFoundry";
     private static final String CLIENT_VERSION = "1.0.0";
     private static final int MAX_LIST_PAGES = 50;
+    static final int MAX_CALLS_PER_SERVER = 4;
+    static final int MAX_CALLS_PER_PROCESS = 32;
 
-    private record CachedClient(String fingerprint, McpSyncClient client) {
+    private record Connection(String fingerprint, CompletableFuture<McpSyncClient> ready) {
+        boolean reusable(String requested) {
+            if (!fingerprint.equals(requested) || ready.isCompletedExceptionally()) return false;
+            var client = ready.getNow(null);
+            return client == null || client.isInitialized();
+        }
+    }
+
+    private static final class Capacity {
+        final Semaphore permits = new Semaphore(MAX_CALLS_PER_SERVER, true);
+        int references;
     }
 
     public record RawCallResult(boolean isError, String content) {
@@ -39,8 +54,10 @@ public class McpClientManager implements DisposableBean {
 
     private final HttpProperties properties;
     private final ObjectMapper objectMapper;
-    private final ConcurrentHashMap<Long, CachedClient> clientCache = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<Long, ReentrantLock> serverLocks = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, Connection> connections = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, Capacity> capacities = new ConcurrentHashMap<>();
+    private final Semaphore processPermits = new Semaphore(MAX_CALLS_PER_PROCESS, true);
+    private volatile boolean disposed;
 
     public McpClientManager(HttpProperties properties, ObjectMapper objectMapper) {
         this.properties = properties;
@@ -126,10 +143,6 @@ public class McpClientManager implements DisposableBean {
             return new RawCallResult(true, "工具调用已取消");
         }
 
-        McpSyncClient client = getOrCreateClient(config);
-        if (token.isCancelled()) {
-            return new RawCallResult(true, "工具调用已取消");
-        }
         Thread callerThread = Thread.currentThread();
         AtomicBoolean finished = new AtomicBoolean(false);
         Runnable cancelAction = () -> {
@@ -138,84 +151,105 @@ public class McpClientManager implements DisposableBean {
             }
         };
         token.onCancel(cancelAction);
+        Capacity capacity = capacities.compute(config.id(), (id, existing) -> {
+            var value = existing == null ? new Capacity() : existing;
+            value.references++;
+            return value;
+        });
+        boolean reservedServer = false;
+        boolean reservedProcess = false;
+        McpSyncClient client = null;
         try {
+            capacity.permits.acquire();
+            reservedServer = true;
+            processPermits.acquire();
+            reservedProcess = true;
+            if (token.isCancelled()) return new RawCallResult(true, "工具调用已取消");
+            client = getOrCreateClient(config);
+            if (token.isCancelled()) return new RawCallResult(true, "工具调用已取消");
             McpSchema.CallToolRequest request = new McpSchema.CallToolRequest(
                     originalToolName, arguments != null ? arguments : Map.of());
-            McpSchema.CallToolResult result = client.callTool(request);
-            return toRawCallResult(result);
+            return toRawCallResult(client.callTool(request));
+        } catch (InterruptedException ex) {
+            if (token.isCancelled()) return new RawCallResult(true, "工具调用已取消");
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("MCP 调用等待中断", ex);
         } catch (RuntimeException ex) {
-            if (token.isCancelled()) {
-                return new RawCallResult(true, "工具调用已取消");
-            }
+            if (token.isCancelled()) return new RawCallResult(true, "工具调用已取消");
             // A disconnected response does not establish whether the tool already ran.
-            invalidateIfSame(config.id(), client);
+            if (client != null) invalidateIfSame(config.id(), client);
             throw ex;
         } finally {
             finished.set(true);
             token.removeOnCancel(cancelAction);
-            if (Thread.interrupted() && !token.isCancelled()) {
-                Thread.currentThread().interrupt();
-            }
+            if (reservedProcess) processPermits.release();
+            if (reservedServer) capacity.permits.release();
+            capacities.computeIfPresent(config.id(), (id, current) -> --current.references == 0 ? null : current);
+            if (token.isCancelled()) Thread.interrupted();
         }
     }
 
     public void invalidate(long serverId) {
-        ReentrantLock lock = serverLocks.computeIfAbsent(serverId, ignored -> new ReentrantLock());
-        lock.lock();
-        try {
-            CachedClient removed = clientCache.remove(serverId);
-            if (removed != null) {
-                closeQuietly(removed.client());
-            }
-        } finally {
-            lock.unlock();
-        }
+        retire(connections.remove(serverId));
     }
 
     @Override
     public void destroy() {
-        for (Long serverId : List.copyOf(clientCache.keySet())) {
-            invalidate(serverId);
-        }
+        disposed = true;
+        for (Long serverId : List.copyOf(connections.keySet())) invalidate(serverId);
     }
 
     McpSyncClient getOrCreateClient(McpServerConfig config) {
         String fingerprint = config.configFingerprint();
-        CachedClient existing = clientCache.get(config.id());
-        if (existing != null && existing.fingerprint().equals(fingerprint) && existing.client().isInitialized()) {
-            return existing.client();
+        Connection candidate = new Connection(fingerprint, new CompletableFuture<>());
+        Connection[] previous = new Connection[1];
+        Connection connection = connections.compute(config.id(), (id, current) -> {
+            if (disposed) throw new IllegalStateException("MCP 客户端已关闭");
+            if (current != null && current.reusable(fingerprint)) return current;
+            previous[0] = current;
+            return candidate;
+        });
+        if (connection == candidate) {
+            // Connection setup outlives any individual caller. A cancelled waiter only leaves the shared future.
+            if (disposed && connections.remove(config.id(), connection)) retire(connection);
+            Thread.startVirtualThread(() -> initialize(config, candidate, previous[0]));
         }
-
-        ReentrantLock lock = serverLocks.computeIfAbsent(config.id(), ignored -> new ReentrantLock());
-        lock.lock();
         try {
-            CachedClient current = clientCache.get(config.id());
-            if (current != null && current.fingerprint().equals(fingerprint) && current.client().isInitialized()) {
-                return current.client();
-            }
-            if (current != null) {
-                clientCache.remove(config.id());
-                closeQuietly(current.client());
-            }
-            McpSyncClient created = createAndInitializeClient(config);
-            clientCache.put(config.id(), new CachedClient(fingerprint, created));
-            return created;
-        } finally {
-            lock.unlock();
+            return connection.ready().get();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("MCP 连接等待中断", ex);
+        } catch (ExecutionException ex) {
+            if (ex.getCause() instanceof RuntimeException cause) throw cause;
+            throw new IllegalStateException("MCP 连接初始化失败", ex.getCause());
         }
     }
 
-    private void invalidateIfSame(long serverId, McpSyncClient target) {
-        ReentrantLock lock = serverLocks.computeIfAbsent(serverId, ignored -> new ReentrantLock());
-        lock.lock();
+    private void initialize(McpServerConfig config, Connection connection, Connection previous) {
+        retire(previous);
+        if (connection.ready().isDone()) return;
         try {
-            CachedClient current = clientCache.get(serverId);
-            if (current != null && current.client() == target) {
-                clientCache.remove(serverId);
-                closeQuietly(current.client());
+            McpSyncClient client = createAndInitializeClient(config);
+            if (connections.get(config.id()) != connection || !connection.ready().complete(client)) {
+                closeImmediately(client);
             }
-        } finally {
-            lock.unlock();
+        } catch (RuntimeException ex) {
+            connections.remove(config.id(), connection);
+            connection.ready().completeExceptionally(ex);
+        }
+    }
+
+    private void retire(Connection connection) {
+        if (connection == null) return;
+        if (connection.ready().completeExceptionally(new IllegalStateException("MCP 连接已失效"))) return;
+        if (!connection.ready().isCompletedExceptionally()) closeQuietly(connection.ready().getNow(null));
+    }
+
+    private void invalidateIfSame(long serverId, McpSyncClient target) {
+        Connection current = connections.get(serverId);
+        if (current != null && !current.ready().isCompletedExceptionally()
+                && current.ready().getNow(null) == target && connections.remove(serverId, current)) {
+            retire(current);
         }
     }
 

@@ -36,12 +36,12 @@ public record AgentView(
         LocalDateTime createdAt,
         LocalDateTime updatedAt
 ) {
+    static boolean isAvailable(ModelSummary model) {
+        return model != null && model.enabled() && model.isChat() && model.providerEnabled();
+    }
+
     public static AgentView from(AgentEntity entity, ModelSummary model, List<AgentMcpBindingView> mcpBindings) {
-        boolean available = entity.getModelId() != null
-                && model != null
-                && model.enabled()
-                && model.isChat()
-                && model.providerEnabled();
+        boolean available = entity.getModelId() != null && isAvailable(model);
         return new AgentView(
                 entity.getId(),
                 entity.getName(),

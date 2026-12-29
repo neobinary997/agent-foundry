@@ -36,6 +36,7 @@ export type KnowledgeBase = KnowledgeBaseFields & {
 
 export type KnowledgeDocument = {
   id: number
+  jobId: number
   name: string
   sizeBytes: number
   status: KnowledgeBase['status'] | 'PENDING'
@@ -43,6 +44,14 @@ export type KnowledgeDocument = {
   lastError: string | null
   chunkCount: number
   updatedAt: string
+}
+
+export type KnowledgeProgress = {
+  state: { updatedAt: string; pendingModelId: number | null; busy: boolean }
+  tasks: (Pick<KnowledgeDocument, 'status' | 'progress' | 'lastError'> & {
+    id: number
+    documentId: number | null
+  })[]
 }
 
 export type Chunk = {
@@ -59,6 +68,7 @@ export type ChunkPreview = PageResult<Omit<Chunk, 'id'> & { charCount: number }>
   distribution: { label: string; count: number }[]
   effectiveSize: number
   previewToken: string | null
+  previewId: string | null
 }
 
 export type SearchResult = {
@@ -106,14 +116,21 @@ export function rebuildKnowledgeBase(id: number) {
   return apiRequest<KnowledgeBase>(base + '/' + id + '/rebuild', { method: 'POST' })
 }
 
-export function listDocuments(id: number, signal: AbortSignal) {
-  return apiRequest<KnowledgeDocument[]>(documents(id), { signal })
+export function listDocuments(id: number, page: number, signal: AbortSignal) {
+  return apiRequest<PageResult<KnowledgeDocument>>(documents(id) + buildQuery({ page, pageSize: 20 }), { signal })
 }
 
-export function previewChunks(id: number, source: File | number, config: ChunkSettings, page: number, signal: AbortSignal) {
+export function watchDocuments(id: number, jobIds: number[], signal: AbortSignal) {
+  return apiRequest<KnowledgeProgress>(documents(id) + buildQuery({ watch: 'true', jobIds: jobIds.join(',') }), { signal })
+}
+
+export function previewChunks(
+  id: number, source: File | number, config: ChunkSettings, page: number, signal: AbortSignal, previewId?: string,
+) {
   const body = new FormData()
+  if (previewId) body.append('previewId', previewId)
   if (typeof source === 'number') body.append('documentId', String(source))
-  else body.append('file', source)
+  else if (!previewId) body.append('file', source)
   body.append('config', JSON.stringify(config))
   body.append('page', String(page))
   body.append('pageSize', '10')

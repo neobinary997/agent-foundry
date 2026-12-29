@@ -88,6 +88,11 @@ final class FeishuChannelConnection implements ChannelConnection {
     }
 
     @Override
+    public Draft prepareReply(String messageId, String chatId) {
+        return FeishuStreamingCardSink.prepare(api, messageId, chatId);
+    }
+
+    @Override
     public StreamingReplySink reply(String messageId, String chatId) {
         return new FeishuStreamingCardSink(api, messageId, chatId);
     }

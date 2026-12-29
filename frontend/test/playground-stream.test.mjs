@@ -355,3 +355,13 @@ test('PlaygroundReply does not auto-reopen thinking panel on subsequent streamin
   assert.match(step2Html, /data-closed=""[^>]*class="af-pg-thought"/)
   assert.match(step2Html, /思考中…/)
 })
+
+test('只展示已收到的会话排队耗时和自动检索阶段', () => {
+  let state = applyPlaygroundStreamEvent(INITIAL_STREAM_STATE, 'run_started', { runId: 10, queueMs: 480 })
+  assert.equal(state.queueMs, 480)
+  state = applyPlaygroundStreamEvent(state, 'retrieval_started', {})
+  assert.equal(state.retrieving, true)
+  state = applyPlaygroundStreamEvent(state, 'step_started', { step: 1 })
+  assert.equal(state.retrieving, false)
+  assert.equal(state.queueMs, 480)
+})

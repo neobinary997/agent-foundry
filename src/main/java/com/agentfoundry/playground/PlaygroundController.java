@@ -1,6 +1,6 @@
 package com.agentfoundry.playground;
 
-import com.agentfoundry.session.ChatMessageView;
+import com.agentfoundry.session.PlaygroundHistory;
 import com.agentfoundry.auth.CurrentUser;
 import com.agentfoundry.common.api.ApiResponse;
 import jakarta.validation.Valid;
@@ -45,10 +45,13 @@ public class PlaygroundController {
     }
 
     @GetMapping("/sessions/{sessionKey}/messages")
-    public ApiResponse<List<ChatMessageView>> listMessages(
+    public ApiResponse<PlaygroundHistory> listMessages(
             @AuthenticationPrincipal CurrentUser user,
-            @PathVariable("sessionKey") String sessionKey) {
-        return ApiResponse.ok(playgroundService.listMessages(user, sessionKey));
+            @PathVariable("sessionKey") String sessionKey,
+            @RequestParam(defaultValue = "20") int limit,
+            @RequestParam(required = false) Long beforeId,
+            @RequestParam(required = false) Long afterId) {
+        return ApiResponse.ok(playgroundService.history(user, sessionKey, limit, beforeId, afterId));
     }
 
     @DeleteMapping("/sessions/{sessionKey}/messages")

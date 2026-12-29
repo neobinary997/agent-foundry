@@ -45,17 +45,11 @@
         WHERE mcp_server_id = #{mcpServerId}
     </select>
 
-    <insert id="insert" parameterType="com.agentfoundry.agent.AgentMcpBindingEntity"
-            useGeneratedKeys="true" keyProperty="id" keyColumn="id">
-        INSERT INTO agent_mcp_binding (
-            agent_id,
-            mcp_server_id,
-            allowed_tools_json
-        ) VALUES (
-            #{agentId},
-            #{mcpServerId},
-            #{allowedToolsJson}
-        )
+    <insert id="insertBatch">
+        INSERT INTO agent_mcp_binding (agent_id, mcp_server_id, allowed_tools_json) VALUES
+        <foreach collection="rows" item="row" separator=",">
+            (#{row.agentId}, #{row.mcpServerId}, #{row.allowedToolsJson})
+        </foreach>
     </insert>
 
     <delete id="deleteByAgentId">

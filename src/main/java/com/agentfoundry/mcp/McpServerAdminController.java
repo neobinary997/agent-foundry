@@ -32,6 +32,24 @@ public class McpServerAdminController {
         this.operationRegistry = operationRegistry;
     }
 
+    @GetMapping(params = "summary=true")
+    public ApiResponse<List<McpServerAdminService.Summary>> summaries(
+            @RequestParam(name = "keyword", required = false) String keyword,
+            @RequestParam(name = "transportType", required = false) String transportType,
+            @RequestParam(name = "enabled", required = false) Boolean enabled
+    ) {
+        return ApiResponse.ok(mcpServerAdminService.summaries(keyword, transportType, enabled));
+    }
+
+    @GetMapping(params = {"compact=true", "summary!=true"})
+    public ApiResponse<List<McpServerAdminService.ListItem>> compactList(
+            @RequestParam(name = "keyword", required = false) String keyword,
+            @RequestParam(name = "transportType", required = false) String transportType,
+            @RequestParam(name = "enabled", required = false) Boolean enabled
+    ) {
+        return ApiResponse.ok(mcpServerAdminService.compactList(keyword, transportType, enabled));
+    }
+
     @GetMapping
     public ApiResponse<List<McpServerView>> list(
             @RequestParam(name = "keyword", required = false) String keyword,

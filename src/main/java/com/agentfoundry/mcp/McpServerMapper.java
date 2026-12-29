@@ -9,6 +9,18 @@ import java.util.List;
 @Mapper
 interface McpServerMapper {
 
+    List<McpServerAdminService.Summary> findSummaries(
+            @Param("keyword") String keyword,
+            @Param("transportType") String transportType,
+            @Param("enabled") Boolean enabled
+    );
+
+    List<McpServerAdminService.ListItem> findCompact(
+            @Param("keyword") String keyword,
+            @Param("transportType") String transportType,
+            @Param("enabled") Boolean enabled
+    );
+
     List<McpServerEntity> findAll(
             @Param("keyword") String keyword,
             @Param("transportType") String transportType,
@@ -18,6 +30,8 @@ interface McpServerMapper {
     McpServerEntity findById(@Param("id") Long id);
 
     McpServerEntity findByName(@Param("name") String name);
+
+    List<McpServerSummary> findSummariesByIds(@Param("ids") List<Long> ids);
 
     List<McpServerEntity> findByIds(@Param("ids") List<Long> ids);
 

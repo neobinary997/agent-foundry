@@ -33,12 +33,22 @@ export function createPlaygroundSession(
   })
 }
 
+export type MessagePage = {
+  items: ChatMessageView[]
+  hasMore: boolean
+  reset: boolean
+}
+
+export type MessageCursor = { beforeId?: number; afterId?: number }
+
 export function listPlaygroundMessages(
   sessionKey: string,
+  cursor: MessageCursor,
   signal?: AbortSignal,
-): Promise<ChatMessageView[]> {
-  return apiRequest<ChatMessageView[]>(
-    `/api/playground/sessions/${encodeURIComponent(sessionKey)}/messages`,
+): Promise<MessagePage> {
+  const qs = buildQuery({ limit: 20, ...cursor })
+  return apiRequest<MessagePage>(
+    `/api/playground/sessions/${encodeURIComponent(sessionKey)}/messages${qs}`,
     { signal },
   )
 }

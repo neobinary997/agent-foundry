@@ -16,6 +16,11 @@ export type ChannelView = {
   createdAt: string
   updatedAt: string
 }
+export type ChannelSummary = Pick<ChannelView, 'id' | 'name' | 'enabled' | 'runtimeStatus' | 'pendingCount'>
+export function listChannelSummaries(signal: AbortSignal) {
+  return apiRequest<ChannelSummary[]>(base + '?summary=true', { signal })
+}
+
 export type SaveChannel = {
   name: string
   type: 'FEISHU'

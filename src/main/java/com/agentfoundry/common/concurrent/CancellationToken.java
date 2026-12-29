@@ -1,54 +1,54 @@
 package com.agentfoundry.common.concurrent;
 
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.ArrayList;
 
 public final class CancellationToken {
 
-    private final AtomicBoolean cancelled = new AtomicBoolean(false);
-    private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
+    private volatile boolean cancelled;
+    private final List<Runnable> listeners = new ArrayList<>();
 
     public static CancellationToken none() {
         return new CancellationToken();
     }
 
     public boolean isCancelled() {
-        return cancelled.get();
+        return cancelled;
     }
 
     public void cancel() {
-        if (cancelled.compareAndSet(false, true)) {
-            for (Runnable listener : listeners) {
-                try {
-                    listener.run();
-                } catch (RuntimeException ignored) {
-                    // Best-effort cancellation callback
-                }
-            }
+        List<Runnable> callbacks;
+        synchronized (this) {
+            if (cancelled) return;
+            cancelled = true;
+            callbacks = List.copyOf(listeners);
             listeners.clear();
+        }
+        for (Runnable callback : callbacks) {
+            try {
+                callback.run();
+            } catch (RuntimeException ignored) {
+                // One failing callback must not prevent cancellation of the others.
+            }
         }
     }
 
     public void onCancel(Runnable listener) {
-        if (listener == null) {
-            return;
+        if (listener == null) return;
+        synchronized (this) {
+            if (!cancelled) {
+                listeners.add(listener);
+                return;
+            }
         }
-        if (cancelled.get()) {
-            listener.run();
-            return;
-        }
-        listeners.add(listener);
-        if (cancelled.get() && listeners.remove(listener)) {
-            listener.run();
-        }
+        listener.run();
     }
 
-    public void removeOnCancel(Runnable listener) {
+    public synchronized void removeOnCancel(Runnable listener) {
         listeners.remove(listener);
     }
 
-    public int listenerCount() {
+    public synchronized int listenerCount() {
         return listeners.size();
     }
 }

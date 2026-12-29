@@ -14,7 +14,14 @@ interface ChatMessageMapper {
             @Param("ownerUserId") Long ownerUserId
     );
 
-    List<ChatMessageEntity> findBySessionId(@Param("sessionId") Long sessionId, @Param("ownerUserId") long ownerUserId);
+    boolean hasCursor(@Param("sessionId") long sessionId, @Param("ownerUserId") long ownerUserId,
+                      @Param("cursor") long cursor, @Param("turnStart") boolean turnStart);
+
+    List<Long> turnStarts(@Param("sessionId") long sessionId, @Param("ownerUserId") long ownerUserId,
+                          @Param("beforeId") Long beforeId, @Param("afterId") Long afterId, @Param("limit") int limit);
+
+    List<ChatMessageEntity> historyRange(@Param("sessionId") long sessionId, @Param("ownerUserId") long ownerUserId,
+                                         @Param("first") long first, @Param("end") Long end);
 
     List<ChatMessageEntity> findByRunId(@Param("runId") Long runId, @Param("sessionId") Long sessionId);
 

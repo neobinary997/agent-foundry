@@ -8,6 +8,19 @@ import java.util.List;
 @Mapper
 interface AgentMapper {
 
+    record SummaryRow(long id, String name, String description, boolean enabled, Long modelId,
+                      int knowledgeCount, int mcpCount, int maxSteps, int historyWindowSize) {}
+
+    List<SummaryRow> findSummaries(@Param("enabled") Boolean enabled, @Param("keyword") String keyword,
+                                   @Param("modelIds") List<Long> modelIds);
+
+    List<AgentEntity> findPage(@Param("enabled") Boolean enabled, @Param("keyword") String keyword,
+                               @Param("modelIds") List<Long> modelIds, @Param("limit") int limit,
+                               @Param("offset") long offset);
+
+    long countFiltered(@Param("enabled") Boolean enabled, @Param("keyword") String keyword,
+                       @Param("modelIds") List<Long> modelIds);
+
     record KnowledgeBinding(long baseId, String agentName) {}
 
     List<AgentEntity> findAll(
@@ -16,7 +29,7 @@ interface AgentMapper {
 
     AgentEntity findById(@Param("id") Long id);
 
-    List<AgentEntity> findByIds(@Param("ids") List<Long> ids);
+    List<AgentSummary> findSummariesByIds(@Param("ids") List<Long> ids);
 
     AgentEntity findByName(@Param("name") String name);
 

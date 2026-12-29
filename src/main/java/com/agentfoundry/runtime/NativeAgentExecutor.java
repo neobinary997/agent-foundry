@@ -16,6 +16,8 @@ import com.agentfoundry.mcp.ToolResultTruncator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
@@ -50,6 +52,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
     private final ObjectMapper objectMapper;
     private final KnowledgeContext knowledge;
     private final ScheduledExecutorService timeoutScheduler;
+    private final ModelAdmission modelAdmission;
 
     public NativeAgentExecutor(
             LlmClientRegistry llmClientRegistry,
@@ -57,6 +60,15 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
             ObjectMapper objectMapper,
             KnowledgeContext knowledge
     ) {
+        this(llmClientRegistry, mcpToolRouter, objectMapper, knowledge, ModelAdmission.MAX_ACTIVE, ModelAdmission.MAX_WAITING);
+    }
+
+    @Autowired
+    NativeAgentExecutor(LlmClientRegistry llmClientRegistry, McpToolRouter mcpToolRouter,
+                        ObjectMapper objectMapper, KnowledgeContext knowledge,
+                        @Value("${runtime.model-max-active}") int active,
+                        @Value("${runtime.model-max-waiting}") int waiting) {
+        this.modelAdmission = new ModelAdmission(active, waiting);
         this.llmClientRegistry = llmClientRegistry;
         this.mcpToolRouter = mcpToolRouter;
         this.objectMapper = objectMapper;
@@ -120,6 +132,9 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
             List<LlmMessage> workingMessages = new ArrayList<>(context.historyMessages());
             KnowledgeContext.Prompt prompt;
             try {
+                if (!agent.knowledgeBaseIds().isEmpty() && !agent.usesKnowledgeTool()) {
+                    safeEmit(effectiveListener, new AgentEvent.RetrievalStarted());
+                }
                 prompt = knowledge.prepare(context, token);
             } catch (RuntimeException ex) {
                 if (token.isCancelled()) {
@@ -199,7 +214,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                 LlmResponse response;
                 try {
                     response = invokeLlmWithRetry(
-                            llmClient,
+                            context.runId(), model.baseUrl(), llmClient,
                             timeoutSec -> new LlmRequest(
                                     model.baseUrl(),
                                     model.apiKey(),
@@ -231,7 +246,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                         );
                         ContextBudgetManager.PreparedContext fallbackPrepared = prepared;
                         response = invokeLlmWithRetry(
-                                llmClient,
+                                context.runId(), model.baseUrl(), llmClient,
                                 timeoutSec -> new LlmRequest(
                                         model.baseUrl(),
                                         model.apiKey(),
@@ -485,7 +500,7 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
     }
 
     private LlmResponse invokeLlmWithRetry(
-            LlmClient llmClient,
+            long runId, String endpoint, LlmClient llmClient,
             IntFunction<LlmRequest> requestFactory,
             long deadlineNanos,
             int providerTimeoutSeconds,
@@ -495,13 +510,6 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
     ) {
         int attempt = 0;
         while (true) {
-            int timeoutSeconds = remainingTimeoutSeconds(deadlineNanos, providerTimeoutSeconds);
-            if (timeoutSeconds <= 0) {
-                timedOut.set(true);
-                token.cancel();
-                throw new LlmApiException(0, false, "任务执行超时");
-            }
-            LlmRequest request = requestFactory.apply(timeoutSeconds);
             AtomicBoolean emittedAny = new AtomicBoolean(false);
             LlmStreamHandler streamHandler = new LlmStreamHandler() {
                 @Override
@@ -521,13 +529,25 @@ public class NativeAgentExecutor implements AgentExecutor, DisposableBean {
                 }
             };
 
-            try {
+            long queuedAt = System.nanoTime();
+            try (var permit = modelAdmission.acquire(endpoint, deadlineNanos, token)) {
+                long waitMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - queuedAt);
+                if (waitMs > 0) log.debug("Model admission wait: runId={}, durationMs={}", runId, waitMs);
+                int timeoutSeconds = remainingTimeoutSeconds(deadlineNanos, providerTimeoutSeconds);
+                if (timeoutSeconds <= 0 || token.isCancelled()) {
+                    throw new LlmApiException(0, false, "模型请求已停止");
+                }
+                LlmRequest request = requestFactory.apply(timeoutSeconds);
                 LlmResponse response = llmClient.streamChat(request, streamHandler, token);
                 if (response.isIncompleteStream() && !token.isCancelled()) {
                     throw new LlmApiException(0, true, "模型流式响应提前中断");
                 }
                 return response;
             } catch (LlmApiException ex) {
+                if (!token.isCancelled() && deadlineNanos - System.nanoTime() <= 0) {
+                    timedOut.set(true);
+                    token.cancel();
+                }
                 if (!ex.retryable() || emittedAny.get() || token.isCancelled() || attempt >= MAX_PRE_STREAM_RETRIES) {
                     throw ex;
                 }

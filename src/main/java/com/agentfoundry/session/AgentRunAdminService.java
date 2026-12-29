@@ -2,7 +2,6 @@ package com.agentfoundry.session;
 
 import com.agentfoundry.agent.AgentDirectory;
 import com.agentfoundry.agent.AgentSummary;
-import com.agentfoundry.common.api.PageResult;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
 import com.agentfoundry.gateway.ToolCall;
@@ -46,8 +45,10 @@ public class AgentRunAdminService {
         this.objectMapper = objectMapper;
     }
 
+    public record RunPage(List<AgentRunView> items, Long total, int page, int pageSize, boolean hasMore) {}
+
     @Transactional(readOnly = true)
-    public PageResult<AgentRunView> list(
+    public RunPage list(
             long ownerUserId,
             Long agentId,
             Long channelId,
@@ -56,18 +57,33 @@ public class AgentRunAdminService {
             int page,
             int pageSize
     ) {
-        int safePage = Math.max(1, page);
-        int safeSize = Math.min(100, Math.max(1, pageSize));
-        int offset = (safePage - 1) * safeSize;
-        String normalizedStatus = (status != null && !status.isBlank()) ? status.trim().toUpperCase() : null;
-        String normalizedSource = (sourceType != null && !sourceType.isBlank()) ? sourceType.trim().toUpperCase() : null;
-        List<Long> existingChannels = existingChannels();
+        return page(ownerUserId, agentId, channelId, status, sourceType, page, pageSize, null, true);
+    }
 
-        long total = agentRunMapper.countAll(ownerUserId, agentId, channelId, normalizedStatus, normalizedSource, existingChannels);
-        List<AgentRunEntity> rows = agentRunMapper
-                .findAll(ownerUserId, agentId, channelId, normalizedStatus, normalizedSource, existingChannels, safeSize, offset);
-        List<AgentRunView> items = toViews(rows);
-        return new PageResult<>(items, total, safePage, safeSize);
+    @Transactional(readOnly = true)
+    public RunPage page(long ownerUserId, Long agentId, Long channelId, String status, String sourceType,
+                        int page, int pageSize, Long beforeId, boolean includeTotal) {
+        if (page <= 0 || (beforeId != null && beforeId <= 0)) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "页码或游标无效");
+        }
+        int size = Math.min(100, Math.max(1, pageSize));
+        long offset = beforeId == null ? (page - 1L) * size : 0;
+        var channels = existingChannels();
+        var rows = agentRunMapper.findAll(ownerUserId, agentId, channelId, normalized(status), normalized(sourceType),
+                channels, size + 1, offset, beforeId);
+        Long total = includeTotal ? agentRunMapper.countAll(ownerUserId, agentId, channelId,
+                normalized(status), normalized(sourceType), channels) : null;
+        return new RunPage(toViews(rows.subList(0, Math.min(size, rows.size()))), total, page, size, rows.size() > size);
+    }
+
+    @Transactional(readOnly = true)
+    public long count(long ownerUserId, Long agentId, Long channelId, String status, String sourceType) {
+        return agentRunMapper.countAll(ownerUserId, agentId, channelId, normalized(status),
+                normalized(sourceType), existingChannels());
+    }
+
+    private static String normalized(String value) {
+        return value == null || value.isBlank() ? null : value.trim().toUpperCase(java.util.Locale.ROOT);
     }
 
     @Transactional(readOnly = true)

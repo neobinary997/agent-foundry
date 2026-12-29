@@ -21,14 +21,16 @@
             <arg column="processed_at" javaType="java.time.LocalDateTime"/>
         </constructor>
     </resultMap>
-    <insert id="insert">
+    <select id="insert" resultMap="InboxMap" affectData="true" flushCache="true">
         INSERT INTO channel_inbound_message
         (channel_id, external_message_id, session_key, chat_type, external_chat_id, sender_id,
          sender_name, content, status, bound_agent_id, status_reason, received_at, processed_at)
         VALUES (#{row.channelId}, #{row.externalMessageId}, #{row.sessionKey}, #{row.chatType},
                 #{row.externalChatId}, #{row.senderId}, #{row.senderName}, #{row.content}, #{row.status},
                 #{row.boundAgentId}, #{row.statusReason}, (statement_timestamp() AT TIME ZONE 'UTC'), #{row.processedAt})
-    </insert>
+        ON CONFLICT (channel_id, external_message_id) DO NOTHING
+        RETURNING *, NULL AS execution_session_key
+    </select>
     <update id="updateSenderName">
         UPDATE channel_inbound_message SET sender_name = #{name}
         WHERE channel_id = #{channelId} AND external_message_id = #{externalId} AND sender_name IS NULL
@@ -61,7 +63,7 @@
     <select id="pending" resultMap="InboxMap">
         SELECT i.*, NULL AS execution_session_key FROM channel_inbound_message i WHERE channel_id = #{channelId}
         AND status = 'PENDING_AGENT' AND received_at &gt;= (statement_timestamp() AT TIME ZONE 'UTC') - INTERVAL '24 hours'
-        ORDER BY id ASC
+        AND id &gt; #{after} ORDER BY id ASC LIMIT #{limit}
     </select>
     <update id="expire">
         UPDATE channel_inbound_message SET status = 'EXPIRED', status_reason = '超过 24 小时',

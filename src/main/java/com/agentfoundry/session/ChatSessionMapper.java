@@ -16,6 +16,10 @@ interface ChatSessionMapper {
     ChatSessionEntity findPlaygroundSession(@Param("sessionKey") String sessionKey,
                                              @Param("ownerUserId") long ownerUserId);
 
+    Long lockOwned(@Param("sessionKey") String sessionKey, @Param("ownerUserId") long ownerUserId);
+
+    boolean hasActiveRuns(@Param("sessionId") long sessionId);
+
     List<ChatSessionEntity> findPlaygroundSessions(
             @Param("ownerUserId") long ownerUserId,
             @Param("agentId") Long agentId,

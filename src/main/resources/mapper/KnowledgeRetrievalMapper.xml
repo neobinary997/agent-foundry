@@ -8,13 +8,17 @@
         <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
         ORDER BY b.id
     </select>
-    <select id="sources" resultType="com.agentfoundry.knowledge.KnowledgeRetrievalMapper$Source">
+    <select id="sources" resultType="com.agentfoundry.knowledge.KnowledgeRetrievalMapper$Source" timeout="10">
         SELECT c.id AS chunk_id, b.name AS base_name, d.id AS document_id, d.name AS document_name, c.chunk_index, c.location, c.content
         FROM knowledge_chunk c JOIN knowledge_document d ON d.id = c.document_id
             AND c.version = d.active_version AND d.knowledge_base_id = c.knowledge_base_id
         JOIN knowledge_base b ON b.id = d.knowledge_base_id
-        WHERE b.id = #{scope.baseId} AND b.enabled AND b.active_version = #{scope.activeVersion}
-            AND b.embedding_model_id = #{scope.modelId} AND c.id IN
-        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        JOIN (VALUES
+            <foreach collection="references" item="ref" separator=",">
+                (#{ref.baseId}, #{ref.version}, #{ref.chunkId})
+            </foreach>
+        ) AS requested(base_id, version, chunk_id) ON requested.base_id = b.id
+            AND requested.version = b.active_version AND requested.chunk_id = c.id
+        WHERE b.enabled AND b.embedding_model_id = #{modelId}
     </select>
 </mapper>

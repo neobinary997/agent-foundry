@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import {
   ArrowDown,
@@ -24,26 +24,43 @@ import { Textarea } from '@/components/ui/textarea'
 import { Hint } from '@/components/saas-ui/hint'
 import { PlaygroundReply, UserMessage } from '../components/playground-reply'
 import { RunDetailDialog } from '../components/run-detail-dialog'
-import { attachRunTelemetry, formatCacheHitRate, groupMessages, type ReplyStep } from '../utils/playground-messages'
+import { formatCacheHitRate, type ConversationTurn } from '../utils/playground-messages'
 import { Select } from '../components/saas-ui/select'
-import { useCollection } from '../hooks/use-collection'
+import { useCollection, useListResult } from '../hooks/use-collection'
+import { usePlaygroundHistory } from '../hooks/use-playground-history'
 import { usePlaygroundStream } from '../hooks/use-playground-stream'
-import { listAgents } from '../api/agents'
+import { getAgentBindings, listAgentOptions } from '../api/agents'
 import {
   clearPlaygroundMessages,
   createPlaygroundSession,
   deletePlaygroundSession,
-  listPlaygroundMessages,
   listPlaygroundSessions,
   type PlaygroundSessionView,
 } from '../api/playground'
-import type { ChatMessageView } from '../api/runs'
+import type { AgentMcpBindingView } from '../api/agents'
 
-const loadAgents = (signal: AbortSignal) => listAgents({}, signal)
+const MAX_VISIBLE_TURNS = 60
+const EMPTY_BINDINGS: AgentMcpBindingView[] = []
+
+const HistoryTurn = memo(function HistoryTurn({ turn, agentName, bindings, onInspectRun }: {
+  turn: ConversationTurn
+  agentName: string
+  bindings: AgentMcpBindingView[]
+  onInspectRun: (id: number) => void
+}) {
+  return (
+    <div data-turn-id={turn.id} className='flex flex-col gap-6'>
+      {turn.prompt != null && <UserMessage text={turn.prompt} />}
+      {(turn.steps.length > 0 || turn.error) && (
+        <PlaygroundReply {...{ agentName, bindings, onInspectRun }} runId={turn.runId} steps={turn.steps} error={turn.error} />
+      )}
+    </div>
+  )
+})
 
 export function PlaygroundPage() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const agents = useCollection(loadAgents)
+  const agents = useCollection(listAgentOptions)
   const preferredAgent = useMemo(
     () => agents.rows.find((a) => a.enabled && a.modelAvailable) ?? agents.rows[0],
     [agents.rows],
@@ -59,12 +76,19 @@ export function PlaygroundPage() {
 
   const selectedAgent = agents.rows.find((a) => a.id === selectedAgentId) ?? null
 
+  const boundAgentId = selectedAgent?.mcpCount ? selectedAgent.id : null
+  const bindings = useListResult(useCallback((signal: AbortSignal) =>
+    boundAgentId == null ? Promise.resolve(EMPTY_BINDINGS) : getAgentBindings(boundAgentId, signal),
+  [boundAgentId]))
+
   const [sessions, setSessions] = useState<PlaygroundSessionView[]>([])
   const [sessionsLoading, setSessionsLoading] = useState(false)
   const [activeSessionKey, setActiveSessionKey] = useState<string>('')
-  const [messages, setMessages] = useState<ChatMessageView[]>([])
-  const [runTelemetry, setRunTelemetry] = useState<Record<number, ReplyStep[]>>({})
-  const [messagesLoading, setMessagesLoading] = useState(false)
+  const history = usePlaygroundHistory()
+  const { turns, loading: historyLoading } = history
+  const [windowEnd, setWindowEnd] = useState<number | null>(null)
+  const [failedDraft, setFailedDraft] = useState<string | null>(null)
+  const anchor = useRef<{ id: string; top: number } | null>(null)
   const [pendingUserText, setPendingUserText] = useState<string | null>(null)
   const [input, setInput] = useState('')
   const [pageError, setPageError] = useState<string | null>(null)
@@ -78,86 +102,86 @@ export function PlaygroundPage() {
   const lastScrollTop = useRef(0)
   const [showLatest, setShowLatest] = useState(false)
   const [creating, setCreating] = useState(false)
-  const busy = stream.state.streaming || creating
+  const busy = stream.state.streaming || stream.state.confirming || creating
+  const canSwitch = !creating && !stream.state.streaming && !stream.state.checking
   const sessionRequest = useRef<AbortController | null>(null)
 
-  const reloadSessions = useCallback(async (agentId: number, keepSessionKey?: string) => {
+  const { streaming, runId, error, steps, confirming, sessionKey, sessionId } = stream.state
+  const { reset: resetStream } = stream
+  const { open: openHistory, complete: completeHistory, load: loadHistory } = history
+  const selectSession = useCallback((key: string) => {
+    sessionRequest.current?.abort()
+    setSessionsLoading(false)
+    resetStream()
+    openHistory(key)
+    setActiveSessionKey(key)
+    setPendingUserText(null)
+    setFailedDraft(null)
+    setInspectRunId(null)
+    setWindowEnd(null)
+    setPageError(null)
+    anchor.current = null
+  }, [openHistory, resetStream])
+
+  const reloadSessions = useCallback(async (agentId: number, selectFirst = false) => {
     sessionRequest.current?.abort()
     const controller = new AbortController()
     sessionRequest.current = controller
-    setSessionsLoading(true)
+    if (selectFirst) setSessionsLoading(true)
     try {
       const list = await listPlaygroundSessions(agentId, 20, controller.signal)
       if (controller.signal.aborted) return
       setSessions(list)
-      if (keepSessionKey) {
-        setActiveSessionKey(keepSessionKey)
-      } else if (list.length > 0) {
-        setActiveSessionKey((prev) => (list.some((s) => s.sessionKey === prev) ? prev : list[0].sessionKey))
-      } else {
-        setActiveSessionKey('')
-      }
+      if (selectFirst) selectSession(list[0]?.sessionKey ?? '')
     } catch (err) {
       if (!controller.signal.aborted) setPageError(err instanceof Error ? err.message : '加载调试会话失败')
     } finally {
       if (!controller.signal.aborted) setSessionsLoading(false)
     }
-  }, [])
+  }, [selectSession])
 
   useEffect(() => {
-    stream.reset()
-    setPendingUserText(null)
     setSessions([])
-    setMessages([])
-    setRunTelemetry({})
-    setActiveSessionKey('')
-    if (selectedAgentId != null) void reloadSessions(selectedAgentId)
+    selectSession('')
+    if (selectedAgentId != null) void reloadSessions(selectedAgentId, true)
     return () => sessionRequest.current?.abort()
-  }, [selectedAgentId, reloadSessions, stream.reset])
+  }, [selectedAgentId, reloadSessions, selectSession])
 
-  const { streaming, runId, error, steps, metrics } = stream.state
   useEffect(() => {
-    if (runId == null || !steps.some((step) => step.metrics != null || step.tools.some((t) => t.durationMs != null))) {
-      return
+    if (!activeSessionKey || busy || historyLoading) return
+    function refreshVisible() {
+      if (!document.hidden) void loadHistory(activeSessionKey, 'newer')
     }
-    setRunTelemetry((prev) => ({ ...prev, [runId]: steps }))
-  }, [runId, steps])
+    document.addEventListener('visibilitychange', refreshVisible)
+    return () => document.removeEventListener('visibilitychange', refreshVisible)
+  }, [activeSessionKey, busy, historyLoading, loadHistory])
 
-  useEffect(() => {
-    if (!activeSessionKey || streaming) {
-      setMessagesLoading(false)
-      return
+  useLayoutEffect(() => {
+    if (!pendingUserText || selectedAgentId == null) return
+    if (sessionKey && !activeSessionKey) {
+      setActiveSessionKey(sessionKey)
+      const created = {
+        sessionKey, id: sessionId ?? 0, agentId: selectedAgentId, title: pendingUserText.slice(0, 40),
+        lastActiveAt: new Date().toISOString(), createdAt: new Date().toISOString(),
+      }
+      setSessions(list => list.some(item => item.sessionKey === sessionKey) ? list : [created, ...list].slice(0, 20))
     }
-    const controller = new AbortController()
-    const { signal } = controller
-    setMessagesLoading(true)
-    listPlaygroundMessages(activeSessionKey, signal)
-      .then((list) => {
-        if (signal.aborted) return
-        setMessages(list)
-        if (!error) setPendingUserText(null)
-      })
-      .catch((err: unknown) => {
-        if (!signal.aborted) setPageError(err instanceof Error ? err.message : '加载消息历史失败')
-      })
-      .finally(() => {
-        if (!signal.aborted) setMessagesLoading(false)
-      })
-    return () => controller.abort()
-  }, [activeSessionKey, streaming, error, metrics])
-
-  useEffect(() => {
-    if (error && runId == null && pendingUserText) {
-      setInput((draft) => draft || pendingUserText)
+    if (streaming || confirming) return
+    if (runId != null && sessionKey) {
+      completeHistory(sessionKey, { id: -runId, runId, prompt: pendingUserText, steps, error })
+      void reloadSessions(selectedAgentId)
+    } else {
+      setPageError(error || '无法确认本次发送，请检查运行记录')
+      if (input) setFailedDraft(pendingUserText)
+      else setInput(pendingUserText)
     }
-  }, [error, runId, pendingUserText])
-
-  useEffect(() => {
-    if (selectedAgentId == null || !activeSessionKey.startsWith(`PLAYGROUND:${selectedAgentId}:`)) return
-    if (!streaming && (metrics || error)) void reloadSessions(selectedAgentId)
-  }, [selectedAgentId, activeSessionKey, streaming, metrics, error, reloadSessions])
+    setPendingUserText(null)
+  }, [pendingUserText, selectedAgentId, activeSessionKey, sessionKey, sessionId, streaming, confirming,
+    runId, steps, error, input, completeHistory, reloadSessions])
 
   function scrollToLatest() {
+    setWindowEnd(null)
+    anchor.current = null
     followRef.current = true
     setShowLatest(false)
     const el = scrollRef.current
@@ -179,27 +203,59 @@ export function PlaygroundPage() {
     return () => observer.disconnect()
   }, [activeSessionKey])
 
-  const turns = useMemo(
-    () => attachRunTelemetry(groupMessages(messages), runTelemetry),
-    [messages, runTelemetry],
-  )
+  const end = Math.min(windowEnd ?? turns.length, turns.length)
+  const start = Math.max(0, end - MAX_VISIBLE_TURNS)
+  const visible = useMemo(() => turns.slice(start, end), [turns, start, end])
   const replyProps = {
     agentName: selectedAgent?.name ?? 'Agent',
-    bindings: selectedAgent?.mcpBindings ?? [],
-    onInspectRun: (id: number) => setInspectRunId(id),
+    bindings: bindings.data ?? EMPTY_BINDINGS,
+    onInspectRun: setInspectRunId,
   }
+
+  function loadOlder() {
+    const el = scrollRef.current
+    if (!el || historyLoading) return
+    const firstVisible = Array.from(el.querySelectorAll<HTMLElement>('[data-turn-id]'))
+      .find(node => node.getBoundingClientRect().bottom > el.getBoundingClientRect().top)
+    if (firstVisible) {
+      anchor.current = { id: firstVisible.dataset.turnId!, top: firstVisible.getBoundingClientRect().top }
+    }
+    followRef.current = false
+    setShowLatest(true)
+    if (start > 0) setWindowEnd(end - Math.min(20, start))
+    else {
+      if (end >= MAX_VISIBLE_TURNS) setWindowEnd(end)
+      void history.load(activeSessionKey, 'older')
+    }
+  }
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (!el || historyLoading === 'older') return
+    if (followRef.current && windowEnd == null) {
+      el.scrollTop = el.scrollHeight
+      lastScrollTop.current = el.scrollTop
+    }
+    if (!anchor.current) return
+    const { id, top } = anchor.current
+    const node = el.querySelector<HTMLElement>('[data-turn-id="' + id + '"]')
+    if (node) {
+      el.scrollTop += node.getBoundingClientRect().top - top
+      lastScrollTop.current = el.scrollTop
+    }
+    anchor.current = null
+  }, [visible, historyLoading, windowEnd])
 
   async function handleNewSession() {
     if (selectedAgentId == null || busy) return
     setPageError(null)
     setCreating(true)
+    sessionRequest.current?.abort()
+    setSessionsLoading(false)
     try {
       const created = await createPlaygroundSession(selectedAgentId)
-      stream.reset()
-      setPendingUserText(null)
-      setMessages([])
-      setRunTelemetry({})
-      await reloadSessions(selectedAgentId, created.sessionKey)
+      selectSession(created.sessionKey)
+      setSessions(list => [created, ...list].slice(0, 20))
     } catch (err) {
       setPageError(err instanceof Error ? err.message : '新建会话失败')
     } finally {
@@ -208,34 +264,34 @@ export function PlaygroundPage() {
   }
 
   async function handleClearMessages() {
-    if (!activeSessionKey || stream.state.streaming) return
+    if (!activeSessionKey || busy) return
     setPageError(null)
+    setCreating(true)
     try {
       await clearPlaygroundMessages(activeSessionKey)
-      stream.reset()
-      setPendingUserText(null)
-      setMessages([])
-      setRunTelemetry({})
+      resetStream()
+      history.reset()
+      setWindowEnd(null)
+      setFailedDraft(null)
     } catch (err) {
       setPageError(err instanceof Error ? err.message : '清空上下文失败')
+    } finally {
+      setCreating(false)
     }
   }
 
   async function handleDeleteSession(sessionKey: string) {
-    if (selectedAgentId == null || stream.state.streaming) return
+    if (selectedAgentId == null || busy) return
     setPageError(null)
+    setCreating(true)
     try {
       await deletePlaygroundSession(sessionKey)
-      if (sessionKey === activeSessionKey) {
-        stream.reset()
-        setPendingUserText(null)
-        setMessages([])
-        setRunTelemetry({})
-        setActiveSessionKey('')
-      }
-      await reloadSessions(selectedAgentId)
+      if (sessionKey === activeSessionKey) selectSession('')
+      await reloadSessions(selectedAgentId, sessionKey === activeSessionKey)
     } catch (err) {
       setPageError(err instanceof Error ? err.message : '删除会话失败')
+    } finally {
+      setCreating(false)
     }
   }
 
@@ -244,28 +300,14 @@ export function PlaygroundPage() {
     if (!text || selectedAgentId == null || !canSend) return
     setPageError(null)
 
-    let targetKey = activeSessionKey
-    if (!targetKey) {
-      setCreating(true)
-      try {
-        const created = await createPlaygroundSession(selectedAgentId)
-        targetKey = created.sessionKey
-        setSessions((prev) => [created, ...prev])
-        setActiveSessionKey(targetKey)
-      } catch (err) {
-        setPageError(err instanceof Error ? err.message : '创建会话失败')
-        return
-      } finally {
-        setCreating(false)
-      }
-    }
-
+    sessionRequest.current?.abort()
+    history.suspend()
     scrollToLatest()
     setInput('')
     setPendingUserText(text)
     await stream.sendMessage({
       agentId: selectedAgentId,
-      sessionKey: targetKey,
+      sessionKey: activeSessionKey || undefined,
       message: text,
     })
   }
@@ -278,7 +320,7 @@ export function PlaygroundPage() {
   }
 
   const canSend =
-    !!selectedAgent && selectedAgent.enabled && selectedAgent.modelAvailable && !busy && !messagesLoading && !sessionsLoading
+    !!selectedAgent && selectedAgent.enabled && selectedAgent.modelAvailable && !busy && historyLoading !== 'initial' && !sessionsLoading
 
   if (!agents.loading && agents.rows.length === 0) {
     return (
@@ -319,7 +361,7 @@ export function PlaygroundPage() {
                 <Label>
                   <span>调试 Agent</span>
                   <Select
-                    disabled={busy || agents.rows.length === 0}
+                    disabled={!canSwitch || agents.rows.length === 0}
                     value={selectedAgentId != null ? String(selectedAgentId) : ''}
                     placeholder={agents.loading ? '正在加载 Agent…' : '请选择 Agent'}
                     onValueChange={(agentId) => {
@@ -340,17 +382,20 @@ export function PlaygroundPage() {
                       <Cpu className='size-3' aria-hidden='true' />
                       <span className='truncate'>{selectedAgent.modelDisplayName ?? selectedAgent.modelCode ?? '未绑定'}</span>
                     </Badge>
-                    {selectedAgent.knowledgeBaseIds.length > 0 && (
+                    {selectedAgent.knowledgeCount > 0 && (
                       <Badge variant='secondary' className='af-badge'>
                         <BookOpen className='size-3' aria-hidden='true' />
-                        {selectedAgent.knowledgeBaseIds.length} 知识库
+                        {selectedAgent.knowledgeCount} 知识库
                       </Badge>
                     )}
-                    {(selectedAgent.mcpBindings?.length ?? 0) > 0 && (
+                    {selectedAgent.mcpCount > 0 && (
                       <Badge variant='secondary' className='af-badge'>
                         <Wrench className='size-3' aria-hidden='true' />
-                        {selectedAgent.mcpBindings.length} MCP
+                        {selectedAgent.mcpCount} MCP
                       </Badge>
+                    )}
+                    {bindings.error && (
+                      <Button variant='link' size='sm' onClick={bindings.reload}>重试加载工具名称</Button>
                     )}
                   </div>
                 )}
@@ -391,14 +436,10 @@ export function PlaygroundPage() {
                           type='button'
                           className='af-pg-session-title'
                           aria-current={session.sessionKey === activeSessionKey ? 'true' : undefined}
-                          disabled={busy}
+                          disabled={!canSwitch}
                           onClick={() => {
                             if (session.sessionKey === activeSessionKey) return
-                            stream.reset()
-                            setMessages([])
-                            setRunTelemetry({})
-                            setPendingUserText(null)
-                            setActiveSessionKey(session.sessionKey)
+                            selectSession(session.sessionKey)
                           }}
                         >
                           <MessageSquare className='size-3.5 shrink-0 opacity-60' aria-hidden='true' />
@@ -458,7 +499,11 @@ export function PlaygroundPage() {
                 {stream.state.streaming && (
                   <Badge variant='secondary' className='af-badge af-badge-warning'>
                     <Spinner className='size-3' aria-hidden='true' />
-                    第 {Math.max(1, stream.state.step)} 步执行中
+                    {runId == null ? '正在连接' : !stream.state.started ? '正在排队' :
+                      stream.state.retrieving ? '正在检索知识库' : stream.state.step === 0 ? '正在准备上下文' :
+                      steps.at(-1)?.tools.some(tool => tool.status === 'running') ? '正在调用工具' :
+                      '第 ' + stream.state.step + ' 步执行中'}
+                    {(stream.state.queueMs ?? 0) >= 100 && ` · 排队 ${stream.state.queueMs} ms`}
                   </Badge>
                 )}
                 {stream.state.contextCompacted && (
@@ -512,14 +557,38 @@ export function PlaygroundPage() {
                   const el = event.currentTarget
                   const movedUp = el.scrollTop < lastScrollTop.current - 1
                   lastScrollTop.current = el.scrollTop
-                  if (el.scrollHeight - el.clientHeight - el.scrollTop < 48) followRef.current = true
+                  if (windowEnd == null && el.scrollHeight - el.clientHeight - el.scrollTop < 48) followRef.current = true
                   else if (movedUp) followRef.current = false
                   setShowLatest(!followRef.current)
                 }}
               >
                 <div className='af-pg-thread-content' ref={contentRef}>
-                  {turns.length === 0 && !pendingUserText && (
-                    messagesLoading || sessionsLoading ? (
+                  {failedDraft && (
+                    <div role='alert' className='flex items-center gap-2 text-sm'>
+                      上次发送失败，已保留原消息
+                      <Button type='button' size='sm' variant='outline' onClick={() => {
+                        setInput(draft => failedDraft + (draft ? '\n' + draft : ''))
+                        setFailedDraft(null)
+                      }}>恢复原消息</Button>
+                    </div>
+                  )}
+                  {history.error && (
+                    <div role='alert' className='flex items-center gap-2 text-sm'>
+                      {history.error}
+                      <Button type='button' size='sm' variant='outline' disabled={busy} onClick={() => {
+                        if (history.retryDirection === 'older') loadOlder()
+                        else void history.load(activeSessionKey, history.retryDirection)
+                      }}>重试加载</Button>
+                    </div>
+                  )}
+                  {(start > 0 || history.hasOlder) && (
+                    <Button type='button' variant='outline' className='self-center' size='sm'
+                      disabled={historyLoading != null} onClick={loadOlder}>
+                      {historyLoading === 'older' ? '加载中…' : '加载更早的消息'}
+                    </Button>
+                  )}
+                  {turns.length === 0 && !pendingUserText && !history.error && (
+                    historyLoading === 'initial' || sessionsLoading ? (
                       <div className='m-auto flex items-center gap-2 text-xs text-muted-foreground'>
                         <Spinner className='size-4' aria-hidden='true' />
                         <span>正在加载对话历史…</span>
@@ -549,22 +618,16 @@ export function PlaygroundPage() {
                               最多 {selectedAgent.maxSteps} 步
                             </Badge>
                             <Badge variant='secondary' className='af-badge'>
-                              历史窗口 {selectedAgent.historyWindowSize} 条
+                              历史窗口 {selectedAgent.historyWindowSize} 轮
                             </Badge>
                           </div>
                         )}
                       </div>
                     )
                   )}
-                  {turns.map((turn) => {
-                    if (pendingUserText && runId != null && turn.runId === runId) return null
-                    return (
-                      <Fragment key={turn.id}>
-                        {turn.prompt != null && <UserMessage text={turn.prompt} />}
-                        {turn.steps.length > 0 && <PlaygroundReply {...replyProps} runId={turn.runId} steps={turn.steps} />}
-                      </Fragment>
-                    )
-                  })}
+                  {visible.map(turn => (
+                    <HistoryTurn key={turn.runId ?? turn.id} turn={turn} {...replyProps} />
+                  ))}
                   {pendingUserText && (
                     <>
                       <UserMessage text={pendingUserText} />
@@ -602,7 +665,12 @@ export function PlaygroundPage() {
                     <kbd className='af-kbd'>Enter</kbd> 发送 · <kbd className='af-kbd'>Shift</kbd>+<kbd className='af-kbd'>Enter</kbd> 换行
                   </span>
                   <div className='ml-auto flex items-center gap-2'>
-                    {stream.state.streaming ? (
+                    {confirming ? (
+                      <Button type='button' size='sm' variant='outline' disabled={stream.state.checking}
+                        onClick={() => void stream.confirm()}>
+                        {stream.state.checking ? '确认运行状态中…' : '重新查询运行状态'}
+                      </Button>
+                    ) : stream.state.streaming ? (
                       <Button variant='destructive' size='sm' type='button' onClick={stream.stop}>
                         <Square size={13} aria-hidden='true' />
                         停止生成

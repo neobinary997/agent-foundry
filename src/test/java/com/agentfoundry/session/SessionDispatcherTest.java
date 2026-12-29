@@ -97,13 +97,14 @@ class SessionDispatcherTest {
         session.setSourceType("PLAYGROUND");
         session.setOwnerUserId(7L);
         when(sessions.findPlaygroundSession(session.getSessionKey(), 7L)).thenReturn(session);
+        when(sessions.lockOwned(session.getSessionKey(), 7L)).thenReturn(4L);
         when(runs.insert(any())).thenAnswer(call -> {
             call.<AgentRunEntity>getArgument(0).setId(5L);
             return 1;
         });
         when(executor.runtimeType()).thenReturn(AgentRuntimeType.NATIVE);
         dispatcher = new DefaultSessionDispatcher(queue, new SessionContextLoader(messages, new ObjectMapper()),
-                new AgentExecutorRegistry(List.of(executor)), tools, agents, models, sessions, messages, runs);
+                new AgentExecutorRegistry(List.of(executor)), tools, agents, models, sessions, messages, runs, new RunRegistration(sessions, runs));
     }
 
     private static AgentRuntimeSpec spec(long id, String prompt, List<Long> kbIds, String kbMode, int topK) {
@@ -192,6 +193,48 @@ class SessionDispatcherTest {
         assertThat(outcome.errorMessage()).contains("工具调用");
         assertThat(events).containsExactly(
                 new AgentEvent.RunFailed(5L, RunFailureCode.CONFIGURATION_ERROR, outcome.errorMessage()));
+        verifyNoInteractions(messages, tools);
+        verify(executor, never()).execute(any(), any(), any());
+    }
+
+    @Test
+    void cancellationDequeuesImmediatelyAndReleasesCapacityBeforePreviousTaskFinishes() throws Exception {
+        String key = session.getSessionKey();
+        var started = new CompletableFuture<Void>();
+        var release = new CompletableFuture<Void>();
+        var drained = new CompletableFuture<Void>();
+        assertThat(queue.submit(key, () -> {
+            started.complete(null);
+            release.join();
+        })).isTrue();
+        List<AgentEvent> events = new ArrayList<>();
+        try {
+            started.get(3, TimeUnit.SECONDS);
+            var handle = dispatcher.dispatch(message(key), events::add, null);
+            var visible = new AgentRunEntity();
+            visible.setId(5L);
+            visible.setSessionId(4L);
+            visible.setAgentId(1L);
+            visible.setOwnerUserId(7L);
+            visible.setSessionSourceType("PLAYGROUND");
+            when(runs.findVisibleById(5L, 7L, List.of())).thenReturn(visible);
+            for (int i = 1; i < InMemoryKeyedSerialExecutor.DEFAULT_MAX_QUEUE_SIZE; i++) {
+                assertThat(queue.submit(key, () -> {})).isTrue();
+            }
+            assertThat(queue.submit(key, () -> {})).isFalse();
+            assertThat(dispatcher.cancelPlaygroundRun(5L, 7L)).isTrue();
+            var outcome = handle.completion().toCompletableFuture().get(3, TimeUnit.SECONDS);
+            assertThat(outcome).isEqualTo(DispatchOutcome.failed(5L, "FAILED", "运行已取消"));
+            assertThat(release.isDone()).isFalse();
+            assertThat(dispatcher.cancelPlaygroundRun(5L, 7L)).isFalse();
+            assertThat(queue.submit(key, () -> drained.complete(null))).isTrue();
+        } finally {
+            release.complete(null);
+        }
+        drained.get(3, TimeUnit.SECONDS);
+        assertThat(events).containsExactly(new AgentEvent.RunFailed(5L, RunFailureCode.CANCELLED, "运行已停止"));
+        verify(runs).updateFinished(eq(5L), eq("FAILED"), eq(0), eq(0), eq(0), eq(0),
+                eq("运行已取消"), any(), eq(0L));
         verifyNoInteractions(messages, tools);
         verify(executor, never()).execute(any(), any(), any());
     }

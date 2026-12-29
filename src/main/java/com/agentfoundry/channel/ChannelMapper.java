@@ -7,6 +7,8 @@ import java.util.List;
 
 @Mapper
 interface ChannelMapper {
+    List<ChannelAdminService.Summary> summaries();
+    ChannelEntity routing(@Param("id") Long id);
     List<ChannelEntity> findAll(@Param("keyword") String keyword, @Param("enabled") Boolean enabled);
     ChannelEntity findById(@Param("id") Long id);
     ChannelEntity findByName(@Param("name") String name);

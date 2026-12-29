@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { Hint } from '@/components/saas-ui/hint'
-import { listAgents } from '../api/agents'
+import { listAgentOptions } from '../api/agents'
 import {
   deleteChannel,
   listChannels,
@@ -48,7 +48,6 @@ const toDraft = (item: ChannelView): Draft => ({
   agentId: item.agentId === null ? '' : String(item.agentId),
   enabled: item.enabled,
 })
-const loadAgents = (signal: AbortSignal) => listAgents({}, signal)
 
 function isTransitional(item: ChannelView) {
   return (
@@ -84,7 +83,7 @@ export function ChannelsPage() {
   const query = useListQuery()
   const { keyword, enabled } = query.filters
   const data = useCollection(useCallback((signal: AbortSignal) => listChannels(keyword, enabled, signal), [keyword, enabled]))
-  const agents = useCollection(loadAgents)
+  const agents = useCollection(listAgentOptions)
   const fastUntilRef = useRef(0)
   const reloadRef = useRef(data.reload)
   reloadRef.current = data.reload

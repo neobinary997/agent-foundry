@@ -37,6 +37,11 @@ class DefaultLlmModelDirectory implements LlmModelDirectory {
     }
 
     @Override
+    public List<Long> findIdsByDisplayName(String lowerKeyword) {
+        return modelMapper.findIdsByDisplayName(lowerKeyword);
+    }
+
+    @Override
     public Optional<ModelSummary> findModel(long modelId) {
         LlmModelEntity entity = modelMapper.findById(modelId);
         return entity == null ? Optional.empty() : Optional.of(toSummary(entity));

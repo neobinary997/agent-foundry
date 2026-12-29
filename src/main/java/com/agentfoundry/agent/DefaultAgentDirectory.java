@@ -32,13 +32,12 @@ class DefaultAgentDirectory implements AgentDirectory {
 
     @Override
     public boolean exists(long agentId) {
-        return agentMapper.findById(agentId) != null;
+        return findSummary(agentId).isPresent();
     }
 
     @Override
     public Optional<AgentSummary> findSummary(long agentId) {
-        AgentEntity entity = agentMapper.findById(agentId);
-        return entity == null ? Optional.empty() : Optional.of(toSummary(entity));
+        return agentMapper.findSummariesByIds(List.of(agentId)).stream().findFirst();
     }
 
     @Override
@@ -51,8 +50,8 @@ class DefaultAgentDirectory implements AgentDirectory {
             return Map.of();
         }
         Map<Long, AgentSummary> result = new LinkedHashMap<>();
-        for (AgentEntity entity : agentMapper.findByIds(ids)) {
-            result.put(entity.getId(), toSummary(entity));
+        for (AgentSummary summary : agentMapper.findSummariesByIds(ids)) {
+            result.put(summary.id(), summary);
         }
         return result;
     }
@@ -93,7 +92,4 @@ class DefaultAgentDirectory implements AgentDirectory {
         ));
     }
 
-    private static AgentSummary toSummary(AgentEntity entity) {
-        return new AgentSummary(entity.getId(), entity.getName(), Boolean.TRUE.equals(entity.getEnabled()));
-    }
 }

@@ -16,7 +16,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -35,6 +34,7 @@ public class ChannelInboxService {
     private final KeyedSerialExecutor replyExecutor;
     private final boolean ownsExecutors;
     private final boolean receiveOnly;
+    static final int REPLAY_BATCH = 64;
     private final Object[] locks = new Object[64];
 
     @Autowired
@@ -101,7 +101,7 @@ public class ChannelInboxService {
             if (!connections.current(channelId, connection)) {
                 return;
             }
-            ChannelEntity channel = channels.findById(channelId);
+            ChannelEntity channel = channels.routing(channelId);
             if (channel == null || !Boolean.TRUE.equals(channel.getEnabled())) {
                 return;
             }
@@ -109,22 +109,17 @@ public class ChannelInboxService {
                     + (message.chatType() == ChannelChatType.DM ? message.senderId() : message.chatId());
             boolean ready = isAgentEnabled(channel.getAgentId());
             boolean unsupported = message.content() == null || message.content().isBlank();
-            inbox.expire(channelId);
+            // Pending counts and claims already exclude expired rows. The scheduled sweep persists expiry.
             boolean full = !receiveOnly && !ready && inbox.countPendingSession(key) >= 10;
             String reason = receiveOnly ? "仅接收测试，未触发回复" : unsupported ? "仅支持文本消息" : full ? "PENDING_LIMIT_EXCEEDED"
                     : ready ? null : "未绑定可用 Agent";
             boolean ignored = receiveOnly || unsupported || full;
             String status = ignored ? "IGNORED" : "PENDING_AGENT";
-            ChannelInboxEntity row = new ChannelInboxEntity(null, channelId, message.messageId(), key, null,
+            ChannelInboxEntity row = inbox.insert(new ChannelInboxEntity(null, channelId, message.messageId(), key, null,
                     message.chatType().name(), message.chatId(), message.senderId(), null,
                     unsupported ? "" : message.content(), status, null, null, reason, null,
-                    ignored ? LocalDateTime.now(ZoneOffset.UTC) : null);
-            try {
-                inbox.insert(row);
-            } catch (DuplicateKeyException duplicate) {
-                return;
-            }
-            if (receiveOnly) {
+                    ignored ? LocalDateTime.now(ZoneOffset.UTC) : null));
+            if (row == null || receiveOnly) {
                 return;
             }
             if (unsupported || full || !ready) {
@@ -136,10 +131,7 @@ public class ChannelInboxService {
                 }
                 return;
             }
-            ChannelInboxEntity saved = inbox.findByExternalId(channelId, message.messageId());
-            if (saved != null) {
-                dispatch(saved, channel.getAgentId(), connection);
-            }
+            dispatch(row, channel.getAgentId(), connection);
         }
     }
 
@@ -199,10 +191,14 @@ public class ChannelInboxService {
                 return 0;
             }
             int count = 0;
-            for (ChannelInboxEntity row : inbox.pending(channelId)) {
-                if (dispatch(row, channel.getAgentId(), connection)) {
-                    count++;
+            long after = 0;
+            while (connections.current(channelId, connection)) {
+                var batch = inbox.pending(channelId, after, REPLAY_BATCH);
+                for (ChannelInboxEntity row : batch) {
+                    if (dispatch(row, channel.getAgentId(), connection)) count++;
                 }
+                if (batch.size() < REPLAY_BATCH) break;
+                after = batch.getLast().id();
             }
             return count;
         }
@@ -245,14 +241,15 @@ public class ChannelInboxService {
             inbox.finish(row.id(), "FAILED", "渠道连接已更换，未投递");
             return;
         }
-        String senderName = resolveName(row, connection);
-        if (!connections.current(row.channelId(), connection)) {
-            inbox.finish(row.id(), "FAILED", "渠道连接已更换，未投递");
-            return;
-        }
         StreamingReplySink sink = null;
         String failure = null;
-        try {
+        // Create a private draft while resolving the name. Send only after rechecking the connection.
+        try (var draft = connection.prepareReply(row.externalMessageId(), row.externalChatId())) {
+            String senderName = resolveName(row, connection);
+            if (!connections.current(row.channelId(), connection)) {
+                failure = "渠道连接已更换，未投递";
+                return;
+            }
             ChatType chatType = toSessionChatType(ChannelChatType.valueOf(row.chatType()));
             InboundMessage message = new InboundMessage.ChannelInbound(
                     row.channelId(),
@@ -264,7 +261,7 @@ public class ChannelInboxService {
                     row.content(),
                     row.id()
             );
-            sink = connection.reply(row.externalMessageId(), row.externalChatId());
+            sink = draft == null ? connection.reply(row.externalMessageId(), row.externalChatId()) : draft.publish();
             ChannelEventBridge bridge = new ChannelEventBridge(sink, runId -> inbox.processing(row.id(), runId));
             DispatchHandle handle = dispatcher.dispatch(message, bridge);
             try {
@@ -308,7 +305,7 @@ public class ChannelInboxService {
     }
 
     private ChannelEntity requireChannel(long id) {
-        ChannelEntity channel = channels.findById(id);
+        ChannelEntity channel = channels.routing(id);
         if (channel == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "渠道不存在");
         }

@@ -7,7 +7,7 @@ import java.util.List;
 
 @Mapper
 interface ChannelInboxMapper {
-    int insert(@Param("row") ChannelInboxEntity row);
+    ChannelInboxEntity insert(@Param("row") ChannelInboxEntity row);
     int updateSenderName(@Param("channelId") long channelId, @Param("externalId") String externalId,
                          @Param("name") String name);
     int recordNotice(@Param("channelId") long channelId, @Param("externalId") String externalId,
@@ -17,7 +17,7 @@ interface ChannelInboxMapper {
                                   @Param("limit") int limit, @Param("offset") long offset);
     long count(@Param("channelId") long channelId, @Param("status") String status);
     long countPendingSession(@Param("sessionKey") String sessionKey);
-    List<ChannelInboxEntity> pending(@Param("channelId") long channelId);
+    List<ChannelInboxEntity> pending(@Param("channelId") long channelId, @Param("after") long after, @Param("limit") int limit);
     int expire(@Param("channelId") Long channelId);
     int ignorePending(@Param("channelId") long channelId);
     int queue(@Param("id") long id, @Param("agentId") long agentId);

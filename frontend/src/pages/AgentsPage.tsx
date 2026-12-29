@@ -14,7 +14,7 @@ import { Identity, ManagementList } from '../components/management-list'
 import { KnowledgeOptions, retrievalDefaults, type KnowledgeDraft } from '../components/knowledge-options'
 import { Select } from '../components/saas-ui/select'
 import { DialogTabPanel, FieldGroup, FormDialog, SwitchField } from '../components/saas-ui/form-dialog'
-import { useCollection } from '../hooks/use-collection'
+import { useCollection, useListResult } from '../hooks/use-collection'
 import { useListQuery } from '../hooks/use-list-query'
 import { useEditor } from '../hooks/use-editor'
 import { listModels } from '../api/models'
@@ -23,7 +23,7 @@ import {
   createAgent,
   deleteAgent,
   knowledgeModeLabels,
-  listAgents,
+  listAgentPage,
   toggleAgentEnabled,
   updateAgent,
   type AgentMcpBindingItem,
@@ -101,12 +101,19 @@ export function AgentsPage() {
   const navigate = useNavigate()
   const query = useListQuery()
   const { keyword, enabled } = query.filters
-  const data = useCollection(
-    useCallback((signal: AbortSignal) => listAgents({ keyword, enabled }, signal), [keyword, enabled]),
+  const { page, pageSize } = query
+  const result = useListResult(
+    useCallback((signal: AbortSignal) => listAgentPage({ keyword, enabled, page, pageSize }, signal),
+      [keyword, enabled, page, pageSize]),
   )
+  const data = { ...result, rows: result.data?.items ?? [] }
   const models = useCollection(loadModels)
-  const mcpServers = useCollection(loadMcpServers)
   const editor = useEditor(createEmptyDraft(''), toDraft, data.reload)
+  const editingOpen = editor.dialog.open
+  const mcpServers = useCollection(useCallback(
+    (signal: AbortSignal) => editingOpen ? loadMcpServers(signal) : Promise.resolve([]),
+    [editingOpen],
+  ))
   const { draft, setDraft, editing } = editor
   const [activeTab, setActiveTab] = useState('basic')
 
@@ -178,7 +185,7 @@ export function AgentsPage() {
     }
     const historyWindowSize = Number(draft.historyWindowSize)
     if (!Number.isInteger(historyWindowSize) || historyWindowSize < 1 || historyWindowSize > 200) {
-      return failOn('guardrails', '历史消息窗口需在 1 ~ 200 条之间')
+      return failOn('guardrails', '历史消息窗口需在 1 ~ 200 轮之间')
     }
 
     const knowledge = draft.knowledgeBaseIds.length ? draft : editing ? toDraft(editing) : createEmptyDraft('')
@@ -216,6 +223,7 @@ export function AgentsPage() {
         noun='Agent'
         name={(item) => item.name}
         data={data}
+        serverTotal={result.data?.total ?? 0}
         options={models}
         query={query}
         searchLabel='搜索 Agent 名称、描述或模型'
@@ -327,7 +335,7 @@ export function AgentsPage() {
                 <div>
                   {item.maxSteps} 步 · {item.runTimeoutSeconds}s
                 </div>
-                <div>窗口 {item.historyWindowSize} 条</div>
+                <div>窗口 {item.historyWindowSize} 轮</div>
               </div>
             ),
           },
@@ -454,7 +462,14 @@ export function AgentsPage() {
             title='绑定 MCP 工具'
             summary={draft.mcpBindings.length === 0 ? '未绑定' : `已选 ${draft.mcpBindings.length} 个 MCP 服务`}
           >
-            {mcpServers.rows.length === 0 ? (
+            {mcpServers.loading ? (
+              <div className='af-muted' role='status'>正在加载 MCP 服务…</div>
+            ) : mcpServers.error ? (
+              <div role='alert' className='flex items-center gap-2'>
+                <span>{mcpServers.error}</span>
+                <Button type='button' variant='outline' size='sm' onClick={mcpServers.reload}>重试</Button>
+              </div>
+            ) : mcpServers.rows.length === 0 ? (
               <div className='af-muted'>
                 暂无可用的 MCP 服务，可先前往{' '}
                 <Link className='af-link-btn' to='/mcp-servers'>
@@ -586,7 +601,7 @@ export function AgentsPage() {
             </Label>
 
             <Label>
-              <span>历史消息窗口条数 *</span>
+              <span>历史消息窗口轮数 *</span>
               <Input
                 type='number'
                 min={1}

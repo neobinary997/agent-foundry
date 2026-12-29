@@ -18,10 +18,19 @@
     <update id="recover">
         UPDATE knowledge_index_job SET status = 'PENDING', progress = 0 WHERE status = 'PROCESSING'
     </update>
-    <select id="claim" resultType="com.agentfoundry.knowledge.KnowledgeIndexJob" affectData="true" flushCache="true">
+    <update id="requeue">
+        UPDATE knowledge_index_job SET status = 'PENDING', progress = 0,
+            available_at = (statement_timestamp() AT TIME ZONE 'UTC') + INTERVAL '5 seconds'
+        WHERE id = #{id} AND status = 'PROCESSING'
+    </update>
+    <select id="claimAvailable" resultType="com.agentfoundry.knowledge.KnowledgeIndexJob" affectData="true" flushCache="true">
         UPDATE knowledge_index_job SET status = 'PROCESSING', attempts = attempts + 1
         WHERE id = (SELECT id FROM knowledge_index_job WHERE status = 'PENDING'
             AND available_at &lt;= (statement_timestamp() AT TIME ZONE 'UTC')
+            <if test="!busyBases.isEmpty()">
+                AND knowledge_base_id NOT IN
+                <foreach collection="busyBases" item="base" open="(" separator="," close=")">#{base}</foreach>
+            </if>
             ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
         RETURNING id, knowledge_base_id, document_id, model_id, chunk_size, chunk_overlap, storage_key,
                   chunk_strategy, chunk_config_json::text, max_input_tokens

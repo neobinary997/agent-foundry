@@ -84,6 +84,33 @@ class ChunkPreviewServiceTest {
     }
 
     @Test
+    void cachedPagesRequireSameIdentityConfigurationAndSource() {
+        var first = preview.preview(11L, 5, null, file(BODY), null, CONFIG, 1, 1);
+        var second = preview.preview(11L, 5, null, null, first.previewId(), CONFIG, 2, 1);
+        assertThat(second.items().getFirst().chunkIndex()).isEqualTo(1);
+        assertThat(second.distribution()).isEqualTo(first.distribution());
+        assertThat(second.previewToken()).isEqualTo(first.previewToken());
+        assertThatThrownBy(() -> preview.preview(12L, 5, null, null, first.previewId(), CONFIG, 2, 1))
+                .isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> preview.preview(11L, 5, null, null, first.previewId(),
+                CONFIG.replace(":150", ":151"), 2, 1)).isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> preview.preview(11L, 5, null, file("另一份文件"), first.previewId(), CONFIG, 2, 1))
+                .isInstanceOf(BizException.class);
+        var source = new KnowledgeIndexMapper.Source(7, "s", "1", null, "key", "demo.md");
+        when(bases.previewSource(5L, 7L)).thenReturn(source);
+        when(files.read("key")).thenReturn(BODY.getBytes(UTF_8));
+        var existing = preview.preview(11L, 5, 7L, null, null, CONFIG, 1, 1);
+        preview.preview(11L, 5, 7L, null, existing.previewId(), CONFIG, 2, 1);
+        verify(files, times(1)).read("key");
+        when(bases.previewSource(5L, 7L)).thenReturn(new KnowledgeIndexMapper.Source(7, "s", "2", null, "key", "demo.md"));
+        assertThatThrownBy(() -> preview.preview(11L, 5, 7L, null, existing.previewId(), CONFIG, 2, 1))
+                .isInstanceOf(BizException.class);
+        preview.preview(11L, 5, null, file(BODY), null, CONFIG, 1, 1);
+        assertThatThrownBy(() -> preview.preview(11L, 5, null, null, first.previewId(), CONFIG, 2, 1))
+                .isInstanceOf(BizException.class);
+    }
+
+    @Test
     void detectsFileModelAndConfigurationChangesAtConfirmation() {
         var result = preview.preview(5, null, file(BODY), CONFIG, 1, 5);
         var check = preview.verifyUpload(file(BODY), result.previewToken());

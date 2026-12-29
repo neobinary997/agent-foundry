@@ -59,12 +59,28 @@ public class McpServerAdminService {
         this.objectMapper = objectMapper;
     }
 
+    public record Summary(long id, String name, boolean enabled, String syncStatus, int toolsCount) {}
+
+    public List<Summary> summaries(String keyword, String transportType, Boolean enabled) {
+        String normalizedType = normalizeTransport(transportType);
+        String normalizedKeyword = trimToNull(keyword);
+        return mcpServerMapper.findSummaries(normalizedKeyword, normalizedType, enabled);
+    }
+
+    private String normalizeTransport(String transportType) {
+        return transportType == null || transportType.isBlank() ? null : parseTransportType(transportType).name();
+    }
+
+    public record ListItem(long id, String name, String description, String transportType, String endpointUrl,
+                           boolean hasAuthHeaders, String syncStatus, int toolsCount, boolean enabled) {}
+
+    public List<ListItem> compactList(String keyword, String transportType, Boolean enabled) {
+        return mcpServerMapper.findCompact(trimToNull(keyword), normalizeTransport(transportType), enabled);
+    }
+
     public List<McpServerView> list(String keyword, String transportType, Boolean enabled) {
-        String normalizedType = null;
-        if (transportType != null && !transportType.isBlank()) {
-            normalizedType = parseTransportType(transportType).name();
-        }
-        String normalizedKeyword = keyword != null && !keyword.isBlank() ? keyword.trim() : null;
+        String normalizedType = normalizeTransport(transportType);
+        String normalizedKeyword = trimToNull(keyword);
         return mcpServerMapper.findAll(normalizedKeyword, normalizedType, enabled).stream()
                 .map(this::toView)
                 .toList();

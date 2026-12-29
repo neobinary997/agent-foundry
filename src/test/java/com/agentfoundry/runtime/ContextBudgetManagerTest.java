@@ -15,6 +15,30 @@ class ContextBudgetManagerTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Test
+    void largeHistoryUpdatesCostsWithoutMutatingInputOrSplittingTurns() {
+        var manager = new ContextBudgetManager(65_536, 4096, objectMapper);
+        var messages = new java.util.ArrayList<LlmMessage>();
+        for (int i = 0; i < 20; i++) {
+            messages.add(LlmMessage.user("第" + i + "轮"));
+            for (int j = 0; j < 5; j++) {
+                var call = new ToolCall("c" + i + "_" + j, "mcp_1__orders", "{}");
+                messages.add(LlmMessage.assistant("", null, List.of(call)));
+                messages.add(LlmMessage.toolResult(call.id(), call.name(), "订单".repeat(4000), false));
+            }
+            messages.add(LlmMessage.assistant("回答", null, List.of()));
+        }
+        messages.add(LlmMessage.user("继续"));
+        var original = List.copyOf(messages);
+        var result = manager.prepare("sys", List.of(), messages, messages.size() - 1);
+        assertThat(result.maskedToolResults()).isGreaterThan(90);
+        assertThat(result.droppedHistoryTurns()).isZero();
+        assertThat(result.messages()).hasSameSizeAs(original);
+        assertThat(messages).isEqualTo(original);
+        assertThat(manager.prepare("sys", List.of(), result.messages(), result.messages().size() - 1)
+                .estimatedPromptTokens()).isEqualTo(result.estimatedPromptTokens());
+    }
+
+    @Test
     void leavesMessagesUntouchedWhenWithinSoftBudget() {
         var manager = new ContextBudgetManager(65_536, 4096, objectMapper);
         List<LlmMessage> messages = List.of(

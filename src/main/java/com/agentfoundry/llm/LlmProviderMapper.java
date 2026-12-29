@@ -8,6 +8,12 @@ import java.util.List;
 @Mapper
 interface LlmProviderMapper {
 
+    List<ProviderAdminService.Summary> findSummaries(
+            @Param("keyword") String keyword,
+            @Param("protocol") String protocol,
+            @Param("enabled") Boolean enabled
+    );
+
     List<LlmProviderEntity> findAll(
             @Param("keyword") String keyword,
             @Param("protocol") String protocol,

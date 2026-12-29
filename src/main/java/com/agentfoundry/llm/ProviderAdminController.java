@@ -32,6 +32,15 @@ public class ProviderAdminController {
         this.operationRegistry = operationRegistry;
     }
 
+    @GetMapping(params = "summary=true")
+    public ApiResponse<List<ProviderAdminService.Summary>> summaries(
+            @RequestParam(name = "keyword", required = false) String keyword,
+            @RequestParam(name = "protocol", required = false) String protocol,
+            @RequestParam(name = "enabled", required = false) Boolean enabled
+    ) {
+        return ApiResponse.ok(providerAdminService.summaries(keyword, protocol, enabled));
+    }
+
     @GetMapping
     public ApiResponse<List<ProviderView>> list(
             @RequestParam(name = "keyword", required = false) String keyword,

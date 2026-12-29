@@ -1,5 +1,6 @@
 package com.agentfoundry.agent;
 
+import com.agentfoundry.common.api.PageResult;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
 import com.agentfoundry.knowledge.KnowledgeBaseDirectory;
@@ -75,32 +76,72 @@ public class AgentAdminService {
         this.events = events;
     }
 
-    public List<AgentView> list(String keyword, Boolean enabled) {
-        String normalizedKeyword = keyword != null && !keyword.isBlank() ? keyword.trim().toLowerCase(Locale.ROOT) : null;
-        List<AgentEntity> agents = agentMapper.findAll(enabled);
-        if (agents.isEmpty()) {
-            return List.of();
+    public record Summary(long id, String name, String description, boolean enabled, boolean modelAvailable,
+                          String modelCode, String modelDisplayName, int knowledgeCount, int mcpCount, int maxSteps, int historyWindowSize) {}
+
+    public List<Summary> summaries(String keyword, Boolean enabled) {
+        String normalized = normalizeKeyword(keyword);
+        var rows = agentMapper.findSummaries(enabled, normalized, matchingModels(normalized));
+        if (rows.isEmpty()) return List.of();
+        var models = modelDirectory.findModelsByIds(rows.stream().map(AgentMapper.SummaryRow::modelId)
+                .filter(Objects::nonNull).distinct().toList());
+        return rows.stream().map(row -> {
+            var model = row.modelId() == null ? null : models.get(row.modelId());
+            return new Summary(row.id(), row.name(), row.description(), row.enabled(), AgentView.isAvailable(model),
+                    model == null ? null : model.modelCode(), model == null ? null : model.displayName(),
+                    row.knowledgeCount(), row.mcpCount(), row.maxSteps(), row.historyWindowSize());
+        }).toList();
+    }
+
+    public PageResult<AgentView> page(String keyword, Boolean enabled, int page, int pageSize) {
+        if (page < 1 || pageSize < 1 || pageSize > 100) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "页码须为正数，每页最多 100 条");
         }
+        String normalized = normalizeKeyword(keyword);
+        var modelIds = matchingModels(normalized);
+        long total = agentMapper.countFiltered(enabled, normalized, modelIds);
+        long offset = (long) (page - 1) * pageSize;
+        var rows = offset < total
+                ? agentMapper.findPage(enabled, normalized, modelIds, pageSize, offset)
+                : List.<AgentEntity>of();
+        return new PageResult<>(views(rows), total, page, pageSize);
+    }
+
+    private static String normalizeKeyword(String keyword) {
+        return keyword == null || keyword.isBlank() ? null : keyword.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private List<Long> matchingModels(String keyword) {
+        return keyword == null ? List.of() : modelDirectory.findIdsByDisplayName(keyword);
+    }
+
+    public List<AgentView> list(String keyword, Boolean enabled) {
+        String normalized = normalizeKeyword(keyword);
+        return views(normalized == null ? agentMapper.findAll(enabled)
+                : agentMapper.findPage(enabled, normalized, matchingModels(normalized), Integer.MAX_VALUE, 0));
+    }
+
+    private List<AgentView> views(List<AgentEntity> agents) {
+        if (agents.isEmpty()) return List.of();
         List<Long> modelIds = agents.stream()
                 .map(AgentEntity::getModelId)
                 .filter(Objects::nonNull)
                 .distinct()
                 .toList();
         Map<Long, ModelSummary> modelMap = modelDirectory.findModelsByIds(modelIds);
-        List<AgentEntity> filtered = normalizedKeyword == null ? agents : agents.stream()
-                .filter(a -> matchesKeyword(a, modelMap.get(a.getModelId()), normalizedKeyword))
-                .toList();
-        if (filtered.isEmpty()) {
-            return List.of();
-        }
-        List<Long> agentIds = filtered.stream().map(AgentEntity::getId).toList();
+        List<Long> agentIds = agents.stream().map(AgentEntity::getId).toList();
         Map<Long, List<AgentMcpBindingView>> bindingsByAgent = loadBindingsGrouped(agentIds);
-        return filtered.stream()
+        return agents.stream()
                 .map(agent -> AgentView.from(
                         agent,
                         agent.getModelId() != null ? modelMap.get(agent.getModelId()) : null,
                         bindingsByAgent.getOrDefault(agent.getId(), List.of())))
                 .toList();
+    }
+
+    public List<AgentMcpBindingView> bindings(Long id) {
+        requireAgent(id);
+        return loadBindingsForAgent(id);
     }
 
     public AgentView getById(Long id) {
@@ -232,16 +273,6 @@ public class AgentAdminService {
         return AgentView.from(entity, model, loadBindingsForAgent(entity.getId()));
     }
 
-    private static boolean matchesKeyword(AgentEntity agent, ModelSummary model, String keyword) {
-        if (containsIgnoreCase(agent.getName(), keyword)) return true;
-        if (containsIgnoreCase(agent.getDescription(), keyword)) return true;
-        return model != null && containsIgnoreCase(model.displayName(), keyword);
-    }
-
-    private static boolean containsIgnoreCase(String text, String lowerKeyword) {
-        return text != null && text.toLowerCase(Locale.ROOT).contains(lowerKeyword);
-    }
-
     private void configureKnowledge(AgentEntity agent, SaveAgentRequest req) {
         // Omitted bindings and mode retain their previous values. An empty list explicitly unbinds all bases.
         if (req.knowledgeBaseIds() != null) agent.setKnowledgeBaseIds(req.knowledgeBaseIds().toArray(Long[]::new));
@@ -279,8 +310,11 @@ public class AgentAdminService {
             if (!seenIds.add(item.mcpServerId())) {
                 throw new BizException(ErrorCode.BAD_REQUEST, "重复绑定了同一个 MCP 服务: id=" + item.mcpServerId());
             }
-            if (!mcpServerDirectory.exists(item.mcpServerId())) {
-                throw new BizException(ErrorCode.BAD_REQUEST, "绑定的 MCP 服务不存在: id=" + item.mcpServerId());
+        }
+        var servers = mcpServerDirectory.findByIds(seenIds);
+        for (Long id : seenIds) {
+            if (!servers.containsKey(id)) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "绑定的 MCP 服务不存在: id=" + id);
             }
         }
     }
@@ -290,6 +324,7 @@ public class AgentAdminService {
         if (bindings == null || bindings.isEmpty()) {
             return;
         }
+        var rows = new ArrayList<AgentMcpBindingEntity>(bindings.size());
         for (AgentMcpBindingItem item : bindings) {
             AgentMcpBindingEntity entity = new AgentMcpBindingEntity();
             entity.setAgentId(agentId);
@@ -302,7 +337,11 @@ public class AgentAdminService {
                         .toList();
                 entity.setAllowedToolsJson(objectMapper.writeValueAsString(cleaned));
             }
-            bindingMapper.insert(entity);
+            rows.add(entity);
+        }
+        // Bound the number of JDBC parameters for large binding sets.
+        for (int start = 0; start < rows.size(); start += 1000) {
+            bindingMapper.insertBatch(rows.subList(start, Math.min(start + 1000, rows.size())));
         }
     }
 

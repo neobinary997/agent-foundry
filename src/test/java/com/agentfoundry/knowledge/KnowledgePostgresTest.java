@@ -164,16 +164,84 @@ class KnowledgePostgresTest {
     }
 
     @Test
-    void toolChecksEnabledBindingsBeforeEmbeddingAndAgainWhenReadingSources() {
+    void groupedSearchPreservesPerBaseLimitVersionScopeAndTieOrdering() {
         tx.executeWithoutResult(status -> {
             status.setRollbackOnly();
-            long provider = provider();
+            long model = model(provider(), 2);
+            long first = service.save(null, request(model)).id();
+            long second = service.save(null, new SaveKnowledgeBaseRequest("另一库", null, model,
+                    200, 10, true, "FIXED", Map.of(), null, null)).id();
+            when(embeddings.embed(eq(model), anyList(), any(), anyInt())).thenReturn(List.of(new float[]{1, 0}));
+            for (long base : List.of(first, first, second)) {
+                var file = new MockMultipartFile("file", "手册.txt", "text/plain",
+                        ("资料" + base).getBytes(StandardCharsets.UTF_8));
+                service.upload(base, file);
+                worker.process(jobs.claim());
+            }
+            var one = new VectorStore.Scope(first, model, 2, 0, null);
+            var two = new VectorStore.Scope(second, model, 2, 0, null);
+            float[] query = {1, 0};
+            var expected = vectors.search(one, query, 1, 1).getFirst();
+            var other = vectors.search(two, query, 1, 1).getFirst();
+            assertThat(vectors.searchGroup(List.of(two, one), query, 1, 1)).containsExactly(
+                    new VectorStore.Candidate(first, expected.chunkId(), 1),
+                    new VectorStore.Candidate(second, other.chunkId(), 1));
+            var stale = new VectorStore.Scope(first, model, 2, 999, null);
+            assertThat(vectors.searchGroup(List.of(stale, two), query, 1, 1))
+                    .extracting(VectorStore.Candidate::baseId).containsExactly(second);
+            var doc = service.documents(first, 1, 1).items().getFirst();
+            service.retry(first, doc.id());
+            var staged = jobs.claim();
+            vectors.upsert(first, doc.id(), staged.id(), model,
+                    List.of(new VectorStore.Point(Long.MAX_VALUE, new float[]{1, 0, 1})));
+            assertThat(vectors.searchGroup(List.of(one, two), query, 5, 1)).hasSize(3);
+            service.toggle(first, false);
+            assertThat(vectors.searchGroup(List.of(one, two), query, 5, 1))
+                    .extracting(VectorStore.Candidate::baseId).containsExactly(second);
+        });
+    }
+
+    @Test
+    void paginatesDocumentsAndWatchesOnlyRequestedJobsWithinBase() {
+        tx.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            long model = model(provider(), 2);
+            long base = service.save(null, request(model)).id();
+            var file = new MockMultipartFile("file", "手册.txt", "text/plain", "正文".getBytes(StandardCharsets.UTF_8));
+            var first = service.upload(base, file);
+            var second = service.upload(base, file);
+            var page = service.documents(base, 2, 1);
+            assertThat(page.total()).isEqualTo(2);
+            assertThat(page.items()).containsExactly(first);
+            assertThat(service.documents(base, 1, 1).items()).containsExactly(second);
+            var progress = service.progress(base, List.of(first.jobId()));
+            assertThat(progress.state().busy()).isTrue();
+            assertThat(progress.tasks()).extracting(KnowledgeProgress.Task::id).containsExactly(first.jobId());
+            assertThat(service.progress(base, List.of()).tasks()).isEmpty();
+            assertThatThrownBy(() -> service.progress(base, Collections.nCopies(101, first.jobId())))
+                    .isInstanceOf(BizException.class);
+            var claimed = jobs.claim();
+            assertThat(claimed.id()).isEqualTo(first.jobId());
+            assertThat(jobs.claimAvailable(List.of(base))).isNull();
+            jobs.progress(claimed.id(), 42);
+            assertThat(service.progress(base, List.of(first.jobId())).tasks().getFirst().progress()).isEqualTo(42);
+            jobs.requeue(claimed.id());
+            assertThat(service.progress(base, List.of(first.jobId())).tasks().getFirst().status()).isEqualTo("PENDING");
+        });
+    }
+
+    @Test
+    void toolChecksEnabledBindingsBeforeEmbeddingAndAgainWhenReadingSources() {
+        long provider = provider();
+        try {
             long chatId = modelAdmin.create(new SaveModelRequest(provider, "chat-tool", "ChatTool", 4000, null,
                     true, false, true, "CHAT", null, null)).id();
             long model = model(provider, 2);
             long base = service.save(null, request(model)).id();
+            committedBase = base;
             long id = agentAdmin.create(new SaveAgentRequest("检索权限测试", null, "NATIVE", null, chatId, "测试",
                     null, null, 5, 120, 8000, 20, true, null, List.of(), 5, 0.3, 6000, "TOOL")).id();
+            committedAgent = id;
             var ids = List.of(base);
             var token = CancellationToken.none();
             assertThat(retrieval.searchForAgent(id, ids, "未绑定", 5, 0, token)).isEmpty();
@@ -197,7 +265,9 @@ class KnowledgePostgresTest {
                 return vector;
             });
             assertThat(retrieval.searchForAgent(id, ids, "途中解绑", 5, 0, token)).isEmpty();
-        });
+        } finally {
+            cleanCommittedFixtures(provider);
+        }
     }
 
     @ParameterizedTest
@@ -215,7 +285,7 @@ class KnowledgePostgresTest {
                     """.formatted(strategy, model);
             var preview = previews.preview(base, null, file, config, 1, 100);
             assertThat(preview.total()).isBetween(2, 16);
-            assertThat(service.documents(base)).isEmpty();
+            assertThat(service.documents(base, 1, 20).items()).isEmpty();
             assertThat(jobs.hasWork(base)).isFalse();
             verifyNoInteractions(embeddings);
             var doc = service.upload(base, file, previews.verifyUpload(file, preview.previewToken()));
@@ -236,9 +306,8 @@ class KnowledgePostgresTest {
 
     @Test
     void uploadPublishRebuildRecoverAndDelete() {
-        tx.executeWithoutResult(status -> {
-            status.setRollbackOnly();
-            long provider = provider();
+        long provider = provider();
+        try {
             long first = model(provider, 2);
             long second = model(provider, 3);
             float[] query = {1, 0};
@@ -250,6 +319,7 @@ class KnowledgePostgresTest {
             assertThat(created.chunkStrategy()).isEqualTo("RECURSIVE");
             assertThat(created.chunkConfig()).isEqualTo(Map.of("separatorPreset", "DEFAULT"));
             long base = created.id();
+            committedBase = base;
             var fixed = service.save(base, request(first, "FIXED", Map.of()));
             assertThat(fixed.chunkStrategy()).isEqualTo("FIXED");
             assertThat(fixed.chunkConfig()).isEmpty();
@@ -277,7 +347,7 @@ class KnowledgePostgresTest {
                     false, false, true, "EMBEDDING", 2, 4000));
             service.save(base, request(first, "RECURSIVE", preset));
             assertThat(jobs.hasWork(base)).isFalse();
-            assertThat(service.documents(base).getFirst().status()).isEqualTo("READY");
+            assertThat(service.documents(base, 1, 20).items().getFirst().status()).isEqualTo("READY");
             var staleConfig = new SaveKnowledgeBaseRequest("文档库", null, first, 200, 10, true, "FIXED", Map.of(),
                     service.get(base).updatedAt(), 0L);
             assertThatThrownBy(() -> service.save(base, staleConfig)).isInstanceOf(BizException.class)
@@ -328,10 +398,30 @@ class KnowledgePostgresTest {
             worker.process(stale);
             assertThat(service.search(base, "原文", 5, -1)).isEmpty();
             assertThatThrownBy(() -> service.chunks(base, doc.id(), 1, 10)).isInstanceOf(BizException.class);
-            assertThat(jobs.claim().storageKey()).isNotBlank();
+            var cleanup = jobs.claim();
+            assertThat(cleanup.storageKey()).isNotBlank();
+            jobs.finishCleanup(cleanup.id());
             service.delete(base);
+
             assertThat(service.list(null, null)).isEmpty();
-        });
+        } finally {
+            cleanCommittedFixtures(provider);
+        }
+    }
+
+    private Long committedBase;
+    private Long committedAgent;
+
+    // 异步检索使用独立连接，必须读取已提交的数据。仅清理由当前测试创建的记录。
+    private void cleanCommittedFixtures(long provider) {
+        if (committedAgent != null) agentAdmin.delete(committedAgent);
+        if (committedBase != null && bases.base(committedBase, false) != null) {
+            service.delete(committedBase);
+            var cleanup = jobs.claim();
+            if (cleanup != null) jobs.finishCleanup(cleanup.id());
+        }
+        for (var model : modelAdmin.list(provider, null, null, null)) modelAdmin.delete(model.id());
+        providerAdmin.delete(provider);
     }
 
     private SaveKnowledgeBaseRequest request(long modelId) {

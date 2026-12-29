@@ -7,12 +7,14 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { EnabledBadge, Identity, ManagementList } from '../components/management-list'
 import { ConfirmDialog } from '../components/saas-ui/confirm-dialog'
+import { Pagination } from '../components/saas-ui/list-controls'
 import { SectionPage } from '../components/saas-ui/section-page'
 import { useCollection, useListResult } from '../hooks/use-collection'
 import { useListQuery } from '../hooks/use-list-query'
 import {
   deleteKnowledgeBase, getKnowledgeBase, listDocuments, listKnowledgeBases,
-  rebuildKnowledgeBase, setKnowledgeEnabled, type KnowledgeBase, type KnowledgeDocument,
+  rebuildKnowledgeBase, setKnowledgeEnabled, watchDocuments,
+  type KnowledgeBase, type KnowledgeDocument, type KnowledgeProgress,
 } from '../api/knowledge'
 import { KnowledgeBaseDialog, useBaseEditor } from './KnowledgeBaseDialog'
 import { KnowledgeDocuments } from './KnowledgeDocuments'
@@ -24,7 +26,7 @@ export function KnowledgeBasesPage() {
   const [params] = useSearchParams()
   const id = Number(params.get('id'))
   return Number.isSafeInteger(id) && id > 0
-    ? <KnowledgeDetail key={id} id={id} tab={params.get('tab')} />
+    ? <KnowledgeDetail key={id + ':' + params.get('tab')} id={id} tab={params.get('tab')} />
     : <KnowledgeList />
 }
 
@@ -75,23 +77,81 @@ const tabs = [
   { key: 'settings', name: '知识库设置' },
 ]
 
+function useDocumentProgress(base: KnowledgeBase | undefined, docs: KnowledgeDocument[] | undefined,
+                             loading: boolean, reload: () => void) {
+  const [progress, setProgress] = useState<KnowledgeProgress>()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    setProgress(undefined)
+    setError('')
+    if (!base || !docs || loading) return
+    const ids = docs.filter((doc) => doc.status === 'PENDING' || doc.status === 'PROCESSING').map((doc) => doc.jobId)
+    const busy = ids.length > 0 || !!base.pendingModelId
+    let timer = 0
+    let controller: AbortController | undefined
+    let polls = 0
+    const schedule = () => {
+      if (document.hidden) return
+      timer = window.setTimeout(poll, busy ? 3000 : 30000)
+    }
+    async function poll() {
+      if (document.hidden) return
+      if (!busy || ++polls >= 10) return reload()
+      controller = new AbortController()
+      const { signal } = controller
+      try {
+        const next = await watchDocuments(base!.id, ids, signal)
+        if (signal.aborted) return
+        if (next.state.updatedAt !== base!.updatedAt || next.state.pendingModelId !== base!.pendingModelId
+            || !next.state.busy || ids.some((id) => !next.tasks.some((task) =>
+              task.id === id && (task.status === 'PENDING' || task.status === 'PROCESSING')))) {
+          return reload()
+        }
+        setError('')
+        setProgress(next)
+      } catch (cause) {
+        if (signal.aborted) return
+        setError(cause instanceof Error ? cause.message : '获取索引进度失败')
+      }
+      schedule()
+    }
+    const visibility = () => {
+      window.clearTimeout(timer)
+      controller?.abort()
+      if (!document.hidden) reload()
+    }
+    document.addEventListener('visibilitychange', visibility)
+    schedule()
+    return () => {
+      document.removeEventListener('visibilitychange', visibility)
+      window.clearTimeout(timer)
+      controller?.abort()
+    }
+  }, [base, docs, loading, reload])
+  const rebuild = progress?.tasks.find((task) => task.documentId == null)
+  const rows = docs?.map((doc) => {
+    const task = progress?.tasks.find((item) => item.id === doc.jobId && item.documentId === doc.id)
+    return task ? { ...doc, status: task.status, progress: task.progress, lastError: task.lastError } : doc
+  })
+  return { rows, rebuild, error }
+}
+
 function KnowledgeDetail({ id, tab }: { id: number; tab: string | null }) {
   const active = tabs.find((item) => item.key === tab) ?? tabs[0]
   const showDocuments = active.key === 'documents'
   const loadDocs = active.key !== 'search'
+  const [page, setPage] = useState(1)
   const { data, error, loading, reload } = useListResult(useCallback(async (signal: AbortSignal) => {
-    const [base, docs] = await Promise.all([getKnowledgeBase(id, signal), loadDocs ? listDocuments(id, signal) : []])
+    const [base, docs] = await Promise.all([getKnowledgeBase(id, signal), loadDocs ? listDocuments(id, page, signal) : null])
     return { base, docs }
-  }, [id, loadDocs]))
+  }, [id, loadDocs, page]))
   const base = data?.base
-  const busy = !!base?.pendingModelId || base?.status === 'PROCESSING'
-    || data?.docs.some((doc) => doc.status === 'PENDING' || doc.status === 'PROCESSING')
-
+  const progress = useDocumentProgress(base, data?.docs?.items, loading, reload)
   useEffect(() => {
-    if (!busy || loading || error) return
-    const timer = window.setInterval(() => { if (!document.hidden) reload() }, 3000)
-    return () => window.clearInterval(timer)
-  }, [busy, loading, error, reload])
+    if (!data?.docs) return
+    const last = Math.max(1, Math.ceil(data.docs.total / data.docs.pageSize))
+    if (page > last) setPage(last)
+  }, [data, page])
 
   return <SectionPage title={base?.name ?? '知识库'}
     breadcrumb={<Link className='af-link-btn inline-flex items-center gap-1' to='/knowledge-bases'>
@@ -119,12 +179,17 @@ function KnowledgeDetail({ id, tab }: { id: number; tab: string | null }) {
       {error && <Alert variant='destructive'>{error}</Alert>}
       {loading && !data && <span role='status' className='af-muted'>正在加载…</span>}
       {base?.lastError && <Alert variant='destructive'>{base.lastError}</Alert>}
-      {base?.pendingModelId && <Alert>正在重建索引。新索引就绪前仍使用现有版本。</Alert>}
+      {progress.error && <Alert variant='destructive'>{progress.error}</Alert>}
+      {base?.pendingModelId && <Alert>正在重建索引{progress.rebuild ? ` · ${progress.rebuild.progress}%` : ''}。新索引就绪前仍使用现有版本。</Alert>}
       {data && (showDocuments
-        ? <KnowledgeDocuments base={data.base} docs={data.docs} reload={reload} />
+        ? <>
+          <KnowledgeDocuments base={data.base} docs={progress.rows ?? []} reload={reload} />
+          {data.docs && data.docs.total > data.docs.pageSize && <Pagination page={page} total={data.docs.total}
+            pages={Math.ceil(data.docs.total / data.docs.pageSize)} disabled={loading} onPageChange={setPage} />}
+        </>
         : active.key === 'search'
           ? <KnowledgeSearch base={data.base} />
-          : <KnowledgeSettings base={data.base} samples={data.docs} reload={reload} />)}
+          : <KnowledgeSettings base={data.base} samples={progress.rows ?? []} reload={reload} />)}
     </div>
   </SectionPage>
 }

@@ -23,10 +23,12 @@
         </if>
     </delete>
 
-    <!-- 强制先筛选维度与生效版本，防止优化器在其他维度的行上计算距离。 -->
+    <!-- CASE 保护混合维度，物化层只保留候选 ID 与分数，避免重复计算距离和复制向量。 -->
     <select id="search" resultType="com.agentfoundry.knowledge.VectorStore$Match" timeout="10">
         WITH candidates AS MATERIALIZED (
-            SELECT e.chunk_id, e.embedding FROM knowledge_embedding e
+            SELECT e.chunk_id, CASE WHEN e.dimension = #{scope.dimension}
+                THEN 1 - (e.embedding &lt;=&gt; CAST(#{query} AS vector)) END AS score
+            FROM knowledge_embedding e
             JOIN knowledge_document d ON d.id = e.document_id AND d.knowledge_base_id = e.knowledge_base_id
                 AND d.active_version = e.version
             JOIN knowledge_base b ON b.id = e.knowledge_base_id AND b.embedding_model_id = e.model_id
@@ -35,8 +37,28 @@
                 AND e.dimension = #{scope.dimension}
             <if test="scope.documentId != null">AND e.document_id = #{scope.documentId}</if>
         )
-        SELECT chunk_id, 1 - (embedding &lt;=&gt; CAST(#{query} AS vector)) AS score FROM candidates
-        WHERE 1 - (embedding &lt;=&gt; CAST(#{query} AS vector)) >= #{minScore}
+        SELECT chunk_id, score FROM candidates
+        WHERE score >= #{minScore}
         ORDER BY score DESC, chunk_id LIMIT #{topK}
+    </select>
+    <select id="searchGroup" resultType="com.agentfoundry.knowledge.VectorStore$Candidate" timeout="10">
+        WITH candidates AS MATERIALIZED (
+            SELECT e.knowledge_base_id AS base_id, e.chunk_id, CASE WHEN e.dimension = #{dimension}
+                THEN 1 - (e.embedding &lt;=&gt; CAST(#{query} AS vector)) END AS score
+            FROM knowledge_embedding e
+            JOIN knowledge_document d ON d.id = e.document_id AND d.knowledge_base_id = e.knowledge_base_id
+                AND d.active_version = e.version
+            JOIN knowledge_base b ON b.id = e.knowledge_base_id AND b.embedding_model_id = e.model_id AND b.enabled
+            JOIN (VALUES
+                <foreach collection="scopes" item="s" separator=",">(#{s.baseId}, #{s.activeVersion})</foreach>
+            ) AS allowed(base_id, version) ON allowed.base_id = b.id AND allowed.version = b.active_version
+            WHERE e.model_id = #{modelId} AND e.dimension = #{dimension}
+        )
+        SELECT base_id, chunk_id, score FROM (
+            SELECT base_id, chunk_id, score,
+                row_number() OVER (PARTITION BY base_id ORDER BY score DESC, chunk_id) AS rank
+            FROM candidates WHERE score >= #{minScore}
+        ) ranked WHERE rank &lt;= #{topK}
+        ORDER BY score DESC, base_id, chunk_id
     </select>
 </mapper>

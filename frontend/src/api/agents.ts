@@ -1,5 +1,6 @@
 import { apiRequest, buildQuery } from './client'
 import type { LlmProtocol } from './providers'
+import type { PageResult } from './runs'
 
 export type AgentMcpBindingItem = {
   mcpServerId: number
@@ -69,20 +70,22 @@ export type SaveAgentPayload = KnowledgeSettings & {
   mcpBindings?: AgentMcpBindingItem[]
 }
 
+export type AgentOption = Pick<AgentView, 'id' | 'name' | 'enabled' | 'modelAvailable' | 'description' | 'modelCode' | 'modelDisplayName' | 'maxSteps' | 'historyWindowSize'> & {
+  knowledgeCount: number
+  mcpCount: number
+}
+
+export function listAgentOptions(signal: AbortSignal) {
+  return apiRequest<AgentOption[]>('/api/admin/agents?summary=true', { signal })
+}
+
 export type AgentListFilter = {
   keyword?: string
   enabled?: string
 }
 
-export function listAgents(
-  filter: AgentListFilter,
-  signal?: AbortSignal,
-): Promise<AgentView[]> {
-  const qs = buildQuery({
-    keyword: filter.keyword,
-    enabled: filter.enabled === 'true' ? true : filter.enabled === 'false' ? false : undefined,
-  })
-  return apiRequest<AgentView[]>(`/api/admin/agents${qs}`, { signal })
+export function getAgentBindings(id: number, signal: AbortSignal) {
+  return apiRequest<AgentMcpBindingView[]>(`/api/admin/agents/${id}?bindingsOnly=true`, { signal })
 }
 
 export function createAgent(payload: SaveAgentPayload): Promise<AgentView> {
@@ -110,4 +113,17 @@ export function deleteAgent(id: number): Promise<void> {
   return apiRequest<void>(`/api/admin/agents/${id}`, {
     method: 'DELETE',
   })
+}
+
+export function listAgentPage(
+  filter: AgentListFilter & { page: number; pageSize: number },
+  signal?: AbortSignal,
+): Promise<PageResult<AgentView>> {
+  const qs = buildQuery({
+    keyword: filter.keyword,
+    enabled: filter.enabled === 'true' ? true : filter.enabled === 'false' ? false : undefined,
+    page: filter.page,
+    pageSize: filter.pageSize,
+  })
+  return apiRequest<PageResult<AgentView>>(`/api/admin/agents${qs}`, { signal })
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { Activity, Inbox, MessageSquareCode, MessagesSquare, RefreshCw, X } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
@@ -14,9 +14,9 @@ import { SectionPage } from '../components/saas-ui/section-page'
 import { ListFilter, Pagination } from '../components/saas-ui/list-controls'
 import { RunDetailDialog } from '../components/run-detail-dialog'
 import { useCollection } from '../hooks/use-collection'
-import { listChannels } from '../api/channels'
-import { listAgents } from '../api/agents'
-import { listRuns, type AgentRunView, type PageResult } from '../api/runs'
+import { listChannelSummaries } from '../api/channels'
+import { listAgentOptions } from '../api/agents'
+import { countRuns, listRuns, type RunPage } from '../api/runs'
 
 const STATUS_OPTIONS = [
   { value: 'COMPLETED', label: '已完成' },
@@ -32,8 +32,6 @@ const SOURCE_OPTIONS = [
   { value: 'CHANNEL', label: 'IM 渠道' },
 ]
 
-const loadChannels = (signal: AbortSignal) => listChannels('', '', signal)
-const loadAgents = (signal: AbortSignal) => listAgents({}, signal)
 
 function renderStatusBadge(status: string) {
   const warning = ['RUNNING', 'QUEUED', 'MAX_STEPS_EXCEEDED'].includes(status)
@@ -73,30 +71,35 @@ export function RunsPage() {
   const fromInbox = params.get('fromInbox') ?? ''
   const returnTo = typeof location.state?.returnTo === 'string' && location.state.returnTo.startsWith('/channels?')
     ? location.state.returnTo : '/channels?inboxId=' + fromInbox
-  const agents = useCollection(loadAgents)
-  const channels = useCollection(loadChannels)
+  const agents = useCollection(listAgentOptions)
+  const channels = useCollection(listChannelSummaries)
   const channelId = params.get('channelId') ?? ''
   const rawRunId = params.get('runId') ?? ''
   const runId = /^[1-9]\d*$/.test(rawRunId) && Number.isSafeInteger(Number(rawRunId)) ? Number(rawRunId) : null
   const agentId = params.get('agentId') ?? ''
   const status = params.get('status') ?? ''
   const sourceType = params.get('sourceType') ?? ''
-  const page = Math.max(1, Number(params.get('page') ?? '1') || 1)
+  const requestedPage = Number(params.get('page'))
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 && requestedPage <= 2147483647 ? requestedPage : 1
+  const cursor = Number(params.get('beforeId'))
+  const beforeId = page > 1 && Number.isSafeInteger(cursor) && cursor > 0 ? cursor : undefined
+  const cursors = useRef(new Map<number, number>())
+  const [total, setTotal] = useState<number | null>(null)
   const pageSize = 20
 
   const [revision, setRevision] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [result, setResult] = useState<PageResult<AgentRunView>>({
-    items: [],
-    total: 0,
-    page: 1,
-    pageSize,
-  })
+  const queryKey = JSON.stringify([agentId, channelId, status, sourceType, page, beforeId])
+  const [loaded, setLoaded] = useState<{ key: string; data: RunPage } | null>(null)
+  const result = loaded?.key === queryKey ? loaded.data : { hasMore: false, items: [] }
 
   const updateParam = useCallback((key: string, value: string) => {
     const next = new URLSearchParams(params)
-    if (key !== 'page' && key !== 'runId') next.delete('page')
+    if (key !== 'runId') {
+      next.delete('page')
+      next.delete('beforeId')
+    }
     if (value) next.set(key, value)
     else next.delete(key)
     setParams(next, { replace: key !== 'runId' })
@@ -104,12 +107,37 @@ export function RunsPage() {
 
   useEffect(() => {
     const controller = new AbortController()
+    cursors.current.clear()
+    setTotal(null)
+    countRuns({ agentId, channelId, status, sourceType }, controller.signal)
+      .then((count) => { if (!controller.signal.aborted) setTotal(count) })
+      .catch(() => { /* The list and next/previous controls work independently of exact totals. */ })
+    return () => controller.abort()
+  }, [agentId, channelId, status, sourceType, revision])
+
+  function changePage(value: number) {
+    if (loading || loaded?.key !== queryKey) return
+    const next = new URLSearchParams(params)
+    if (beforeId) cursors.current.set(page, beforeId)
+    if (value === page + 1) {
+      const last = result.items.at(-1)
+      if (last) cursors.current.set(value, last.id)
+    }
+    const boundary = cursors.current.get(value)
+    next.set('page', String(value))
+    if (boundary && value > 1) next.set('beforeId', String(boundary))
+    else next.delete('beforeId')
+    setParams(next)
+  }
+
+  useEffect(() => {
+    const controller = new AbortController()
     setLoading(true)
     setError(null)
-    listRuns({ agentId, channelId, status, sourceType, page, pageSize }, controller.signal).then(
+    listRuns({ agentId, channelId, status, sourceType, page, pageSize, beforeId }, controller.signal).then(
       (data) => {
         if (!controller.signal.aborted) {
-          setResult(data)
+          setLoaded({ key: queryKey, data })
           setLoading(false)
         }
       },
@@ -121,9 +149,9 @@ export function RunsPage() {
       },
     )
     return () => controller.abort()
-  }, [agentId, channelId, status, sourceType, page, pageSize, revision])
+  }, [agentId, channelId, status, sourceType, page, pageSize, beforeId, revision, queryKey])
 
-  const totalPages = Math.max(1, Math.ceil(result.total / pageSize))
+  const totalPages = Math.max(1, Math.ceil((total ?? 0) / pageSize))
   const hasFilters = Boolean(agentId || channelId || status || sourceType)
 
   return (
@@ -133,8 +161,8 @@ export function RunsPage() {
         subtitle='检索每一次 Agent 执行的步数、知识库召回、工具调用与 Token 消耗轨迹。'
         innerScroll
         footer={
-          <Pagination total={result.total} page={page} pages={totalPages} disabled={loading}
-            onPageChange={(value) => updateParam('page', String(value))} />
+          <Pagination total={total} page={page} pages={totalPages} disabled={loading || loaded?.key !== queryKey}
+            hasMore={result.hasMore} onPageChange={changePage} />
         }
       >
         {/^[1-9]\d*$/.test(fromInbox) && (

@@ -18,6 +18,25 @@
     <select id="countDocuments" resultType="long">
         SELECT count(*) FROM knowledge_document WHERE knowledge_base_id = #{id}
     </select>
+    <select id="lockBase" resultType="long">
+        SELECT id FROM knowledge_base WHERE id = #{id} FOR UPDATE
+    </select>
+    <select id="state" resultType="com.agentfoundry.knowledge.KnowledgeProgress$State">
+        SELECT updated_at, pending_model_id, EXISTS (
+            SELECT 1 FROM knowledge_index_job j WHERE j.knowledge_base_id = b.id
+              AND j.storage_key IS NULL AND j.status IN ('PENDING', 'PROCESSING')
+        ) AS busy
+        FROM knowledge_base b WHERE b.id = #{id}
+    </select>
+    <select id="progress" resultType="com.agentfoundry.knowledge.KnowledgeProgress$Task">
+        SELECT id, document_id, status, progress, last_error
+        FROM knowledge_index_job WHERE knowledge_base_id = #{baseId} AND storage_key IS NULL
+          AND (document_id IS NULL AND status IN ('PENDING', 'PROCESSING')
+          <if test="!ids.isEmpty()">
+              OR id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+          </if>)
+        ORDER BY id
+    </select>
     <select id="countModelReferences" resultType="long">
         SELECT COUNT(*) FROM knowledge_base
         WHERE embedding_model_id = #{modelId} OR pending_model_id = #{modelId}
@@ -82,11 +101,11 @@
     <select id="documents" resultType="com.agentfoundry.knowledge.KnowledgeDocument">
         SELECT d.id, d.name, d.size_bytes, j.status, j.progress, j.last_error,
             (SELECT count(*) FROM knowledge_chunk c WHERE c.document_id = d.id AND c.version = d.active_version),
-            greatest(j.updated_at, d.updated_at)
+            greatest(j.updated_at, d.updated_at), j.id AS job_id
         FROM knowledge_document d JOIN knowledge_index_job j ON j.id = d.latest_job_id
         WHERE d.knowledge_base_id = #{baseId}
         <if test="docId != null">AND d.id = #{docId}</if>
-        ORDER BY d.id DESC
+        ORDER BY d.id DESC LIMIT #{limit} OFFSET #{offset}
     </select>
     <select id="chunks" resultType="com.agentfoundry.knowledge.KnowledgeChunk">
         SELECT c.id, c.chunk_index, c.content, c.location FROM knowledge_chunk c

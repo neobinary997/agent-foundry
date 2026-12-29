@@ -42,6 +42,21 @@ class McpServerAdminServiceTest {
     }
 
     @Test
+    void summaryReadsOnlyCountsAndStatusWithoutParsingToolsOrHeaders() {
+        var router = mock(McpToolRouter.class);
+        var service = new McpServerAdminService(mcpServerMapper, List.of(usageGuard),
+                mock(McpClientManager.class), router, cryptoService, new ObjectMapper());
+        var summary = new McpServerAdminService.Summary(1L, "maps", true, "OK", 24);
+        when(mcpServerMapper.findSummaries("maps", "SSE", true)).thenReturn(List.of(summary));
+        assertThat(service.summaries(" maps ", "sse", true)).containsExactly(summary);
+        var item = new McpServerAdminService.ListItem(1L, "maps", "地图", "SSE", "https://example.test/sse",
+                true, "OK", 24, true);
+        when(mcpServerMapper.findCompact("maps", "SSE", true)).thenReturn(List.of(item));
+        assertThat(service.compactList(" maps ", "sse", true)).containsExactly(item);
+        org.mockito.Mockito.verifyNoInteractions(router);
+    }
+
+    @Test
     void createAndUpdatePersistTrimmedMcpQueryValues() {
         var service = new McpServerAdminService(mcpServerMapper, List.of(usageGuard),
                 mock(McpClientManager.class), mock(McpToolRouter.class), cryptoService, new ObjectMapper());

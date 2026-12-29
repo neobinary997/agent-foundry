@@ -9,6 +9,9 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -16,6 +19,129 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 class McpClientManagerFailureTest {
+    @Test
+    void cancellationDuringServerCapacityWaitDoesNotInvokeToolOrLeakPermit() throws Exception {
+        var manager = spy(new McpClientManager(new HttpProperties(), new ObjectMapper()));
+        var config = new McpServerConfig(1L, "test", McpTransportType.STREAMABLE_HTTP,
+                "http://localhost/mcp", Map.of(), "", 5);
+        var client = mock(McpSyncClient.class);
+        doReturn(client).when(manager).getOrCreateClient(config);
+        int limit = McpClientManager.MAX_CALLS_PER_SERVER;
+        var running = new CountDownLatch(limit);
+        var release = new CountDownLatch(1);
+        when(client.callTool(any())).thenAnswer(inv -> {
+            running.countDown();
+            assertThat(release.await(5, TimeUnit.SECONDS)).isTrue();
+            return null;
+        });
+        var token = new CancellationToken();
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            try {
+                var active = new java.util.ArrayList<java.util.concurrent.Future<McpClientManager.RawCallResult>>();
+                for (int i = 0; i < limit; i++) {
+                    active.add(pool.submit(() -> manager.callTool(config, "read", Map.of(), CancellationToken.none())));
+                }
+                assertThat(running.await(2, TimeUnit.SECONDS)).isTrue();
+                var waiting = pool.submit(() -> manager.callTool(config, "read", Map.of(), token));
+                var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+                while (token.listenerCount() == 0 && System.nanoTime() < deadline) Thread.sleep(1);
+                assertThat(token.listenerCount()).isOne();
+                token.cancel();
+                assertThat(waiting.get(1, TimeUnit.SECONDS).isError()).isTrue();
+                verify(client, times(limit)).callTool(any());
+                release.countDown();
+                for (var call : active) assertThat(call.get(2, TimeUnit.SECONDS).isError()).isFalse();
+                assertThat(manager.callTool(config, "read", Map.of(), CancellationToken.none()).isError()).isFalse();
+            } finally {
+                release.countDown();
+                manager.destroy();
+            }
+        }
+    }
+
+    @Test
+    void cancelledColdConnectionWaiterLeavesSharedInitializationAvailable() throws Exception {
+        var manager = spy(new McpClientManager(new HttpProperties(), new ObjectMapper()));
+        var client = mock(McpSyncClient.class);
+        var config = new McpServerConfig(1L, "test", McpTransportType.STREAMABLE_HTTP,
+                "http://localhost/mcp", Map.of(), "", 5);
+        var initialized = new CountDownLatch(1);
+        var allowReady = new CountDownLatch(1);
+        var waiting = new CountDownLatch(2);
+        doReturn(client).when(manager).buildClient(config);
+        doAnswer(invocation -> {
+            waiting.countDown();
+            return invocation.callRealMethod();
+        }).when(manager).getOrCreateClient(config);
+        when(client.initialize()).thenAnswer(invocation -> {
+            initialized.countDown();
+            assertThat(allowReady.await(5, TimeUnit.SECONDS)).isTrue();
+            return null;
+        });
+        when(client.isInitialized()).thenReturn(true);
+        var token = new CancellationToken();
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var cancelled = pool.submit(() -> manager.callTool(config, "read", Map.of(), token));
+            try {
+                assertThat(initialized.await(2, TimeUnit.SECONDS)).isTrue();
+                var other = pool.submit(() -> manager.callTool(config, "read", Map.of(), CancellationToken.none()));
+                assertThat(waiting.await(2, TimeUnit.SECONDS)).isTrue();
+                token.cancel();
+                assertThat(cancelled.get(1, TimeUnit.SECONDS).isError()).isTrue();
+                assertThat(token.listenerCount()).isZero();
+                verify(client, never()).close();
+                allowReady.countDown();
+                assertThat(other.get(2, TimeUnit.SECONDS).isError()).isFalse();
+                assertThat(manager.callTool(config, "read", Map.of(), CancellationToken.none()).isError()).isFalse();
+                verify(client, times(1)).initialize();
+                verify(client, times(2)).callTool(any());
+            } finally {
+                allowReady.countDown();
+                manager.destroy();
+            }
+        }
+    }
+
+    @Test
+    void invalidatingColdConnectionRejectsWaitersAndClosesLateClient() throws Exception {
+        var manager = spy(new McpClientManager(new HttpProperties(), new ObjectMapper()));
+        var config = new McpServerConfig(1L, "test", McpTransportType.STREAMABLE_HTTP,
+                "http://localhost/mcp", Map.of(), "", 5);
+        var stale = mock(McpSyncClient.class);
+        var fresh = mock(McpSyncClient.class);
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var closed = new CountDownLatch(1);
+        doReturn(stale, fresh).when(manager).buildClient(config);
+        when(stale.initialize()).thenAnswer(inv -> {
+            started.countDown();
+            assertThat(release.await(5, TimeUnit.SECONDS)).isTrue();
+            return null;
+        });
+        doAnswer(inv -> {
+            closed.countDown();
+            return null;
+        }).when(stale).close();
+        when(fresh.isInitialized()).thenReturn(true);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = pool.submit(() -> manager.callTool(config, "read", Map.of(), CancellationToken.none()));
+            try {
+                assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
+                manager.invalidate(config.id());
+                assertThatThrownBy(() -> first.get(1, TimeUnit.SECONDS))
+                        .hasRootCauseMessage("MCP 连接已失效");
+                assertThat(manager.getOrCreateClient(config)).isSameAs(fresh);
+                release.countDown();
+                assertThat(closed.await(2, TimeUnit.SECONDS)).isTrue();
+                assertThat(manager.getOrCreateClient(config)).isSameAs(fresh);
+                verify(stale, never()).callTool(any());
+            } finally {
+                release.countDown();
+                manager.destroy();
+            }
+        }
+    }
+
     @Test
     void transportFailureWarnsAboutUnknownOutcomeWithoutForwardingRawDiagnostics() {
         var manager = mock(McpClientManager.class);

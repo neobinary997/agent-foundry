@@ -19,13 +19,13 @@ class AgentRunVisibilityServiceTest {
     @Test
     void listAndCountUseTheSameUserAndFilters() {
         when(runs.countAll(7L, 3L, null, "COMPLETED", "PLAYGROUND", List.of(1L))).thenReturn(1L);
-        when(runs.findAll(7L, 3L, null, "COMPLETED", "PLAYGROUND", List.of(1L), 20, 20)).thenReturn(List.of());
+        when(runs.findAll(7L, 3L, null, "COMPLETED", "PLAYGROUND", List.of(1L), 21, 20L, null)).thenReturn(List.of());
 
         var page = service.list(7L, 3L, null, " completed ", " playground ", 2, 20);
 
         assertEquals(1L, page.total());
         verify(runs).countAll(7L, 3L, null, "COMPLETED", "PLAYGROUND", List.of(1L));
-        verify(runs).findAll(7L, 3L, null, "COMPLETED", "PLAYGROUND", List.of(1L), 20, 20);
+        verify(runs).findAll(7L, 3L, null, "COMPLETED", "PLAYGROUND", List.of(1L), 21, 20L, null);
     }
 
     @Test

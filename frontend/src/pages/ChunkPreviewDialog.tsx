@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ApiError } from '../api/client'
 import {
-  previewChunks, saveKnowledgeBase, uploadDocument,
+  listDocuments, previewChunks, saveKnowledgeBase, uploadDocument,
   type ChunkPreview, type KnowledgeBase, type KnowledgeDocument,
 } from '../api/knowledge'
 import { ChunkingFields } from '../components/chunking-fields'
@@ -42,6 +42,13 @@ export function ChunkPreviewDialog({ base, samples, onClose, reload }: Props) {
   const [stale, setStale] = useState(false)
   const source = samples ? documentId : file
   const config = useMemo(() => chunkSettings(draft, base.embeddingModelId), [draft, base.embeddingModelId])
+  const [samplePage, setSamplePage] = useState(1)
+  const fromLibrary = samples !== undefined
+  const sampleResult = useListResult(useCallback(async (signal: AbortSignal) => {
+    if (fromLibrary && samplePage > 1) return listDocuments(base.id, samplePage, signal)
+  }, [base.id, samplePage, fromLibrary]))
+  const options = samplePage === 1 ? samples : sampleResult.data?.items
+  const cache = useRef<{ source: File | number; config: typeof config; revision: string; id: string } | null>(null)
   const changed = changedSettings(base, config)
   const problem = fileProblem(file) || validateChunks(draft, base.embeddingMaxInputTokens)
   const rebuilding = base.pendingModelId != null
@@ -51,7 +58,20 @@ export function ChunkPreviewDialog({ base, samples, onClose, reload }: Props) {
   const preview = useListResult(useCallback(async (signal) => {
     if (!source || !ready) return
     if (page === 1) await new Promise((resolve) => window.setTimeout(resolve, 350))
-    if (!signal.aborted) return previewChunks(base.id, source, config, page, signal)
+    if (signal.aborted) return
+    const previous = cache.current
+    const id = previous?.source === source && previous.config === config && previous.revision === base.updatedAt
+      ? previous.id : undefined
+    try {
+      const result = await previewChunks(base.id, source, config, page, signal, id)
+      if (!signal.aborted && result.previewId) {
+        cache.current = { source, config, revision: base.updatedAt, id: result.previewId }
+      }
+      return result
+    } catch (cause) {
+      if (!signal.aborted && cause instanceof ApiError && cause.status === 409 && id) cache.current = null
+      throw cause
+    }
   }, [base.id, base.updatedAt, base.documentCount, source, config, ready, page]))
   const result = preview.loading || preview.error ? undefined : preview.data
   const disabled = !result || !ready || (!changed && (!file || !result.previewToken))
@@ -109,8 +129,12 @@ export function ChunkPreviewDialog({ base, samples, onClose, reload }: Props) {
       <FieldGroup title={samples ? '库内文档' : '手动上传'}>
         {samples ? <Label><span>样例文档</span>
           <Select aria-label='样例文档' value={String(documentId)} placeholder='请选择已有文档'
-            options={samples.map((doc) => ({ value: String(doc.id), label: doc.name + ' · #' + doc.id }))}
+            options={(options ?? []).map((doc) => ({ value: String(doc.id), label: doc.name + ' · #' + doc.id }))}
             onValueChange={(value) => { resetPage(); setDocumentId(Number(value)) }} />
+          {base.documentCount > 20 && <Pagination page={samplePage} total={base.documentCount}
+            pages={Math.ceil(base.documentCount / 20)} disabled={sampleResult.loading}
+            onPageChange={(number) => { resetPage(); setDocumentId(undefined); setSamplePage(number) }} />}
+          {sampleResult.error && <Button type='button' variant='outline' onClick={sampleResult.reload}>重试加载样例</Button>}
         </Label> : <Label><span>选择文件 *</span>
           <Input required type='file' accept='.txt,.md,.pdf,.docx'
             onChange={(event) => { resetPage(); setFile(event.target.files?.[0] ?? null) }} />

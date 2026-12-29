@@ -71,6 +71,17 @@ public class ProviderAdminService {
         this.usageGuards = usageGuards == null ? List.of() : List.copyOf(usageGuards);
     }
 
+    public record Summary(long id) {}
+
+    public List<Summary> summaries(String keyword, String protocol, Boolean enabled) {
+        String normalizedProtocol = null;
+        if (protocol != null && !protocol.isBlank()) {
+            normalizedProtocol = parseProtocol(protocol).name();
+        }
+        String normalizedKeyword = keyword != null && !keyword.isBlank() ? keyword.trim() : null;
+        return providerMapper.findSummaries(normalizedKeyword, normalizedProtocol, enabled);
+    }
+
     public List<ProviderView> list(String keyword, String protocol, Boolean enabled) {
         String normalizedProtocol = null;
         if (protocol != null && !protocol.isBlank()) {

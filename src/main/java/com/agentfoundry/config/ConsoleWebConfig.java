@@ -4,6 +4,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnResource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.CacheControl;
+
+import java.time.Duration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
@@ -39,7 +42,9 @@ public class ConsoleWebConfig implements WebMvcConfigurer {
 
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
-        registry.addResourceHandler("/*.html").addResourceLocations("file:./public/");
-        registry.addResourceHandler("/assets/**").addResourceLocations("file:./public/assets/");
+        registry.addResourceHandler("/*.html").addResourceLocations("file:./public/").setCacheControl(CacheControl.noCache());
+        // Vite emits content-hashed filenames into assets/ only.
+        registry.addResourceHandler("/assets/**").addResourceLocations("file:./public/assets/")
+                .setCacheControl(CacheControl.maxAge(Duration.ofDays(365)).cachePublic().immutable());
     }
 }

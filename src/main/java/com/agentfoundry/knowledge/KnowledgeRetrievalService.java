@@ -1,6 +1,9 @@
 package com.agentfoundry.knowledge;
 
 import com.agentfoundry.common.concurrent.CancellationToken;
+import com.agentfoundry.common.exception.BizException;
+import com.agentfoundry.common.exception.ErrorCode;
+import com.agentfoundry.knowledge.KnowledgeRetrievalMapper.Reference;
 import com.agentfoundry.knowledge.KnowledgeRetrievalMapper.Source;
 import com.agentfoundry.knowledge.KnowledgeRetrievalMapper.Target;
 import com.agentfoundry.llm.LlmModelDirectory;
@@ -9,18 +12,28 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Service
 public class KnowledgeRetrievalService {
+    private static final int MAX_PARALLEL_MODELS = 2;
+    private record Result(int index, List<KnowledgeHit> hits) {}
+    private final long timeoutNanos;
     private final KnowledgeRetrievalMapper mapper;
     private final VectorStore vectors;
     private final EmbeddingService embeddings;
@@ -35,6 +48,12 @@ public class KnowledgeRetrievalService {
             LlmModelDirectory models,
             @Autowired(required = false) AgentKnowledgeAccess agentAccess
     ) {
+        this(mapper, vectors, embeddings, models, agentAccess, TimeUnit.SECONDS.toNanos(15));
+    }
+
+    KnowledgeRetrievalService(KnowledgeRetrievalMapper mapper, VectorStore vectors, EmbeddingService embeddings,
+                              LlmModelDirectory models, AgentKnowledgeAccess agentAccess, long timeoutNanos) {
+        this.timeoutNanos = timeoutNanos;
         this.mapper = mapper;
         this.vectors = vectors;
         this.embeddings = embeddings;
@@ -55,8 +74,9 @@ public class KnowledgeRetrievalService {
 
     private List<KnowledgeHit> search(Long agentId, List<Long> baseIds, String query, int topK, double minScore,
                                       int maxChars, CancellationToken token) {
-        if (baseIds == null || baseIds.isEmpty() || query.isBlank()) return List.of();
+        if (baseIds == null || baseIds.isEmpty() || query.isBlank() || topK <= 0 || maxChars <= 0) return List.of();
         checkCancelled(token);
+        long deadline = System.nanoTime() + timeoutNanos;
         List<Long> candidateIds = baseIds;
         if (agentId != null) {
             if (agentAccess == null) return List.of();
@@ -74,37 +94,116 @@ public class KnowledgeRetrievalService {
                     return m != null && m.isEmbedding() && m.embeddingDimension() != null;
                 })
                 .collect(Collectors.groupingBy(Target::modelId, LinkedHashMap::new, Collectors.toList()));
-        List<List<KnowledgeHit>> ranked = new ArrayList<>();
-        for (var group : groups.entrySet()) {
-            checkCancelled(token);
-            int dimension = modelMap.get(group.getKey()).embeddingDimension();
-            float[] vector = embeddings.embed(group.getKey(), List.of(query), token, 15).getFirst();
-            List<KnowledgeHit> hits = new ArrayList<>();
-            for (Target target : group.getValue()) {
-                checkCancelled(token);
-                var scope = new VectorStore.Scope(target.baseId(), target.modelId(), dimension, target.version(), null);
-                List<VectorStore.Match> matches = vectors.search(scope, vector, topK, minScore);
-                checkCancelled(token);
-                if (matches.isEmpty()) continue;
-                // 重新检查归属和当前版本。命中后已被移除或替换的片段直接舍弃。
-                if (agentId != null && (agentAccess == null
-                        || !agentAccess.filterActiveBoundBaseIds(agentId, List.of(target.baseId())).contains(target.baseId()))) {
-                    continue;
-                }
-                var chunkIds = matches.stream().map(VectorStore.Match::chunkId).toList();
-                Map<Long, Source> sources = mapper.sources(scope, chunkIds)
-                        .stream().collect(Collectors.toMap(Source::chunkId, Function.identity()));
-                for (var match : matches) {
-                    Source s = sources.get(match.chunkId());
-                    if (s != null) hits.add(new KnowledgeHit(target.baseId(), s.baseName(), s.documentId(),
-                            s.documentName(), s.chunkId(), s.chunkIndex(), s.location(), s.content(), match.score()));
-                }
-            }
-            hits.sort(Comparator.comparingDouble(KnowledgeHit::score).reversed());
-            ranked.add(hits);
-        }
+        var scopes = groups.values().stream().map(group -> group.stream().map(target ->
+                new VectorStore.Scope(target.baseId(), target.modelId(),
+                        modelMap.get(target.modelId()).embeddingDimension(), target.version(), null)).toList()).toList();
+        if (scopes.isEmpty()) return List.of();
+        var ranked = searchModels(agentId, scopes, query, topK, minScore, token, deadline);
         checkCancelled(token);
         return merge(ranked, topK, maxChars);
+    }
+
+    private List<List<KnowledgeHit>> searchModels(Long agentId, List<List<VectorStore.Scope>> groups,
+                                                   String query, int topK, double minScore,
+                                                   CancellationToken parent, long deadline) {
+        var pool = Executors.newVirtualThreadPerTaskExecutor();
+        var queue = new LinkedBlockingQueue<Future<Result>>();
+        var completed = new ExecutorCompletionService<Result>(pool, queue);
+        var pending = new HashSet<Future<Result>>();
+        var cancelled = new FutureTask<Result>(() -> null);
+        var results = new ArrayList<>(Collections.nCopies(groups.size(), List.<KnowledgeHit>of()));
+        var token = new CancellationToken();
+        Runnable cancel = () -> {
+            queue.offer(cancelled);
+            token.cancel();
+        };
+        parent.onCancel(cancel);
+        int next = 0;
+        try {
+            for (int done = 0; done < groups.size(); done++) {
+                while (next < groups.size() && next - done < MAX_PARALLEL_MODELS) {
+                    checkCancelled(token);
+                    int index = next++;
+                    remaining(deadline);
+                    pending.add(completed.submit(() -> new Result(index, searchGroup(agentId, groups.get(index),
+                            query, topK, minScore, token, deadline))));
+                }
+                var future = completed.poll(remaining(deadline), TimeUnit.NANOSECONDS);
+                checkCancelled(parent);
+                if (future == null) throw timeout();
+                remaining(deadline);
+                pending.remove(future);
+                var result = future.get();
+                results.set(result.index(), result.hits());
+            }
+            return results;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new CancellationException("知识检索已中断");
+        } catch (ExecutionException ex) {
+            checkCancelled(parent);
+            if (ex.getCause() instanceof RuntimeException failure) throw failure;
+            throw new BizException(ErrorCode.UPSTREAM_ERROR, "知识检索失败");
+        } finally {
+            parent.removeOnCancel(cancel);
+            token.cancel();
+            pending.forEach(future -> future.cancel(true));
+            pool.shutdownNow();
+        }
+    }
+
+    private List<KnowledgeHit> searchGroup(Long agentId, List<VectorStore.Scope> scopes, String query,
+                                           int topK, double minScore, CancellationToken token, long deadline) {
+        checkCancelled(token);
+        long model = scopes.getFirst().modelId();
+        int seconds = (int) Math.ceil(remaining(deadline) / 1_000_000_000.0);
+        var vector = embeddings.embed(model, List.of(query), token, seconds).getFirst();
+        checkCancelled(token);
+        remaining(deadline);
+        var candidates = vectors.searchGroup(scopes, vector, topK, minScore);
+        checkCancelled(token);
+        remaining(deadline);
+        Map<Long, Long> versions = scopes.stream().collect(Collectors.toMap(
+                VectorStore.Scope::baseId, VectorStore.Scope::activeVersion));
+        var hits = new ArrayList<KnowledgeHit>();
+        var seen = new HashSet<String>();
+        for (int start = 0; start < candidates.size() && seen.size() < topK; start += topK) {
+            checkCancelled(token);
+            remaining(deadline);
+            var batch = candidates.subList(start, Math.min(start + topK, candidates.size()));
+            var ids = batch.stream().map(VectorStore.Candidate::baseId).distinct().toList();
+            var allowed = agentId == null ? Set.copyOf(ids) : agentAccess.filterActiveBoundBaseIds(agentId, ids);
+            var refs = batch.stream().filter(c -> allowed.contains(c.baseId()))
+                    .map(c -> new Reference(c.baseId(), versions.get(c.baseId()), c.chunkId())).toList();
+            if (refs.isEmpty()) continue;
+            checkCancelled(token);
+            remaining(deadline);
+            Map<Long, Source> sources = mapper.sources(model, refs).stream()
+                    .collect(Collectors.toMap(Source::chunkId, Function.identity()));
+            checkCancelled(token);
+            remaining(deadline);
+            for (var candidate : batch) {
+                var source = sources.get(candidate.chunkId());
+                if (source == null || !allowed.contains(candidate.baseId())) continue;
+                hits.add(new KnowledgeHit(candidate.baseId(), source.baseName(), source.documentId(),
+                        source.documentName(), source.chunkId(), source.chunkIndex(), source.location(),
+                        source.content(), candidate.score()));
+                seen.add(source.content());
+            }
+        }
+        checkCancelled(token);
+        remaining(deadline);
+        return hits;
+    }
+
+    private static long remaining(long deadline) {
+        long nanos = deadline - System.nanoTime();
+        if (nanos <= 0) throw timeout();
+        return nanos;
+    }
+
+    private static BizException timeout() {
+        return new BizException(ErrorCode.UPSTREAM_ERROR, "知识检索超时");
     }
 
     // 不同模型的相似度分布无法直接比较。按各自排名轮流取片段，统一限制条数与 Unicode 字符总量。

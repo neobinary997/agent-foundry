@@ -4,7 +4,7 @@ import com.agentfoundry.auth.CurrentUser;
 import com.agentfoundry.common.concurrent.CancellationToken;
 import com.agentfoundry.runtime.AgentEvent;
 import com.agentfoundry.runtime.AgentEventListener;
-import com.agentfoundry.session.ChatMessageView;
+import com.agentfoundry.session.PlaygroundHistory;
 import com.agentfoundry.session.DispatchHandle;
 import com.agentfoundry.session.InboundMessage;
 import com.agentfoundry.session.MessageDispatcher;
@@ -54,8 +54,8 @@ public class PlaygroundService {
         return PlaygroundSessionView.from(sessionStore.createSession(user.id(), req.agentId(), req.title()));
     }
 
-    public List<ChatMessageView> listMessages(CurrentUser user, String sessionKey) {
-        return sessionStore.listMessages(user.id(), sessionKey);
+    public PlaygroundHistory history(CurrentUser user, String sessionKey, int limit, Long beforeId, Long afterId) {
+        return sessionStore.history(user.id(), sessionKey, limit, beforeId, afterId);
     }
 
     public void clearMessages(CurrentUser user, String sessionKey) {
@@ -109,12 +109,15 @@ public class PlaygroundService {
                 req.message().trim()
         );
 
-        DispatchHandle handle = messageDispatcher.dispatch(inbound, listener, token);
-        sendSse(emitter, sendLock, completed, token, "session_info", Map.of(
-                "runId", handle.runId(),
-                "sessionId", handle.sessionId(),
-                "sessionKey", handle.sessionKey()
-        ));
+        // The queue may start a task before dispatch returns. Publish the server-assigned key first.
+        synchronized (sendLock) {
+            DispatchHandle handle = messageDispatcher.dispatch(inbound, listener, token);
+            sendSse(emitter, sendLock, completed, token, "session_info", Map.of(
+                    "runId", handle.runId(),
+                    "sessionId", handle.sessionId(),
+                    "sessionKey", handle.sessionKey()
+            ));
+        }
         return emitter;
     }
 

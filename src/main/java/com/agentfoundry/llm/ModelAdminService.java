@@ -37,6 +37,14 @@ public class ModelAdminService {
         this.usageGuards = usageGuards == null ? List.of() : List.copyOf(usageGuards);
     }
 
+    public record Summary(long id, boolean enabled, boolean providerEnabled, String modelType) {}
+
+    public List<Summary> summaries(Long providerId, String keyword, Boolean enabled, String modelType) {
+        String normalizedKeyword = keyword != null && !keyword.isBlank() ? keyword.trim() : null;
+        String type = modelType == null || modelType.isBlank() ? null : parseType(modelType);
+        return modelMapper.findSummaries(providerId, normalizedKeyword, enabled, type);
+    }
+
     public List<ModelView> list(Long providerId, String keyword, Boolean enabled, String modelType) {
         String normalizedKeyword = keyword != null && !keyword.isBlank() ? keyword.trim() : null;
         String type = modelType == null || modelType.isBlank() ? null : parseType(modelType);

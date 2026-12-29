@@ -26,6 +26,16 @@ public class ModelAdminController {
         this.modelAdminService = modelAdminService;
     }
 
+    @GetMapping(params = "summary=true")
+    public ApiResponse<List<ModelAdminService.Summary>> summaries(
+            @RequestParam(name = "providerId", required = false) Long providerId,
+            @RequestParam(name = "keyword", required = false) String keyword,
+            @RequestParam(name = "enabled", required = false) Boolean enabled,
+            @RequestParam(name = "modelType", required = false) String modelType
+    ) {
+        return ApiResponse.ok(modelAdminService.summaries(providerId, keyword, enabled, modelType));
+    }
+
     @GetMapping
     public ApiResponse<List<ModelView>> list(
             @RequestParam(name = "providerId", required = false) Long providerId,

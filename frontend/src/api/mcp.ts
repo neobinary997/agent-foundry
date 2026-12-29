@@ -28,6 +28,9 @@ export type McpServerView = {
   updatedAt: string
 }
 
+export type McpListItem = Pick<McpServerView, 'id' | 'name' | 'description' | 'transportType' | 'endpointUrl'
+  | 'hasAuthHeaders' | 'syncStatus' | 'toolsCount' | 'enabled'>
+
 export type SaveMcpServerPayload = {
   name: string
   description: string | null
@@ -55,16 +58,26 @@ export type McpListFilter = {
   enabled?: string
 }
 
-export function listMcpServers(
-  filter: McpListFilter,
-  signal?: AbortSignal,
-): Promise<McpServerView[]> {
-  const qs = buildQuery({
+function listQuery(filter: McpListFilter, compact?: boolean) {
+  return buildQuery({
+    compact,
     keyword: filter.keyword,
     transportType: filter.transportType,
     enabled: filter.enabled === 'true' ? true : filter.enabled === 'false' ? false : undefined,
   })
+}
+
+export function listMcpServers(filter: McpListFilter, signal?: AbortSignal): Promise<McpServerView[]> {
+  const qs = listQuery(filter)
   return apiRequest<McpServerView[]>(`/api/admin/mcp-servers${qs}`, { signal })
+}
+
+export function listMcpServerItems(filter: McpListFilter, signal?: AbortSignal): Promise<McpListItem[]> {
+  return apiRequest<McpListItem[]>(`/api/admin/mcp-servers${listQuery(filter, true)}`, { signal })
+}
+
+export function getMcpServer(id: number, signal?: AbortSignal): Promise<McpServerView> {
+  return apiRequest<McpServerView>(`/api/admin/mcp-servers/${id}`, { signal })
 }
 
 export function createMcpServer(payload: SaveMcpServerPayload): Promise<McpServerView> {

@@ -31,8 +31,8 @@ public record AgentRunView(
 ) {
     public static AgentRunView from(AgentRunEntity e, AgentSummary agent, ModelSummary model) {
         String preview = e.getTriggerContent();
-        if (preview != null && preview.length() > 120) {
-            preview = preview.substring(0, 120) + "...";
+        if (preview != null && preview.codePointCount(0, preview.length()) > 120) {
+            preview = preview.substring(0, preview.offsetByCodePoints(0, 120)) + "...";
         }
         return new AgentRunView(
                 e.getId(),

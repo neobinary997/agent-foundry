@@ -56,6 +56,16 @@ class LlmAdminServiceTest {
     }
 
     @Test
+    void summaryListsUseNarrowQueriesAndPreserveFilters() {
+        var provider = new ProviderAdminService.Summary(1L);
+        var model = new ModelAdminService.Summary(2L, true, false, "CHAT");
+        when(providerMapper.findSummaries("demo", "OPENAI", true)).thenReturn(List.of(provider));
+        when(modelMapper.findSummaries(1L, "test", true, "CHAT")).thenReturn(List.of(model));
+        assertThat(providerAdminService.summaries(" demo ", "OPENAI", true)).containsExactly(provider);
+        assertThat(modelAdminService.summaries(1L, " test ", true, "chat")).containsExactly(model);
+    }
+
+    @Test
     void providerUpdateWithBlankApiKeyPreservesOriginalCiphertext() {
         String originalEncrypted = cryptoService.encrypt("sk-original-1234");
         LlmProviderEntity existing = new LlmProviderEntity();

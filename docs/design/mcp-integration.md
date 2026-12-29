@@ -7,6 +7,7 @@
 - **端点 URL（含查询参数）明文保存，服务列表会显示完整地址。** 请将凭据填入[请求头](../../frontend/src/pages/McpServersPage.tsx)，保存后加密存储，编辑时同名请求头留空保留原值。新建时顶部 JSON 会显示新填的值，分享配置前先移除凭据。
 - 管理端的**测试连接并同步工具**使用独立客户端，支持在途取消（通过 [OperationRegistry](../../src/main/java/com/agentfoundry/operation/OperationRegistry.java) 与 [OperationAdminController](../../src/main/java/com/agentfoundry/operation/OperationAdminController.java)）。[同步成功](../../src/main/java/com/agentfoundry/mcp/McpServerAdminService.java)后用已取得的工具覆盖缓存，达到分页上限时列表可能不完整。同步失败或仅编辑服务配置都会保留原列表。更换端点或授权后，应重新同步并核对白名单。
 - 正式调用[复用连接](../../src/main/java/com/agentfoundry/mcp/McpClientManager.java)。配置变更、同步成功、停用、删除或停机时关闭旧客户端。运行中的 Run 已持有本轮工具配置，关闭连接不能保证立即撤销其调用权限。
+- 同一服务及配置的并发调用共享一次初始化。取消单个等待者只结束该调用，配置失效后迟到的客户端会被关闭。正式调用按服务和进程限制并发，等待占用 Run 总时限。连续只读工具的完成事件按实际完成顺序发送，结果按原调用顺序写入历史和模型上下文。
 
 ## 工具权限
 

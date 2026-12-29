@@ -69,6 +69,12 @@ public class InMemoryKeyedSerialExecutor implements KeyedSerialExecutor, AutoClo
         }
     }
 
+    @Override
+    public boolean remove(String key, Runnable task) {
+        KeyedActor actor = actors.get(key);
+        return actor != null && actor.queue.remove(task);
+    }
+
     public int evictIdleActors() {
         long now = System.nanoTime();
         int evictedCount = 0;

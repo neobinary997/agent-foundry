@@ -46,8 +46,7 @@
         r.duration_ms,
         r.created_at,
         s.session_key AS session_key,
-        <include refid="SourceType"/> AS session_source_type,
-        tm.content AS trigger_content
+        <include refid="SourceType"/> AS session_source_type
     </sql>
 
     <sql id="SourceType">
@@ -96,15 +95,19 @@
     </sql>
 
     <select id="findAll" resultMap="AgentRunResultMap">
-        SELECT
-            <include refid="SelectColumns"/>
-        FROM agent_run r
-        LEFT JOIN chat_session s ON s.id = r.session_id
-        LEFT JOIN chat_message tm ON tm.id = r.trigger_msg_id
-            AND tm.run_id = r.id AND tm.session_id = r.session_id
-        <include refid="FilterWhere"/>
-        ORDER BY r.id DESC
-        LIMIT #{limit} OFFSET #{offset}
+        SELECT p.*, LEFT(tm.content, 121) AS trigger_content
+        FROM (
+            SELECT <include refid="SelectColumns"/>
+            FROM agent_run r
+            LEFT JOIN chat_session s ON s.id = r.session_id
+            <include refid="FilterWhere"/>
+            <if test="beforeId != null">AND r.id &lt; #{beforeId}</if>
+            ORDER BY r.id DESC
+            LIMIT #{limit} OFFSET #{offset}
+        ) p
+        LEFT JOIN chat_message tm ON tm.id = p.trigger_msg_id
+            AND tm.run_id = p.id AND tm.session_id = p.session_id
+        ORDER BY p.id DESC
     </select>
 
     <select id="countAll" resultType="long">
@@ -115,8 +118,7 @@
     </select>
 
     <select id="findVisibleById" resultMap="AgentRunResultMap">
-        SELECT
-            <include refid="SelectColumns"/>
+        SELECT <include refid="SelectColumns"/>, LEFT(tm.content, 121) AS trigger_content
         FROM agent_run r
         LEFT JOIN chat_session s ON s.id = r.session_id
         LEFT JOIN chat_message tm ON tm.id = r.trigger_msg_id
@@ -176,6 +178,12 @@
     <select id="findKnowledge" resultType="string">
         SELECT knowledge_json FROM agent_run WHERE id = #{id}
     </select>
+
+    <update id="failInterrupted">
+        UPDATE agent_run SET status = 'FAILED', error_message = '服务重启，执行已中断，请核对工具执行结果',
+            finished_at = CURRENT_TIMESTAMP AT TIME ZONE 'UTC'
+        WHERE status IN ('QUEUED', 'RUNNING')
+    </update>
 
     <update id="updateRunning">
         UPDATE agent_run

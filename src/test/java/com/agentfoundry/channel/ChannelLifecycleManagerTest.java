@@ -40,6 +40,44 @@ class ChannelLifecycleManagerTest {
     }
 
     @Test
+    void saturationWaitsForAdmissionAndDeliversOnceInOrder() throws Exception {
+        var connection = mock(ChannelConnection.class);
+        var callbacks = new LinkedBlockingQueue<Consumer<ChannelMessage>>();
+        when(adapter.open(any())).thenReturn(connection);
+        doAnswer(call -> {
+            callbacks.add(call.getArgument(0));
+            return null;
+        }).when(connection).start(any(), any());
+        var gate = new java.util.concurrent.CountDownLatch(1);
+        var received = new LinkedBlockingQueue<String>();
+        doAnswer(call -> {
+            gate.await(5, TimeUnit.SECONDS);
+            received.add(call.getArgument(2, ChannelMessage.class).messageId());
+            return null;
+        }).when(inbox).receive(eq(1L), same(connection), any());
+        lifecycle.initialize();
+        var send = callbacks.poll(2, TimeUnit.SECONDS);
+        assertNotNull(send);
+        int max = ChannelLifecycleManager.MAX_PENDING_CALLBACKS;
+        var full = new java.util.concurrent.CountDownLatch(1);
+        var producer = Thread.startVirtualThread(() -> {
+            for (int i = 0; i <= max; i++) {
+                if (i == max) full.countDown();
+                send.accept(new ChannelMessage("m" + i, "chat", "user", ChannelChatType.DM, "hi"));
+            }
+        });
+        try {
+            assertTrue(full.await(2, TimeUnit.SECONDS));
+            assertFalse(producer.join(java.time.Duration.ofMillis(100)));
+        } finally {
+            gate.countDown();
+        }
+        assertTrue(producer.join(java.time.Duration.ofSeconds(2)));
+        for (int i = 0; i <= max; i++) assertEquals("m" + i, received.poll(2, TimeUnit.SECONDS));
+        verify(inbox, times(max + 1)).receive(eq(1L), same(connection), any());
+    }
+
+    @Test
     void warmRestartRejectsLateCallbacksAndDisableTearsDownConnection() throws Exception {
         var original = mock(ChannelConnection.class);
         var replacement = mock(ChannelConnection.class);

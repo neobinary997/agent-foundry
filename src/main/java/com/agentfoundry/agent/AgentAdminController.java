@@ -2,6 +2,7 @@ package com.agentfoundry.agent;
 
 import com.agentfoundry.common.api.ToggleEnabledRequest;
 import com.agentfoundry.common.api.ApiResponse;
+import com.agentfoundry.common.api.PageResult;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -26,12 +27,35 @@ public class AgentAdminController {
         this.agentAdminService = agentAdminService;
     }
 
+    @GetMapping(params = "summary=true")
+    public ApiResponse<List<AgentAdminService.Summary>> summaries(
+            @RequestParam(name = "keyword", required = false) String keyword,
+            @RequestParam(name = "enabled", required = false) Boolean enabled
+    ) {
+        return ApiResponse.ok(agentAdminService.summaries(keyword, enabled));
+    }
+
+    @GetMapping(params = {"page", "summary!=true"})
+    public ApiResponse<PageResult<AgentView>> page(
+            @RequestParam(name = "keyword", required = false) String keyword,
+            @RequestParam(name = "enabled", required = false) Boolean enabled,
+            @RequestParam(name = "page") int page,
+            @RequestParam(name = "pageSize", defaultValue = "20") int pageSize
+    ) {
+        return ApiResponse.ok(agentAdminService.page(keyword, enabled, page, pageSize));
+    }
+
     @GetMapping
     public ApiResponse<List<AgentView>> list(
             @RequestParam(name = "keyword", required = false) String keyword,
             @RequestParam(name = "enabled", required = false) Boolean enabled
     ) {
         return ApiResponse.ok(agentAdminService.list(keyword, enabled));
+    }
+
+    @GetMapping(value = "/{id}", params = "bindingsOnly=true")
+    public ApiResponse<List<AgentMcpBindingView>> bindings(@PathVariable("id") Long id) {
+        return ApiResponse.ok(agentAdminService.bindings(id));
     }
 
     @GetMapping("/{id}")

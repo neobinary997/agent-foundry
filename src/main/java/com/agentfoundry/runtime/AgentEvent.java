@@ -4,10 +4,21 @@ public sealed interface AgentEvent {
 
     String eventType();
 
-    record RunStarted(long runId, long sessionId) implements AgentEvent {
+    record RunStarted(long runId, long sessionId, long queueMs) implements AgentEvent {
+        public RunStarted(long runId, long sessionId) {
+            this(runId, sessionId, 0);
+        }
+
         @Override
         public String eventType() {
             return "run_started";
+        }
+    }
+
+    record RetrievalStarted() implements AgentEvent {
+        @Override
+        public String eventType() {
+            return "retrieval_started";
         }
     }
 

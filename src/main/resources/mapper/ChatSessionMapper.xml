@@ -63,6 +63,15 @@
         WHERE session_key = #{sessionKey} AND <include refid="OwnedPlayground"/>
     </select>
 
+    <select id="lockOwned" useCache="false" flushCache="true" resultType="long">
+        SELECT id FROM chat_session WHERE session_key = #{sessionKey} AND <include refid="OwnedPlayground"/> FOR UPDATE
+    </select>
+    <select id="hasActiveRuns" resultType="boolean">
+        SELECT COUNT(*) > 0 FROM (
+            SELECT 1 FROM agent_run WHERE session_id = #{sessionId} AND status IN ('QUEUED','RUNNING') LIMIT 1
+        ) active
+    </select>
+
     <select id="findPlaygroundSessions" resultMap="ChatSessionResultMap">
         SELECT
             <include refid="BaseColumns"/>

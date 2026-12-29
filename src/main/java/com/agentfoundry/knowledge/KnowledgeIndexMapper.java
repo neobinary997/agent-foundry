@@ -18,7 +18,11 @@ interface KnowledgeIndexMapper {
                  @Param("chunk") ChunkingSnapshot chunk, @Param("limit") int maxInputTokens);
     void linkJob(@Param("baseId") long baseId, @Param("docId") long docId, @Param("id") long id);
     void recover();
-    KnowledgeIndexJob claim();
+    default KnowledgeIndexJob claim() {
+        return claimAvailable(List.of());
+    }
+    KnowledgeIndexJob claimAvailable(@Param("busyBases") List<Long> busyBases);
+    void requeue(@Param("id") long id);
     List<Source> sources(KnowledgeIndexJob job);
     boolean running(@Param("id") long id);
     List<InsertedChunk> insertChunks(@Param("job") KnowledgeIndexJob job, @Param("docId") long docId,

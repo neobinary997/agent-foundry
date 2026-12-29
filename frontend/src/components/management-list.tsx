@@ -75,6 +75,7 @@ type ManagementProps<T> = {
   data: Collection<T>
   options?: Pick<Collection<unknown>, 'error' | 'loading' | 'reload'>
   query: ListQuery
+  serverTotal?: number
   detail?: (item: T) => ReactNode
   detailError?: { actionError: string; setActionError: (message: string) => void }
   columns: Column<T>[]
@@ -188,6 +189,7 @@ export function ManagementList<T extends { id: number; enabled: boolean }>({
   noun,
   name,
   query,
+  serverTotal,
   data,
   options,
   columns,
@@ -263,6 +265,7 @@ export function ManagementList<T extends { id: number; enabled: boolean }>({
         title={title}
         subtitle={subtitle}
         query={query}
+        serverTotal={serverTotal}
         data={data}
         columns={allColumns}
         detail={detail}

@@ -50,6 +50,7 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
     private final ChatSessionMapper sessionMapper;
     private final ChatMessageMapper messageMapper;
     private final AgentRunMapper runMapper;
+    private final RunRegistration registration;
 
     private record ActiveRun(Long ownerUserId, Long sessionId, Long agentId, CancellationToken token) {}
 
@@ -82,7 +83,8 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
             LlmModelDirectory modelDirectory,
             ChatSessionMapper sessionMapper,
             ChatMessageMapper messageMapper,
-            AgentRunMapper runMapper
+            AgentRunMapper runMapper,
+            RunRegistration registration
     ) {
         this.serialExecutor = serialExecutor;
         this.contextLoader = contextLoader;
@@ -93,6 +95,7 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
         this.sessionMapper = sessionMapper;
         this.messageMapper = messageMapper;
         this.runMapper = runMapper;
+        this.registration = registration;
     }
 
     @Override
@@ -137,17 +140,20 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
         run.setToolCallsCount(0);
         run.setPromptTokens(0);
         run.setCompletionTokens(0);
-        runMapper.insert(run);
+        registration.register(session.getSessionKey(), run);
 
         CancellationToken token = cancellationToken != null ? cancellationToken : new CancellationToken();
         AgentEventListener effectiveListener = listener != null ? listener : AgentEventListener.NOOP;
         CompletableFuture<DispatchOutcome> future = new CompletableFuture<>();
         activeRuns.put(run.getId(), new ActiveRun(run.getOwnerUserId(), session.getId(), agent.id(), token));
 
-        boolean accepted = serialExecutor.submit(session.getSessionKey(), () -> {
+        long enqueued = System.nanoTime();
+        Runnable task = () -> {
             long started = System.nanoTime();
+            long queueMs = TimeUnit.NANOSECONDS.toMillis(started - enqueued);
+            log.debug("Run {} dequeued, queueMs={}", run.getId(), queueMs);
             try {
-                DispatchOutcome outcome = executeQueuedRun(run.getId(), session, inbound, effectiveListener, token);
+                DispatchOutcome outcome = executeQueuedRun(run.getId(), session, inbound, effectiveListener, token, queueMs);
                 future.complete(outcome);
             } catch (Throwable ex) {
                 long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
@@ -155,9 +161,9 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
             } finally {
                 activeRuns.remove(run.getId());
             }
-        });
+        };
 
-        if (!accepted) {
+        if (!serialExecutor.submit(session.getSessionKey(), task)) {
             activeRuns.remove(run.getId());
             String reason = "当前排队请求过多，请稍后再试";
             runMapper.updateFinished(
@@ -171,6 +177,13 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
             safeEmit(effectiveListener, new AgentEvent.RunFailed(run.getId(), RunFailureCode.QUEUE_FULL, reason));
             throw new BizException(ErrorCode.CONFLICT, reason);
         }
+
+        // remove() and the worker's poll() are mutually exclusive. Only the winner finalizes the Run.
+        Runnable dequeue = () -> {
+            if (serialExecutor.remove(session.getSessionKey(), task)) task.run();
+        };
+        token.onCancel(dequeue);
+        future.whenComplete((outcome, failure) -> token.removeOnCancel(dequeue));
 
         return new Handle(run.getId(), session.getId(), session.getSessionKey(), token, future);
     }
@@ -197,7 +210,8 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
             ChatSessionEntity session,
             InboundMessage inbound,
             AgentEventListener listener,
-            CancellationToken token
+            CancellationToken token,
+            long queueMs
     ) {
         LocalDateTime startedAt = LocalDateTime.now(ZoneOffset.UTC);
         if (token.isCancelled()) {
@@ -251,7 +265,7 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
             session.setTitle(autoTitle);
         }
 
-        safeEmit(listener, new AgentEvent.RunStarted(runId, session.getId()));
+        safeEmit(listener, new AgentEvent.RunStarted(runId, session.getId(), queueMs));
 
         ToolRegistry toolRegistry = mcpToolRouter.buildRegistry(agent.mcpBindings());
         String currentPrompt = SessionContextLoader.formatUserPrompt(

@@ -86,45 +86,47 @@ final class ContextBudgetManager {
     ) {
         int safeTurnStart = Math.max(0, Math.min(currentTurnStartIndex, workingMessages.size()));
         int fixedTokens = estimateFixedTokens(systemPrompt, tools);
-        int rawEstimate = fixedTokens + estimateMessagesTokens(workingMessages);
-        int calibratedEstimate = applyCalibration(rawEstimate);
-
-        if (calibratedEstimate <= softLimitTokens) {
-            return new PreparedContext(List.copyOf(workingMessages), calibratedEstimate, false, 0, 0);
+        // Short histories are usually below the limit. Avoid allocating a cost array on that path.
+        int[] costs = workingMessages.size() <= 32 ? null : new int[workingMessages.size()];
+        int rawEstimate = fixedTokens + estimateMessagesTokens(workingMessages, costs);
+        int calibrated = applyCalibration(rawEstimate);
+        if (calibrated <= softLimitTokens) {
+            return new PreparedContext(List.copyOf(workingMessages), calibrated, false, 0, 0);
         }
-
+        if (costs == null) {
+            costs = new int[workingMessages.size()];
+            estimateMessagesTokens(workingMessages, costs);
+        }
         List<LlmMessage> working = new ArrayList<>(workingMessages);
         int maskedCount = 0;
         int droppedTurns = 0;
 
         // Stage 1: Observation masking on cold TOOL results (prior turns + current turn before latest tool group)
         int latestProtectedToolStart = findLatestToolGroupStart(working, safeTurnStart);
-        for (int i = 0; i < working.size(); i++) {
-            if (applyCalibration(fixedTokens + estimateMessagesTokens(working)) <= targetLimitTokens) {
-                break;
-            }
-            if (i >= latestProtectedToolStart) {
-                continue;
-            }
+        for (int i = 0; i < latestProtectedToolStart && applyCalibration(rawEstimate) > targetLimitTokens; i++) {
             LlmMessage msg = working.get(i);
             if (msg.role() == LlmRole.TOOL && msg.content() != null && msg.content().length() > MASK_MIN_CHARS) {
-                working.set(i, maskToolMessage(msg));
+                LlmMessage masked = maskToolMessage(msg);
+                working.set(i, masked);
+                int newCost = estimateMessageTokens(masked);
+                rawEstimate += newCost - costs[i];
+                costs[i] = newCost;
                 maskedCount++;
             }
         }
 
         // Stage 2: Drop oldest complete history turns (strictly before currentTurnStartIndex)
-        int historyBoundary = safeTurnStart;
-        while (historyBoundary > 0
-                && applyCalibration(fixedTokens + estimateMessagesTokens(working)) > targetLimitTokens) {
-            int nextTurnStart = findNextHistoryTurnStart(working, historyBoundary);
-            working.subList(0, nextTurnStart).clear();
-            historyBoundary -= nextTurnStart;
+        int first = 0;
+        while (first < safeTurnStart && applyCalibration(rawEstimate) > targetLimitTokens) {
+            do {
+                rawEstimate -= costs[first++];
+            } while (first < safeTurnStart && working.get(first).role() != LlmRole.USER);
             droppedTurns++;
         }
+        if (first > 0) working.subList(0, first).clear();
 
         // Stage 3: Emergency shrink of remaining oversized TOOL results if still above hard input budget
-        int currentEstimate = applyCalibration(fixedTokens + estimateMessagesTokens(working));
+        int currentEstimate = applyCalibration(rawEstimate);
         if (currentEstimate > inputBudgetTokens) {
             int excessTokens = currentEstimate - targetLimitTokens;
             List<Integer> toolIndices = new ArrayList<>();
@@ -147,14 +149,16 @@ final class ContextBudgetManager {
                     LlmMessage msg = working.get(idx);
                     int maxLen = Math.max(EMERGENCY_MIN_TOOL_CHARS, (int) (msg.content().length() * keepRatio));
                     if (msg.content().length() > maxLen) {
-                        working.set(idx, shrinkEmergencyToolMessage(msg, maxLen));
+                        LlmMessage shrunk = shrinkEmergencyToolMessage(msg, maxLen);
+                        working.set(idx, shrunk);
+                        rawEstimate += estimateMessageTokens(shrunk) - costs[first + idx];
                         maskedCount++;
                     }
                 }
             }
         }
 
-        int finalEstimate = applyCalibration(fixedTokens + estimateMessagesTokens(working));
+        int finalEstimate = applyCalibration(rawEstimate);
         boolean compacted = maskedCount > 0 || droppedTurns > 0;
         return new PreparedContext(List.copyOf(working), finalEstimate, compacted, maskedCount, droppedTurns);
     }
@@ -171,15 +175,6 @@ final class ContextBudgetManager {
             i--;
         }
         return i;
-    }
-
-    private static int findNextHistoryTurnStart(List<LlmMessage> messages, int historyBoundary) {
-        for (int i = 1; i < historyBoundary; i++) {
-            if (messages.get(i).role() == LlmRole.USER) {
-                return i;
-            }
-        }
-        return historyBoundary;
     }
 
     private static LlmMessage maskToolMessage(LlmMessage msg) {
@@ -231,20 +226,23 @@ final class ContextBudgetManager {
         return tokens;
     }
 
-    private int estimateMessagesTokens(List<LlmMessage> messages) {
+    private static int estimateMessagesTokens(List<LlmMessage> messages, int[] costs) {
         int tokens = 0;
-        for (LlmMessage msg : messages) {
-            tokens += 6;
-            tokens += estimateTextTokens(msg.content());
-            if (msg.toolName() != null) {
-                tokens += estimateTextTokens(msg.toolName());
-            }
-            if (msg.toolCalls() != null && !msg.toolCalls().isEmpty()) {
-                for (ToolCall tc : msg.toolCalls()) {
-                    tokens += 8;
-                    tokens += estimateTextTokens(tc.name());
-                    tokens += estimateTextTokens(tc.argumentsJson());
-                }
+        int index = 0;
+        for (LlmMessage message : messages) {
+            int cost = estimateMessageTokens(message);
+            tokens += cost;
+            if (costs != null) costs[index++] = cost;
+        }
+        return tokens;
+    }
+
+    private static int estimateMessageTokens(LlmMessage msg) {
+        int tokens = 6 + estimateTextTokens(msg.content());
+        if (msg.toolName() != null) tokens += estimateTextTokens(msg.toolName());
+        if (!msg.toolCalls().isEmpty()) {
+            for (ToolCall tc : msg.toolCalls()) {
+                tokens += 8 + estimateTextTokens(tc.name()) + estimateTextTokens(tc.argumentsJson());
             }
         }
         return tokens;

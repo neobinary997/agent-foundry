@@ -12,6 +12,7 @@ after(() => server.close())
 
 const { KnowledgeDocuments } = await server.ssrLoadModule('/src/pages/KnowledgeDocuments.tsx')
 const { KnowledgeSearch } = await server.ssrLoadModule('/src/pages/KnowledgeSearch.tsx')
+const knowledge = await server.ssrLoadModule('/src/api/knowledge.ts')
 
 const { chunkDraft, chunkSettings, changedSettings, chunkSummary, validateChunks } = await server.ssrLoadModule('/src/utils/chunking.ts')
 const { ChunkingFields } = await server.ssrLoadModule('/src/components/chunking-fields.tsx')
@@ -22,6 +23,38 @@ const { isKnowledgeTool, toolLabel } = await server.ssrLoadModule('/src/utils/pl
 
 const base = { id: 12, embeddingModelName: 'Embed', enabled: true, documentCount: 1 }
 const doc = { id: 8, name: '示例.md', status: 'PROCESSING', progress: 45, chunkCount: 5, sizeBytes: 100 }
+
+test('文档分页与进度请求分开，预览翻页只传句柄，上传仍带原件和校验令牌', async (t) => {
+  const requests = []
+  const user = { id: 1, username: 'demo', role: 'ADMIN', displayName: '演示', mustChangePassword: false }
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push({ url, body: options.body })
+    const data = url.endsWith('/csrf') ? { headerName: 'X-CSRF-TOKEN', token: 'demo' }
+      : url.endsWith('/me') ? user : {}
+    return Response.json({ code: 'OK', data })
+  })
+  const { setCurrentUser, clearCurrentUser } = await server.ssrLoadModule('/src/utils/auth.ts')
+  const { discardCsrf } = await server.ssrLoadModule('/src/api/client.ts')
+  setCurrentUser(user)
+  t.after(() => { clearCurrentUser(); discardCsrf() })
+  const signal = new AbortController().signal
+  await knowledge.listDocuments(12, 3, signal)
+  await knowledge.watchDocuments(12, [4, 8], signal)
+  assert.match(requests[0].url, /documents\?page=3&pageSize=20$/)
+  assert.match(requests[1].url, /documents\?watch=true&jobIds=4%2C8$/)
+  const file = new File(['正文'], '示例.md')
+  const config = chunkSettings(chunkDraft(), 3)
+  await knowledge.previewChunks(12, file, config, 1, signal)
+  await knowledge.previewChunks(12, file, config, 2, signal, 'cached')
+  await knowledge.uploadDocument(12, file, 'fingerprint')
+  const bodies = requests.map((request) => request.body).filter(Boolean)
+  assert.equal(bodies[0].get('file').size, file.size)
+  assert.equal(bodies[1].has('file'), false)
+  assert.equal(bodies[1].get('previewId'), 'cached')
+  assert.equal(bodies[1].get('page'), '2')
+  assert.equal(bodies[2].get('file').size, file.size)
+  assert.equal(bodies[2].get('previewToken'), 'fingerprint')
+})
 function docsHtml(document, overrides = {}) {
   return renderToStaticMarkup(h(KnowledgeDocuments, { base: { ...base, ...overrides }, docs: [document], reload() {} }))
 }
