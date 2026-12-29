@@ -20,6 +20,7 @@ import com.agentfoundry.common.crypto.CryptoService;
 import com.agentfoundry.gateway.EmbeddingClient;
 import com.agentfoundry.gateway.LlmClientRegistry;
 import com.agentfoundry.mcp.McpServerDirectory;
+import com.agentfoundry.operation.OperationRegistry;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,7 +34,9 @@ import org.mybatis.spring.SqlSessionTemplate;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.FilterType;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -105,6 +108,11 @@ class KnowledgePostgresTest {
     }
 
     @Configuration
+    @ComponentScan(
+            basePackages = {"com.agentfoundry.llm", "com.agentfoundry.agent", "com.agentfoundry.knowledge"},
+            excludeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE,
+                    classes = {LocalFileStorage.class, EmbeddingService.class})
+    )
     @MapperScan(basePackages = {"com.agentfoundry.llm", "com.agentfoundry.agent", "com.agentfoundry.knowledge"},
             annotationClass = org.apache.ibatis.annotations.Mapper.class)
     static class TestContextConfig {
@@ -113,6 +121,7 @@ class KnowledgePostgresTest {
         @Bean LlmClientRegistry clients() { return new LlmClientRegistry(List.of()); }
         @Bean EmbeddingClient embeddingClient() { return mock(EmbeddingClient.class); }
         @Bean McpServerDirectory mcpServerDirectory() { return mock(McpServerDirectory.class); }
+        @Bean OperationRegistry operationRegistry() { return new OperationRegistry(); }
     }
 
     @BeforeEach
@@ -134,7 +143,6 @@ class KnowledgePostgresTest {
         app.registerBean(FileStorage.class, () -> store);
         app.registerBean(EmbeddingService.class, () -> embeddings);
         app.register(TestContextConfig.class);
-        app.scan("com.agentfoundry.llm", "com.agentfoundry.agent", "com.agentfoundry.knowledge");
         app.refresh();
         providerAdmin = app.getBean(ProviderAdminService.class);
         modelAdmin = app.getBean(ModelAdminService.class);

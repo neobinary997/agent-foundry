@@ -14,11 +14,11 @@
 | 后端 | 在仓库根目录跑相关测试，如 `mvn -Dtest=类名 test`。共享逻辑影响面不清时集中跑 `mvn test` |
 | 前端 | 验证主要操作，在 `frontend/` 跑 `npm run build`，含类型检查，复用相关测试 |
 | 脚本、配置 | 检查语法和受影响的路径，可用模拟响应 |
-| 整体验收、打包 | 一次验证跨端关键流程，按交付范围运行 `make check`、`make build` 和前端测试（在 `frontend/` 运行 `node --test test/*.test.mjs`） |
+| 整体验收、打包 | 一次验证跨端关键流程，按交付范围运行 `make check`、`make build`（含前后端测试），涉及知识库向量存储时运行 `bash scripts/check-pgvector.sh` |
 
-[Makefile](../../Makefile) 和[当前 CI](../../.github/workflows/ci.yml) 均未运行前端 Node 测试。CI 的 [PostgreSQL 冒烟测试](../../scripts/check-postgres.mjs)不包含向量入库与召回。
+[Makefile](../../Makefile) 的 `make test`、`make build` 与[当前 CI](../../.github/workflows/ci.yml) 均已运行前端 Node 测试；CI 额外通过 [pgvector 集成测试脚本](../../scripts/check-pgvector.sh)验证向量入库与召回，并向 GitHub Actions Step Summary 输出测试汇总。
 
-**知识库集成测试**　[KnowledgePostgresTest](../../src/test/java/com/agentfoundry/knowledge/KnowledgePostgresTest.java) 会执行 Flyway 迁移，只能使用已启用 pgvector、可丢弃的本机专用库。配置 `TEST_PGVECTOR_URL=jdbc:postgresql://127.0.0.1:<端口>/knowledge_test`、`TEST_PGVECTOR_USER` 和 `TEST_PGVECTOR_PASSWORD` 后运行 `mvn -Dtest=KnowledgePostgresTest test`。URL 未设置或格式不匹配时测试会跳过。
+**知识库集成测试**　[KnowledgePostgresTest](../../src/test/java/com/agentfoundry/knowledge/KnowledgePostgresTest.java) 会执行 Flyway 迁移，只能使用已启用 pgvector、可丢弃的本机专用库。本地有 Docker 时可直接运行 `bash scripts/check-pgvector.sh` 自动启停临时容器；也可手工配置 `TEST_PGVECTOR_URL=jdbc:postgresql://127.0.0.1:<端口>/knowledge_test`、`TEST_PGVECTOR_USER` 和 `TEST_PGVECTOR_PASSWORD` 后运行 `mvn -Dtest=KnowledgePostgresTest test`。URL 未设置或格式不匹配时测试会跳过。
 
 同批共用检查结果，修复后只重跑受影响部分。交付前核对差异并执行 `git diff --check`。保留现有测试、类型检查和 CI。失败先定位原因，不跳过失败用例或放宽检查。说明未通过或未验证的部分和影响。
 

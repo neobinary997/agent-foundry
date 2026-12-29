@@ -25,6 +25,6 @@
 
 ## 维护者发布流程
 
-推送、打版本标签与部署分别遵循[授权范围](docs/workflow/development.md#推送发布与部署)。[CI](.github/workflows/ci.yml) 对 PR、`main` 推送和版本标签执行构建、Compose 配置检查及[隔离容器冒烟测试](scripts/check-readiness.sh)。PR 只验证。两种推送均先[发布合并镜像](scripts/publish.sh) `ghcr.io/neobinary997/agent-foundry:sha-完整提交号`，确认 AMD64 和 ARM64 均可用后，`main` 更新 `latest`，版本标签推送更新同名镜像标签。
+推送、打版本标签与部署分别遵循[授权范围](docs/workflow/development.md#推送发布与部署)。[CI](.github/workflows/ci.yml) 对 PR、`main` 推送和版本标签并行执行前端测试与构建、后端验证与打包、[pgvector 集成测试](scripts/check-pgvector.sh)，随后执行 Compose 配置检查及[隔离容器冒烟测试](scripts/check-readiness.sh)，并输出测试汇总。PR 仅只读验证；推送 `main` 或版本标签时，独立发布任务按最小权限（仅该任务持有 `packages: write`）[发布合并镜像](scripts/publish.sh) `ghcr.io/neobinary997/agent-foundry:sha-完整提交号`，确认 AMD64 和 ARM64 均可用后，`main` 更新 `latest`，版本标签推送更新同名镜像标签。
 
 正式版本从已审查的提交推送形如 `v1.2.3` 的 Git 标签。不要移动已发布的版本标签。首次发布后核对镜像包的访问权限，派生仓库需调整 Compose 中的 GHCR 命名空间。[部署和回滚](docs/deployment.md)由维护者单独执行。

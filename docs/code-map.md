@@ -33,7 +33,7 @@
 | [frontend/src/components/](../frontend/src/components/) | 领域弹窗与展示组件（命令面板、运行详情、测试/同步取消、收件箱等） | [command-palette.tsx](../frontend/src/components/command-palette.tsx)、[run-detail-dialog.tsx](../frontend/src/components/run-detail-dialog.tsx)、[provider-test-dialog.tsx](../frontend/src/components/provider-test-dialog.tsx) |
 | [frontend/src/hooks/](../frontend/src/hooks/) | 认证态、列表查询、编辑状态与 Playground SSE 流式状态 | [use-auth.ts](../frontend/src/hooks/use-auth.ts)、[use-playground-stream.ts](../frontend/src/hooks/use-playground-stream.ts) |
 | [frontend/src/api/](../frontend/src/api/) | 统一 HTTP/CSRF 封装与各资源请求 | [client.ts](../frontend/src/api/client.ts) |
-| [frontend/test/](../frontend/test/) | Node 单元测试（纯工具、控件和认证行为） | 在 `frontend/` 执行 `node --test test/*.test.mjs` |
+| [frontend/test/](../frontend/test/) | Node 单元测试（纯工具、控件和认证行为） | 在 `frontend/` 执行 `npm test`（`node --test test/*.test.mjs`） |
 
 ## 常见改动联动清单
 

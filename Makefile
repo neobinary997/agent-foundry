@@ -28,7 +28,8 @@ check: ## Shell 语法和 TypeScript 静态检查
 	@for script in scripts/*.sh deploy/*.sh; do bash -n "$$script" || exit 1; done
 	cd frontend && ./node_modules/.bin/tsc --noEmit
 
-test: check ## 运行后端单元测试
+test: check ## 运行前后端单元测试
+	cd frontend && npm test
 	mvn -B -ntp test
 
 backend:
@@ -36,7 +37,7 @@ backend:
 	@bash scripts/check-jar.sh
 
 frontend:
-	cd frontend && npm run build
+	cd frontend && npm test && npm run build
 
 build: backend frontend ## 测试并构建可执行 JAR 和前端静态文件
 
