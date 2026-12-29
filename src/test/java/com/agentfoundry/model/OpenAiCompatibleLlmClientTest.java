@@ -173,7 +173,7 @@ class OpenAiCompatibleLlmClientTest {
         LlmRequest request = new LlmRequest(
                 server.url("/").toString(),
                 secretKey,
-                Map.of(),
+                Map.of("X-Version", "9"),
                 "gpt-4.1",
                 null,
                 List.of(LlmMessage.user("Hi")),
@@ -191,7 +191,7 @@ class OpenAiCompatibleLlmClientTest {
                     LlmApiException apiEx = (LlmApiException) ex;
                     assertThat(apiEx.statusCode()).isEqualTo(401);
                     assertThat(apiEx.retryable()).isFalse();
-                    assertThat(apiEx.safeMessage()).doesNotContain(secretKey);
+                    assertThat(apiEx.safeMessage()).doesNotContain(secretKey, "sk-live-secret");
                     assertThat(apiEx.safeMessage()).contains("[REDACTED]");
                 });
 

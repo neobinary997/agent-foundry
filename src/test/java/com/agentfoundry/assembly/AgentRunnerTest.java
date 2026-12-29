@@ -790,6 +790,71 @@ class AgentRunnerTest {
     }
 
     @Test
+    void recoverableSearchErrorIsRecordedOnRunThreadBeforeContinuing() {
+        var owner = Thread.currentThread();
+        var requests = new AtomicInteger();
+        var writes = new AtomicInteger();
+        doAnswer(call -> {
+            assertThat(Thread.currentThread()).isSameAs(owner);
+            writes.incrementAndGet();
+            return null;
+        }).when(traceSink).accept(any());
+        when(retrieval.searchForAgent(eq(5L), any(), any(), anyInt(), eq(0.3), any()))
+                .thenThrow(new IllegalStateException("private search detail"));
+        useClient((request, handler, token) -> {
+            if (requests.incrementAndGet() == 1) return response(search("1", "a"));
+            assertThat(writes.get()).isEqualTo(2);
+            assertThat(request.messages().getLast().isToolError()).isTrue();
+            assertThat(request.messages().getLast().content()).doesNotContain("private search detail");
+            return response();
+        });
+
+        var result = execute(toolContext(false), null, null);
+        assertThat(result.status()).isEqualTo(AgentRunStatus.COMPLETED);
+        verify(traceSink).accept(argThat(trace -> trace.status().equals("FAILED")));
+    }
+
+    @Test
+    void failedTraceWriteStopsTheRunBeforeAnyMoreToolsOrInference() {
+        var requests = new AtomicInteger();
+        useClient((request, handler, token) -> requests.incrementAndGet() == 1
+                ? response(search("1", "a"), new ToolCall("2", "mcp_1__get_order", "{}"))
+                : response());
+        doAnswer(call -> {
+            KnowledgeTrace trace = call.getArgument(0);
+            if (!trace.calls().isEmpty()) throw new IllegalStateException("private database detail");
+            return null;
+        }).when(traceSink).accept(any());
+        var events = new ArrayList<AgentEvent>();
+        var result = execute(toolContext(true), events::add, null);
+
+        assertThat(result.status()).isEqualTo(AgentRunStatus.FAILED);
+        assertThat(((AgentEvent.RunFailed) events.getLast()).errorCode()).isEqualTo(RunFailureCode.INTERNAL_ERROR);
+        assertThat(events + result.errorMessage()).doesNotContain("private database detail");
+        assertThat(requests).hasValue(1);
+        verify(mcpToolRouter, never()).execute(any(), any(), anyInt(), any());
+        verify(recorder).recordResult(result);
+    }
+
+    @Test
+    void cancellingDuringTraceWriteDropsTheToolMessageAndStopsRemainingCalls() {
+        var token = CancellationToken.none();
+        useClient((request, handler, ignored) ->
+                response(search("1", "a"), new ToolCall("2", "mcp_1__get_order", "{}")));
+        doAnswer(call -> {
+            KnowledgeTrace trace = call.getArgument(0);
+            if (!trace.calls().isEmpty()) token.cancel();
+            return null;
+        }).when(traceSink).accept(any());
+
+        var events = new ArrayList<AgentEvent>();
+        execute(toolContext(true), events::add, token);
+        assertThat(((AgentEvent.RunFailed) events.getLast()).errorCode()).isEqualTo(RunFailureCode.CANCELLED);
+        verify(recorder, never()).recordMessage(argThat(m -> m.role() == LlmRole.TOOL));
+        verify(mcpToolRouter, never()).execute(any(), any(), anyInt(), any());
+    }
+
+    @Test
     void cancellationDuringSearchStopsRemainingToolsAndInference() {
         var token = CancellationToken.none();
         var requests = new AtomicInteger();

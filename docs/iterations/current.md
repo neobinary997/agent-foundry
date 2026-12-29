@@ -1,12 +1,8 @@
 # 当前迭代
 
-## Agent 执行内核与平台装配解耦
+## 当前任务
 
-分层与扩展方式见[架构决策 0004](../decisions/0004-runtime-sdk.md)。
-
-| 编号 | 交付与验收要点 | 优先级 | 直接前置 | 状态 | 交接 |
-| --- | --- | --- | --- | --- | --- |
-| T21 | 按 SDK 契约拆分 runtime、model 与 assembly，迁移调用方、边界检查和回归，在本地现有数据库上启动验收 | P0 | 无 | 待验收 | 分支 `refactor/runtime-sdk-assembly`，保留单 Maven 工程。待用户在本机手动验证普通对话、自动检索与按需工具调用。 |
+暂无进行中或待验收任务。
 
 ## 近期演进摘要
 
@@ -14,7 +10,7 @@
 
 | 日期 | 变更主题 | 已确立的新事实与查阅入口 |
 | --- | --- | --- |
-| 2026-12-30 | 执行内核与平台装配解耦（`refactor/runtime-sdk-assembly`） | [包级 SDK](../decisions/0004-runtime-sdk.md)通过构造器注入模型，知识和 MCP 在[装配层](../design/agent-runtime.md#装配与执行)转换为消息和工具。会话继续负责排队与持久化。 |
+| 2026-12-30 | 执行内核与平台装配解耦（T21，`refactor/runtime-sdk-assembly`） | [包级 SDK](../decisions/0004-runtime-sdk.md)通过构造器注入模型，知识和 MCP 在[装配层](../design/agent-runtime.md#装配与执行)转换为消息和工具。会话继续负责排队与持久化。用户已完成本地手动验收，复核补充了检索摘要写入与凭据脱敏的异常路径测试。 |
 | 2026-12-29 | 模型首正文与飞书发送延迟 | [模型协议适配](../design/agent-runtime.md#模型协议适配)支持按 Agent 调低推理强度，[飞书占位卡](../design/channel-feishu.md#占位卡与更新)单槽预建并复核连接。[实测](latency-results.md)覆盖基线、中间版、最终版与关闭选项后的同进程对照 |
 | 2026-12-29 | 五项性能优化落地 | [验收报告](performance-results.md)含新旧构建、真实模型、Alex 私聊、数据库与并发对照。关注[会话保护](../business-rules.md#playground-归属)、[模型准入](../design/agent-runtime.md#步数与超时)与 V7 工具计数迁移 |
 | 2026-12-29 | 性能与体验评审（基线 `0df7e09`） | [评审与实测](../design/performance-review.md)复现了总览慢请求阻塞和 Playground 回载期间无法追问，验证了上下文预算、运行深分页、历史增量和向量精确检索的隔离原型 |

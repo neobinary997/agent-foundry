@@ -52,4 +52,4 @@
 
 [独立调用示例](../../src/test/java/com/agentfoundry/runtime/AgentRuntimeTest.java)只需提供 ChatModel 和 [RunContext](../../src/main/java/com/agentfoundry/runtime/api/RunContext.java)。模型实现应传递取消信号，单次调用仅尝试一次，并将可展示的错误映射为 [ModelException](../../src/main/java/com/agentfoundry/runtime/api/ModelException.java)。[ModelStep](../../src/main/java/com/agentfoundry/runtime/internal/ModelStep.java) 统一决定重试或收尾降级。
 
-新增能力在装配层处理授权和运行范围。可调用操作适配为 [Tool](../../src/main/java/com/agentfoundry/runtime/api/Tool.java)，指令和参考资料直接构造消息。敏感工具应提供安全的[历史文本与事件预览](../../src/main/java/com/agentfoundry/runtime/api/ToolResult.java)。有状态工具每轮重新创建。工具与模型实现都要响应取消，内核结束等待后，远端操作仍可能继续。
+新增能力在装配层处理授权和运行范围。可调用操作适配为 [Tool](../../src/main/java/com/agentfoundry/runtime/api/Tool.java)，指令和参考资料直接构造消息。敏感工具应提供安全的[历史文本与事件预览](../../src/main/java/com/agentfoundry/runtime/api/ToolResult.java)。有状态工具每轮重新创建。工具返回后，`Tool.onResult` 同步提交本次调用的元数据。提交失败会终止本轮，普通工具错误仍通过 `ToolResult` 回填。工具与模型实现都要响应取消，内核结束等待后，远端操作仍可能继续。

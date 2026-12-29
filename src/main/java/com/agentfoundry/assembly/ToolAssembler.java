@@ -88,8 +88,12 @@ final class ToolAssembler {
             var entry = KnowledgeTrace.Call.of(response.status(), result.durationMs(), response.hits(), sourceCount);
             sourceCount += entry.hits().size();
             calls.add(entry);
-            trace.accept(KnowledgeTrace.tool(calls));
             return new ToolResult(result.isError(), result.content(), result.durationMs(), entry.summary(), entry.summary());
+        }
+
+        @Override
+        public void onResult(ToolCall call, ToolResult result) {
+            trace.accept(KnowledgeTrace.tool(calls));
         }
     }
 }

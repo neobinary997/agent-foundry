@@ -5,6 +5,12 @@ public interface Tool {
     ToolDefinition definition();
     ToolResult execute(ToolCall call, int maxChars, CancellationToken token);
 
+    /**
+     * Commit tool-specific metadata after a result arrives, outside the timed worker.
+     * Runs before the result is used. A failure stops the run. Read-only tools may receive concurrent callbacks.
+     */
+    default void onResult(ToolCall call, ToolResult result) {}
+
     default String name() { return definition().name(); }
     default String displayName() { return name(); }
     default boolean available() { return true; }

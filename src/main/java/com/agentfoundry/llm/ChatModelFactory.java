@@ -57,13 +57,11 @@ public class ChatModelFactory {
             } catch (LlmApiException ex) {
                 Kind kind = ex.retryable() ? Kind.RETRYABLE : Kind.FAILED;
                 int status = ex.statusCode();
-                if (status == 400 || status == 422) {
-                    if (useLowEffort && ex.safeMessage() != null && ex.safeMessage().contains("reasoning_effort")) {
-                        effort.set(false);
-                        kind = Kind.RETRY_WITH_DEFAULTS;
-                    } else if (request.toolChoice() == ToolChoice.NONE) {
-                        kind = Kind.UNSUPPORTED_TOOL_CHOICE;
-                    }
+                if (useLowEffort && ex.rejectsReasoningEffort()) {
+                    effort.set(false);
+                    kind = Kind.RETRY_WITH_DEFAULTS;
+                } else if ((status == 400 || status == 422) && request.toolChoice() == ToolChoice.NONE) {
+                    kind = Kind.UNSUPPORTED_TOOL_CHOICE;
                 }
                 String detail = sensitive ? "对话模型请求失败（状态码 " + status + "）"
                         : LlmApiException.sanitize(ex.safeMessage(), model.apiKey(), model.extraHeaders());

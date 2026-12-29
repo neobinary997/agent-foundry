@@ -33,8 +33,7 @@ final class SseErrorHelper {
             int statusCode = response.code();
             String rawBody = readBodySafely(response);
             String extracted = extractErrorMessage(rawBody, response.message(), statusCode, objectMapper);
-            String safeMessage = LlmApiException.sanitize(extracted, request.apiKey(), request.extraHeaders());
-            return new LlmApiException(statusCode, LlmApiException.isRetryableStatus(statusCode), safeMessage, throwable);
+            return LlmApiException.fromResponse(statusCode, extracted, request, throwable);
         }
         boolean retryable = throwable instanceof SocketTimeoutException || throwable instanceof IOException;
         String detail = throwable != null && throwable.getMessage() != null

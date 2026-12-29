@@ -68,18 +68,11 @@ final class RunTools {
             child.cancel();
             task.cancel(true);
         };
+        ToolResult result;
         parent.onCancel(cancel);
         try {
             if (!parent.isCancelled()) Thread.startVirtualThread(task);
-            var result = task.get(tool.timeoutSeconds(), TimeUnit.SECONDS);
-            String history = result.historyContent();
-            String preview = result.preview();
-            if (tool.sensitive()) {
-                if (result.content().equals(history)) history = "";
-                if (result.content().equals(preview)) preview = "";
-            }
-            return new ToolResult(result.isError(), limit(result.content(), maxChars), result.durationMs(),
-                    limit(history, maxChars), preview);
+            result = task.get(tool.timeoutSeconds(), TimeUnit.SECONDS);
         } catch (TimeoutException e) {
             return new ToolResult(true, "工具调用超时，执行结果未知，请先核对结果再重试", elapsed(start));
         } catch (InterruptedException e) {
@@ -94,6 +87,16 @@ final class RunTools {
             parent.removeOnCancel(cancel);
             if (!task.isDone()) cancel.run();
         }
+
+        if (!parent.isCancelled()) tool.onResult(call, result);
+        String history = result.historyContent();
+        String preview = result.preview();
+        if (tool.sensitive()) {
+            if (result.content().equals(history)) history = "";
+            if (result.content().equals(preview)) preview = "";
+        }
+        return new ToolResult(result.isError(), limit(result.content(), maxChars), result.durationMs(),
+                limit(history, maxChars), preview);
     }
 
     private static long elapsed(long start) {

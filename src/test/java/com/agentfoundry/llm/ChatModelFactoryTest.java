@@ -5,6 +5,7 @@ import com.agentfoundry.model.LlmClient;
 import com.agentfoundry.model.LlmClientRegistry;
 import com.agentfoundry.model.LlmProtocol;
 import com.agentfoundry.model.LlmRequest;
+import com.agentfoundry.model.OpenAiCompatibleLlmClient;
 import com.agentfoundry.runtime.api.CancellationToken;
 import com.agentfoundry.runtime.api.ChatModel;
 import com.agentfoundry.runtime.api.ChatRequest;
@@ -15,8 +16,12 @@ import com.agentfoundry.runtime.api.ModelException;
 import com.agentfoundry.runtime.api.ModelException.Kind;
 import com.agentfoundry.runtime.api.ToolChoice;
 import com.agentfoundry.runtime.api.ToolDefinition;
+import okhttp3.OkHttpClient;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -102,6 +107,26 @@ class ChatModelFactoryTest {
                 .thenThrow(new LlmApiException(403, false, "denied secret-key secret-header"));
         assertThatThrownBy(() -> call(factory.create(model, false, false), ToolChoice.AUTO))
                 .isInstanceOf(ModelException.class).hasMessageNotContaining("secret");
+    }
+
+    @Test
+    void headerRedactionCannotHideAnUnsupportedReasoningOptionFromTheBinding() throws Exception {
+        try (var server = new MockWebServer()) {
+            server.start();
+            server.enqueue(new MockResponse().setResponseCode(422)
+                    .setBody("{\"error\":{\"message\":\"unsupported reasoning_effort\"}}"));
+            var client = new OpenAiCompatibleLlmClient(new OkHttpClient(), new ObjectMapper());
+            var models = new ChatModelFactory(mock(DefaultLlmModelDirectory.class),
+                    new LlmClientRegistry(List.of(client)), 1, 0);
+            var configured = new ResolvedChatModel(1, 2, LlmProtocol.OPENAI, server.url("/").toString(),
+                    "key", Map.of("X-Option", "effort"), "chat", 4096, 512, 10, true, true);
+
+            assertThatThrownBy(() -> call(models.create(configured, true, false), ToolChoice.AUTO))
+                    .isInstanceOfSatisfying(ModelException.class, error -> {
+                        assertThat(error.getMessage()).doesNotContain("effort");
+                        assertThat(error.kind()).isEqualTo(Kind.RETRY_WITH_DEFAULTS);
+                    });
+        }
     }
 
     @Test
