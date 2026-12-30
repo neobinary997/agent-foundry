@@ -1,5 +1,6 @@
 package com.agentfoundry.agent;
 
+import com.agentfoundry.knowledge.KnowledgeBaseDirectory;
 import com.agentfoundry.mcp.McpBindingSpec;
 import com.agentfoundry.mcp.ToolAllowlist;
 import org.springframework.stereotype.Component;
@@ -18,16 +19,24 @@ class DefaultAgentDirectory implements AgentDirectory {
 
     private final AgentMapper agentMapper;
     private final AgentMcpBindingMapper bindingMapper;
+    private final KnowledgeBaseDirectory knowledge;
     private final ObjectMapper objectMapper;
 
     DefaultAgentDirectory(
             AgentMapper agentMapper,
             AgentMcpBindingMapper bindingMapper,
+            KnowledgeBaseDirectory knowledge,
             ObjectMapper objectMapper
     ) {
         this.agentMapper = agentMapper;
         this.bindingMapper = bindingMapper;
+        this.knowledge = knowledge;
         this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public boolean lockForBinding(long agentId) {
+        return agentMapper.lockForBinding(agentId) != null;
     }
 
     @Override
@@ -83,7 +92,7 @@ class DefaultAgentDirectory implements AgentDirectory {
                 entity.getToolResultMaxChars() != null ? entity.getToolResultMaxChars() : 8000,
                 entity.getHistoryWindowSize() != null ? entity.getHistoryWindowSize() : 20,
                 Boolean.TRUE.equals(entity.getEnabled()),
-                List.of(entity.getKnowledgeBaseIds()),
+                knowledge.enabledIds(List.of(entity.getKnowledgeBaseIds())),
                 entity.getKnowledgeMode(),
                 entity.getKnowledgeTopK(),
                 entity.getKnowledgeMinScore(),

@@ -1,5 +1,10 @@
 package com.agentfoundry.auth;
 
+import com.agentfoundry.agent.AgentAdminController;
+import com.agentfoundry.agent.AgentAdminService;
+import com.agentfoundry.mcp.McpServerAdminController;
+import com.agentfoundry.mcp.McpServerAdminService;
+import com.agentfoundry.operation.OperationRegistry;
 import com.agentfoundry.agent.AgentDirectory;
 import com.agentfoundry.agent.AgentRuntimeSpec;
 import com.agentfoundry.assembly.AgentRunner;
@@ -71,7 +76,8 @@ class ConsoleAccessTest {
     @Import({AuthSecurityConfig.class, WebCorsConfig.class, GlobalExceptionHandler.class, AuthController.class,
             AccountAuthentication.class, LoginEvents.class, PasswordCodec.class, UserAdminController.class,
             UserAdminService.class, LoginLogAdminController.class, LoginLogAdminService.class, LoginLogListener.class,
-            LoginLogWriter.class, PlaygroundController.class, PlaygroundService.class})
+            LoginLogWriter.class, PlaygroundController.class, PlaygroundService.class,
+            AgentAdminController.class, McpServerAdminController.class})
     static class Config {
         @Bean DataSource dataSource() {
             return new EmbeddedDatabaseBuilder().setType(EmbeddedDatabaseType.H2)
@@ -88,6 +94,9 @@ class ConsoleAccessTest {
         @Bean LoginSessions sessions(Clock clock) {
             return new LoginSessions(clock, Duration.ofHours(2), Duration.ofHours(24));
         }
+        @Bean AgentAdminService agentAdmin() { return mock(AgentAdminService.class); }
+        @Bean McpServerAdminService mcpAdmin() { return mock(McpServerAdminService.class); }
+        @Bean OperationRegistry operations() { return new OperationRegistry(); }
         @Bean @Primary AgentDirectory testAgents() { return mock(AgentDirectory.class); }
         @Bean @Primary LlmModelDirectory models() { return mock(LlmModelDirectory.class); }
         @Bean ChannelExistenceLookup channelExistenceLookup(DataSource db) {
@@ -277,6 +286,16 @@ class ConsoleAccessTest {
                 .andExpect(jsonPath("$.data.total").value(4));
         mvc.perform(get(path).session(root).param("page", "untrusted-input"))
                 .andExpect(status().isBadRequest()).andExpect(content().string(not(containsString("untrusted-input"))));
+    }
+
+    @Test
+    void bindingCountsRequireConsoleAccess() throws Exception {
+        var admin = signedIn(7, "ADMIN");
+        for (String resource : List.of("agents", "mcp-servers")) {
+            String path = "/api/admin/" + resource + "/3/binding-count";
+            mvc.perform(get(path)).andExpect(status().isUnauthorized());
+            mvc.perform(get(path).session(admin)).andExpect(status().isOk()).andExpect(jsonPath("$.data").value(0));
+        }
     }
 
     @Test

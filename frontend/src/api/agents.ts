@@ -110,6 +110,10 @@ export function toggleAgentEnabled(id: number, enabled: boolean): Promise<AgentV
   })
 }
 
+export function getAgentBindingCount(id: number, signal: AbortSignal) {
+  return apiRequest<number>(`/api/admin/agents/${id}/binding-count`, { signal })
+}
+
 export function deleteAgent(id: number): Promise<void> {
   return apiRequest<void>(`/api/admin/agents/${id}`, {
     method: 'DELETE',

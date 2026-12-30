@@ -10,8 +10,17 @@ class DefaultKnowledgeBaseDirectory implements KnowledgeBaseDirectory {
 
     private final KnowledgeMapper mapper;
 
-    DefaultKnowledgeBaseDirectory(KnowledgeMapper mapper) {
+    private final KnowledgeRetrievalMapper retrieval;
+
+    DefaultKnowledgeBaseDirectory(KnowledgeMapper mapper, KnowledgeRetrievalMapper retrieval) {
         this.mapper = mapper;
+        this.retrieval = retrieval;
+    }
+
+    @Override
+    public List<Long> enabledIds(List<Long> ids) {
+        if (ids.isEmpty()) return List.of();
+        return retrieval.targets(ids).stream().map(KnowledgeRetrievalMapper.Target::baseId).toList();
     }
 
     @Override

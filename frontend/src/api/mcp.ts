@@ -109,6 +109,10 @@ export function syncMcpServerTools(id: number, signal?: AbortSignal, operationId
   })
 }
 
+export function getMcpBindingCount(id: number, signal: AbortSignal) {
+  return apiRequest<number>(`/api/admin/mcp-servers/${id}/binding-count`, { signal })
+}
+
 export function deleteMcpServer(id: number): Promise<void> {
   return apiRequest<void>(`/api/admin/mcp-servers/${id}`, {
     method: 'DELETE',

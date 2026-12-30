@@ -4,9 +4,9 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
-public interface KnowledgeBaseBindingLookup {
+public interface KnowledgeBaseBindings {
 
     Map<Long, List<String>> findBoundAgentNames(Collection<Long> baseIds);
 
-    boolean hasBoundAgents(long baseId);
+    void detachAll(long baseId);
 }

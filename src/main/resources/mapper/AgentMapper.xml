@@ -104,6 +104,10 @@
         ORDER BY a.id DESC
     </select>
 
+    <select id="lockForBinding" resultType="long">
+        SELECT id FROM agent WHERE id = #{id} FOR UPDATE
+    </select>
+
     <select id="findById" resultMap="AgentResultMap">
         SELECT
             <include refid="SelectColumns"/>
@@ -219,6 +223,10 @@
         </if>
         ORDER BY k.id
     </select>
+
+    <delete id="deleteBindingsByKnowledgeBaseId">
+        DELETE FROM agent_knowledge_binding WHERE knowledge_base_id = #{baseId}
+    </delete>
 
     <delete id="deleteKnowledgeBindings">
         DELETE FROM agent_knowledge_binding WHERE agent_id = #{id}

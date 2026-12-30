@@ -8,7 +8,6 @@ import com.agentfoundry.knowledge.document.ChunkingConfig;
 import com.agentfoundry.knowledge.storage.FileStorage;
 import com.agentfoundry.llm.LlmModelDirectory;
 import com.agentfoundry.llm.ModelSummary;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -29,13 +28,12 @@ public class KnowledgeAdminService {
     private final VectorStore vectors;
     private final KnowledgeRetrievalService retrieval;
     private final TransactionTemplate transactions;
-    private final KnowledgeBaseBindingLookup bindingLookup;
+    private final KnowledgeBaseBindings agentBindings;
 
-    @Autowired
     public KnowledgeAdminService(KnowledgeMapper mapper, KnowledgeIndexMapper jobs, LlmModelDirectory models,
                                  FileStorage storage, VectorStore vectors, KnowledgeRetrievalService retrieval,
                                  TransactionTemplate transactions,
-                                 @Autowired(required = false) KnowledgeBaseBindingLookup bindingLookup) {
+                                 KnowledgeBaseBindings agentBindings) {
         this.mapper = mapper;
         this.jobs = jobs;
         this.models = models;
@@ -43,7 +41,7 @@ public class KnowledgeAdminService {
         this.vectors = vectors;
         this.retrieval = retrieval;
         this.transactions = transactions;
-        this.bindingLookup = bindingLookup;
+        this.agentBindings = agentBindings;
     }
 
     public List<KnowledgeBaseView> list(String keyword, Boolean enabled) {
@@ -54,7 +52,7 @@ public class KnowledgeAdminService {
         List<Long> baseIds = bases.stream().map(KnowledgeBase::id).toList();
         List<Long> modelIds = bases.stream().map(KnowledgeBase::embeddingModelId).distinct().toList();
         Map<Long, ModelSummary> modelMap = models.findModelsByIds(modelIds);
-        Map<Long, List<String>> bindings = bindingLookup == null ? Map.of() : bindingLookup.findBoundAgentNames(baseIds);
+        Map<Long, List<String>> bindings = agentBindings.findBoundAgentNames(baseIds);
         return bases.stream()
                 .map(b -> KnowledgeBaseView.from(b, modelMap.get(b.embeddingModelId()), bindings.getOrDefault(b.id(), List.of())))
                 .toList();
@@ -63,9 +61,7 @@ public class KnowledgeAdminService {
     public KnowledgeBaseView get(long id) {
         KnowledgeBase base = requireBase(id, false);
         ModelSummary model = models.findModel(base.embeddingModelId()).orElse(null);
-        List<String> agentNames = bindingLookup == null
-                ? List.of()
-                : bindingLookup.findBoundAgentNames(List.of(id)).getOrDefault(id, List.of());
+        List<String> agentNames = agentBindings.findBoundAgentNames(List.of(id)).getOrDefault(id, List.of());
         return KnowledgeBaseView.from(base, model, agentNames);
     }
 
@@ -123,9 +119,7 @@ public class KnowledgeAdminService {
     @Transactional
     public void delete(long id) {
         requireBase(id, true);
-        if (bindingLookup != null && bindingLookup.hasBoundAgents(id)) {
-            throw new BizException(ErrorCode.CONFLICT, "请先解除所有 Agent 绑定");
-        }
+        agentBindings.detachAll(id);
         removeDocuments(id, null);
         mapper.deleteBase(id);
     }

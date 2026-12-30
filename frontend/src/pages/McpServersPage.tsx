@@ -19,6 +19,7 @@ import { changeConfig, changeForm, EMPTY_DRAFT, resolveAuthHeaders, type McpDraf
 import {
   createMcpServer,
   deleteMcpServer,
+  getMcpBindingCount,
   listMcpServerItems,
   getMcpServer,
   type McpListItem,
@@ -220,7 +221,12 @@ export function McpServersPage() {
         edit={(item) => void openDetail(item, 'edit')}
         toggle={toggleMcpServerEnabled}
         remove={deleteMcpServer}
-        deleteHint='此操作不可恢复。若仍有 Agent 绑定该 MCP 服务，请先解除绑定。'
+        loadBindingCount={getMcpBindingCount}
+        deleteHint={(_, count) => {
+          if (count === 0) return '当前没有 Agent 绑定该 MCP 服务。删除不可恢复。'
+          const agents = count === undefined ? '所有关联 Agent' : `已绑定的 ${count} 个 Agent`
+          return `删除后将自动解除与${agents}的绑定，后续运行将无法使用该服务的工具。删除不可恢复。`
+        }}
         extraAction={(item) => (
           <Button variant='link' type='button' className='af-link-btn' onClick={() => void openDetail(item, 'tools')}>
             工具

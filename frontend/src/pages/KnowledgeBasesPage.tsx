@@ -55,7 +55,11 @@ function KnowledgeList() {
       query={query}
       searchLabel='搜索知识库名称' emptyHint='新建知识库并上传文档，测试检索效果后绑定到 Agent。'
       create={() => editor.create()} edit={editor.edit} toggle={setKnowledgeEnabled} remove={deleteKnowledgeBase}
-      deleteHint='请先解除所有 Agent 绑定。删除将清除文档原件、分片和向量，此操作不可恢复。'
+      deleteHint={(base) => {
+        const count = base.agentNames.length
+        const impact = count ? `将自动解除与 ${count} 个 Agent 的绑定。` : '当前没有 Agent 绑定该知识库。'
+        return impact + '删除将清除文档原件、分片和向量，此操作不可恢复。'
+      }}
       extraAction={(base) => <Button type='button' variant='link' className='af-link-btn'
         onClick={() => navigate('?id=' + base.id)}>打开</Button>}
       notice={editor.notice} setNotice={editor.setNotice}

@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { Inbox, Plus, SearchX } from 'lucide-react'
 import { Alert } from '@/components/ui/alert'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -10,7 +10,7 @@ import { ConfirmDialog } from './saas-ui/confirm-dialog'
 import { DataListPage, type Column } from './saas-ui/data-list-page'
 import { MoreActions } from './saas-ui/list-controls'
 import { toast } from './saas-ui/toast'
-import type { Collection } from '../hooks/use-collection'
+import { useListResult, type Collection } from '../hooks/use-collection'
 import type { ListQuery } from '../hooks/use-list-query'
 
 export type IdentityTone = 'indigo' | 'blue' | 'amber' | 'emerald' | 'slate'
@@ -87,7 +87,8 @@ type ManagementProps<T> = {
   edit: (item: T) => void
   toggle: (id: number, enabled: boolean) => Promise<unknown>
   remove: (id: number) => Promise<void>
-  deleteHint: string
+  deleteHint: string | ((item: T, count?: number) => string)
+  loadBindingCount?: (id: number, signal: AbortSignal) => Promise<number>
   extraAction?: (item: T) => ReactNode
   notice: string
   setNotice: (text: string) => void
@@ -104,7 +105,7 @@ export function EnabledBadge({ enabled }: { enabled: boolean }) {
 
 type RowActions<T> = Pick<
   ManagementProps<T>,
-  'noun' | 'name' | 'options' | 'edit' | 'toggle' | 'remove' | 'deleteHint' | 'extraAction' | 'setNotice'
+  'noun' | 'name' | 'options' | 'edit' | 'toggle' | 'remove' | 'deleteHint' | 'loadBindingCount' | 'extraAction' | 'setNotice'
 > & { data: Pick<Collection<T>, 'loading' | 'reload'> }
 
 export function useRowActions<T extends { id: number; enabled: boolean }>({
@@ -116,10 +117,17 @@ export function useRowActions<T extends { id: number; enabled: boolean }>({
   toggle,
   remove,
   deleteHint,
+  loadBindingCount,
   extraAction,
   setNotice,
 }: RowActions<T>) {
   const [target, setTarget] = useState<T | null>(null)
+  const bindings = useListResult(useCallback(
+    (signal) => target && loadBindingCount ? loadBindingCount(target.id, signal) : Promise.resolve(undefined),
+    [target, loadBindingCount],
+  ))
+  const loadingCount = !!target && !!loadBindingCount && bindings.loading
+  const hint = typeof deleteHint === 'string' ? deleteHint : target ? deleteHint(target, bindings.data) : ''
   const [busyId, setBusyId] = useState<number | null>(null)
   const [actionError, setActionError] = useState('')
   const label = noun === 'Agent' ? ' Agent' : noun
@@ -171,7 +179,8 @@ export function useRowActions<T extends { id: number; enabled: boolean }>({
       <ConfirmDialog
         open={!!target}
         title={target ? '删除' + label + '「' + name(target) + '」？' : ''}
-        description={deleteHint}
+        description={hint + (loadingCount ? ' 正在查询绑定数量…' : bindings.error ? ' 暂时无法获取绑定数量。' : '')}
+        confirmDisabled={loadingCount}
         confirmLabel='确认删除'
         busy={busyId !== null}
         onConfirm={() => {
@@ -204,6 +213,7 @@ export function ManagementList<T extends { id: number; enabled: boolean }>({
   toggle,
   remove,
   deleteHint,
+  loadBindingCount,
   extraAction,
   notice,
   setNotice,
@@ -218,6 +228,7 @@ export function ManagementList<T extends { id: number; enabled: boolean }>({
     toggle,
     remove,
     deleteHint,
+    loadBindingCount,
     extraAction,
     setNotice,
   })

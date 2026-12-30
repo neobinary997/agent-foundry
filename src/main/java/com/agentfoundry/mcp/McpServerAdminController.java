@@ -96,6 +96,11 @@ public class McpServerAdminController {
         }
     }
 
+    @GetMapping("/{id}/binding-count")
+    public ApiResponse<Long> bindingCount(@PathVariable("id") Long id) {
+        return ApiResponse.ok(mcpServerAdminService.bindingCount(id));
+    }
+
     @DeleteMapping("/{id}")
     public ApiResponse<Void> delete(@PathVariable("id") Long id) {
         mcpServerAdminService.delete(id);

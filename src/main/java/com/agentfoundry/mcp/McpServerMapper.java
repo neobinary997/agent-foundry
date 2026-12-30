@@ -27,6 +27,8 @@ interface McpServerMapper {
             @Param("enabled") Boolean enabled
     );
 
+    List<Long> lockForBinding(@Param("ids") List<Long> ids);
+
     McpServerEntity findById(@Param("id") Long id);
 
     McpServerEntity findByName(@Param("name") String name);

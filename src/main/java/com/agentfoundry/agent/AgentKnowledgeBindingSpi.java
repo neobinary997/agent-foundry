@@ -1,7 +1,7 @@
 package com.agentfoundry.agent;
 
 import com.agentfoundry.knowledge.AgentKnowledgeAccess;
-import com.agentfoundry.knowledge.KnowledgeBaseBindingLookup;
+import com.agentfoundry.knowledge.KnowledgeBaseBindings;
 import org.springframework.stereotype.Component;
 
 import java.util.Collection;
@@ -13,7 +13,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 @Component
-class AgentKnowledgeBindingSpi implements KnowledgeBaseBindingLookup, AgentKnowledgeAccess {
+class AgentKnowledgeBindingSpi implements KnowledgeBaseBindings, AgentKnowledgeAccess {
 
     private final AgentMapper agentMapper;
 
@@ -39,8 +39,8 @@ class AgentKnowledgeBindingSpi implements KnowledgeBaseBindingLookup, AgentKnowl
     }
 
     @Override
-    public boolean hasBoundAgents(long baseId) {
-        return !agentMapper.findKnowledgeBindings(List.of(baseId)).isEmpty();
+    public void detachAll(long baseId) {
+        agentMapper.deleteBindingsByKnowledgeBaseId(baseId);
     }
 
     @Override

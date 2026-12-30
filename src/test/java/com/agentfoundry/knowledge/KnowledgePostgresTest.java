@@ -2,6 +2,9 @@ package com.agentfoundry.knowledge;
 
 import com.agentfoundry.agent.AgentAdminService;
 import com.agentfoundry.agent.AgentDirectory;
+import com.agentfoundry.agent.AgentMcpBindingItem;
+import com.agentfoundry.channel.ChannelAdminService;
+import com.agentfoundry.channel.SaveChannelRequest;
 import com.agentfoundry.agent.SaveAgentRequest;
 import com.agentfoundry.common.crypto.CryptoService;
 import com.agentfoundry.common.exception.BizException;
@@ -13,7 +16,10 @@ import com.agentfoundry.llm.LlmModelDirectory;
 import com.agentfoundry.llm.ModelAdminService;
 import com.agentfoundry.llm.ProviderAdminService;
 import com.agentfoundry.llm.SaveModelRequest;
-import com.agentfoundry.mcp.McpServerDirectory;
+import com.agentfoundry.mcp.McpClientManager;
+import com.agentfoundry.mcp.McpServerAdminService;
+import com.agentfoundry.mcp.McpToolRouter;
+import com.agentfoundry.mcp.SaveMcpServerRequest;
 import com.agentfoundry.model.EmbeddingClient;
 import com.agentfoundry.model.LlmClientRegistry;
 import com.agentfoundry.operation.OperationRegistry;
@@ -38,6 +44,7 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.support.TestPropertySourceUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
@@ -75,6 +82,55 @@ class KnowledgePostgresTest {
     private ChunkPreviewService previews;
 
     @Test
+    void deletingSharedResourcesDetachesOnlyTheirBindingsForTheNextRun() {
+        tx.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var servers = app.getBean(McpServerAdminService.class);
+            var channels = app.getBean(ChannelAdminService.class);
+            long provider = provider();
+            long base = service.save(null, request(model(provider, 2))).id();
+            long chat = modelAdmin.create(new SaveModelRequest(provider, "chat", "Chat", 4000, null,
+                    true, false, true, "CHAT", null, null)).id();
+            long shared = servers.create(new SaveMcpServerRequest("shared", null, "SSE", "https://example.test/sse",
+                    null, false, null, 30, true)).id();
+            long keep = servers.create(new SaveMcpServerRequest("keep", null, "SSE", "https://example.test/keep",
+                    null, false, null, 30, true)).id();
+            var tools = List.of(new AgentMcpBindingItem(shared, null), new AgentMcpBindingItem(keep, List.of("read")));
+            var agents = List.of("甲", "乙").stream().map(name -> agentAdmin.create(new SaveAgentRequest(
+                    name, null, "NATIVE", null, chat, "回答", null, null, null, null, null, null, true,
+                    tools, List.of(base), 3, 0.5, 2000, "TOOL")).id()).toList();
+            assertThat(servers.bindingCount(shared)).isEqualTo(2);
+            service.toggle(base, false);
+            assertThat(agentDirectory.findRuntimeSpec(agents.getFirst()).orElseThrow().usesKnowledgeTool()).isFalse();
+            service.toggle(base, true);
+            assertThat(agentDirectory.findRuntimeSpec(agents.getFirst()).orElseThrow().usesKnowledgeTool()).isTrue();
+            servers.delete(shared);
+            service.delete(base);
+            for (long id : agents) {
+                var spec = agentDirectory.findRuntimeSpec(id).orElseThrow();
+                assertThat(spec.mcpBindings()).singleElement().satisfies(binding -> {
+                    assertThat(binding.mcpServerId()).isEqualTo(keep);
+                    assertThat(binding.allowedTools()).containsExactly("read");
+                });
+                assertThat(agentAdmin.getById(id).knowledgeBaseIds()).isEmpty();
+                assertThat(spec.knowledgeMode()).isEqualTo("TOOL");
+                assertThat(spec.usesKnowledgeTool()).isFalse();
+            }
+            assertThatThrownBy(() -> agentAdmin.updateMcpBindings(agents.getFirst(), tools))
+                    .isInstanceOf(BizException.class);
+            for (long id : agents) {
+                channels.create(new SaveChannelRequest("渠道" + id, "FEISHU", id, "app" + id, "secret", true,
+                        SaveChannelRequest.PendingAction.REPLAY));
+            }
+            assertThat(agentAdmin.bindingCount(agents.getFirst())).isOne();
+            agentAdmin.delete(agents.getFirst());
+            assertThat(servers.bindingCount(keep)).isOne();
+            assertThat(channels.list(null, true)).hasSize(2).extracting(c -> c.agentId())
+                    .containsExactlyInAnyOrder(null, agents.getLast());
+        });
+    }
+
+    @Test
     void agentKnowledgeModeSurvivesLegacyEditsWithoutReindexing() {
         tx.executeWithoutResult(status -> {
             status.setRollbackOnly();
@@ -110,14 +166,19 @@ class KnowledgePostgresTest {
             excludeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE,
                     classes = {LocalFileStorage.class, EmbeddingService.class})
     )
-    @MapperScan(basePackages = {"com.agentfoundry.llm", "com.agentfoundry.agent", "com.agentfoundry.knowledge"},
+    @ComponentScan(basePackages = {"com.agentfoundry.mcp", "com.agentfoundry.channel"}, useDefaultFilters = false,
+            includeFilters = @ComponentScan.Filter(type = FilterType.REGEX,
+                    pattern = ".*[.](DefaultMcpServerDirectory|McpServerAdminService|ChannelAdminService|ChannelAgentBindings)"))
+    @MapperScan(basePackages = {"com.agentfoundry.llm", "com.agentfoundry.agent", "com.agentfoundry.knowledge",
+            "com.agentfoundry.mcp", "com.agentfoundry.channel"},
             annotationClass = org.apache.ibatis.annotations.Mapper.class)
     static class TestContextConfig {
         @Bean CryptoService crypto() { return new CryptoService("0123456789abcdef0123456789abcdef"); }
         @Bean tools.jackson.databind.ObjectMapper json() { return new tools.jackson.databind.ObjectMapper(); }
         @Bean LlmClientRegistry clients() { return new LlmClientRegistry(List.of()); }
         @Bean EmbeddingClient embeddingClient() { return mock(EmbeddingClient.class); }
-        @Bean McpServerDirectory mcpServerDirectory() { return mock(McpServerDirectory.class); }
+        @Bean McpClientManager clientsForTools() { return mock(McpClientManager.class); }
+        @Bean McpToolRouter router() { return mock(McpToolRouter.class); }
         @Bean OperationRegistry operationRegistry() { return new OperationRegistry(); }
     }
 
@@ -135,6 +196,8 @@ class KnowledgePostgresTest {
         var store = new LocalFileStorage(files);
         embeddings = mock(EmbeddingService.class);
         app = new AnnotationConfigApplicationContext();
+        TestPropertySourceUtils.addInlinedPropertiesToEnvironment(app,
+                "runtime.model-max-active=2", "runtime.model-max-waiting=2");
         app.registerBean(org.apache.ibatis.session.SqlSessionFactory.class, () -> sqlSessionFactory);
         app.registerBean(TransactionTemplate.class, () -> tx);
         app.registerBean(FileStorage.class, () -> store);

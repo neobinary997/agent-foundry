@@ -102,6 +102,7 @@ public class AuthSecurityConfig {
                                 pathPattern(DELETE, DOCUMENT), pathPattern(GET, DOCUMENT + "/chunks"),
                                 pathPattern(POST, DOCUMENT + "/retry"),
                                 pathPattern(POST, "/api/admin/providers/{id}/test"),
+                                pathPattern(GET, "/api/admin/{resource:agents|mcp-servers}/{id}/binding-count"),
                                 pathPattern(POST, "/api/admin/mcp-servers/{id}/sync"),
                                 pathPattern(POST, "/api/admin/operations/{id}/cancel"),
                                 pathPattern(PUT, "/api/admin/agents/{id}/mcp-bindings"),

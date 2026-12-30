@@ -24,7 +24,7 @@
 
 1. **业务域竖切与严格 DAG**：后端按业务与支撑职责划分为 `auth`、`operation`、`llm`、`mcp`、`knowledge`、`agent`、`runtime`、`session`、`playground`、`channel`（含 `channel.feishu`）、`gateway`、`common`、`config`、`health`，全局模块依赖严格无环。
 2. **包级私有 Mapper 与单域 SQL**：所有 MyBatis `@Mapper` 接口留在所属上下文根包并声明为包级私有，对外不可见；对应 [Mapper XML](../../src/main/resources/mapper/) 只允许读写本上下文拥有的表，禁止跨上下文表 `JOIN` 或跨表存在性查询。
-3. **跨上下文通过显式契约协作**：正向只读查询与名称补齐走公开批量目录接口（如 `LlmModelDirectory`、`McpServerDirectory`、`KnowledgeBaseDirectory`、`AgentDirectory`、`ChannelRunLookup`）；反向删除保护、授权和存在性检查走依赖倒置 SPI（如 `ModelUsageGuard`、`McpServerUsageGuard`、`AgentUsageGuard`、`KnowledgeBaseBindingLookup`、`AgentKnowledgeAccess`、`ChannelExistenceLookup`）；跨上下文生命周期联动走 Spring 事务事件（如 `AgentEnabled`；上下文内部另以 `ChannelChanged` 事务事件和 `LoginEvent` 领域事件解耦异步副作用）。
+3. **跨上下文通过显式契约协作**：正向只读查询与名称补齐走公开批量目录接口（如 `LlmModelDirectory`、`McpServerDirectory`、`KnowledgeBaseDirectory`、`AgentDirectory`、`ChannelRunLookup`）；反向删除保护、解绑、授权和存在性检查走依赖倒置 SPI（如 `ModelUsageGuard`、`McpServerBindings`、`AgentBindings`、`KnowledgeBaseBindings`、`AgentKnowledgeAccess`、`ChannelExistenceLookup`）；跨上下文生命周期联动走 Spring 事务事件（如 `AgentEnabled`；上下文内部另以 `ChannelChanged` 事务事件和 `LoginEvent` 领域事件解耦异步副作用）。
 4. **执行内核与调试入口纯净化**：`runtime` 不依赖任何数据库实体、MyBatis 或 `CryptoService`，只接收 `session` 装配的只读规约（`AgentRunSpec`、`ModelEndpoint`）与记录回调（`RunRecorder`）；`playground` 不直接访问数据表，全部经 `session` 契约协作。
 
 ## 后果与复评条件

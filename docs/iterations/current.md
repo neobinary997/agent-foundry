@@ -10,6 +10,7 @@
 
 | 日期 | 变更主题 | 已确立的新事实与查阅入口 |
 | --- | --- | --- |
+| 2026-12-30 | 配置删除自动解绑（T22，`main`） | [删除规则](../business-rules.md#配置与删除保护)覆盖 MCP、知识库和 Agent。通过[临时数据库测试](../../src/test/java/com/agentfoundry/knowledge/KnowledgePostgresTest.java)核对共享绑定、工具权限和渠道保留。 |
 | 2026-12-30 | 执行内核与平台装配解耦（T21，`refactor/runtime-sdk-assembly`） | [包级 SDK](../decisions/0004-runtime-sdk.md)通过构造器注入模型，知识和 MCP 在[装配层](../design/agent-runtime.md#装配与执行)转换为消息和工具。会话继续负责排队与持久化。用户已完成本地手动验收，复核补充了检索摘要写入与凭据脱敏的异常路径测试。 |
 | 2026-12-29 | 模型首正文与飞书发送延迟 | [模型协议适配](../design/agent-runtime.md#模型协议适配)支持按 Agent 调低推理强度，[飞书占位卡](../design/channel-feishu.md#占位卡与更新)单槽预建并复核连接。[实测](latency-results.md)覆盖基线、中间版、最终版与关闭选项后的同进程对照 |
 | 2026-12-29 | 五项性能优化落地 | [验收报告](performance-results.md)含新旧构建、真实模型、Alex 私聊、数据库与并发对照。关注[会话保护](../business-rules.md#playground-归属)、[模型准入](../design/agent-runtime.md#步数与超时)与 V7 工具计数迁移 |

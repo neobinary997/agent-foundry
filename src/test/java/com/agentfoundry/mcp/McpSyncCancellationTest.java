@@ -19,7 +19,7 @@ class McpSyncCancellationTest {
         var clientManager = mock(McpClientManager.class);
         var router = mock(McpToolRouter.class);
         var crypto = mock(CryptoService.class);
-        var service = new McpServerAdminService(mapper, clientManager, router, crypto, new ObjectMapper());
+        var service = new McpServerAdminService(mapper, mock(McpServerBindings.class), clientManager, router, crypto, new ObjectMapper());
 
         var entity = new McpServerEntity();
         entity.setId(5L);

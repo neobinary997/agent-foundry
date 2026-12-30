@@ -23,6 +23,7 @@ import { listMcpServers } from '../api/mcp'
 import {
   createAgent,
   deleteAgent,
+  getAgentBindingCount,
   knowledgeModeLabels,
   listAgentPage,
   toggleAgentEnabled,
@@ -252,7 +253,12 @@ export function AgentsPage() {
         remove={deleteAgent}
         notice={editor.notice}
         setNotice={editor.setNotice}
-        deleteHint='此操作不可恢复，确认删除该 Agent 配置吗？'
+        loadBindingCount={getAgentBindingCount}
+        deleteHint={(_, count) => {
+          if (count === 0) return '当前没有渠道绑定该 Agent。删除不可恢复。'
+          const channels = count === undefined ? '所有关联渠道' : `已绑定的 ${count} 个渠道`
+          return `删除后将自动解除与${channels}的绑定。渠道配置和连接保留，未绑定期间收到的有效消息按积压规则处理。删除不可恢复。`
+        }}
         extraAction={(item) => (
           <Button
             variant='link'

@@ -9,7 +9,6 @@ import com.agentfoundry.llm.ModelSummary;
 import com.agentfoundry.mcp.McpServerDirectory;
 import com.agentfoundry.mcp.McpServerSummary;
 import com.agentfoundry.mcp.ToolAllowlist;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,7 +38,7 @@ public class AgentAdminService {
     private final McpServerDirectory mcpServerDirectory;
     private final KnowledgeBaseDirectory knowledgeBaseDirectory;
     private final ObjectMapper objectMapper;
-    private final List<AgentUsageGuard> usageGuards;
+    private final AgentBindings channelBindings;
     private final ApplicationEventPublisher events;
 
     public AgentAdminService(
@@ -49,21 +48,7 @@ public class AgentAdminService {
             McpServerDirectory mcpServerDirectory,
             KnowledgeBaseDirectory knowledgeBaseDirectory,
             ObjectMapper objectMapper,
-            ApplicationEventPublisher events
-    ) {
-        this(agentMapper, modelDirectory, bindingMapper, mcpServerDirectory, knowledgeBaseDirectory,
-                objectMapper, List.of(), events);
-    }
-
-    @Autowired
-    public AgentAdminService(
-            AgentMapper agentMapper,
-            LlmModelDirectory modelDirectory,
-            AgentMcpBindingMapper bindingMapper,
-            McpServerDirectory mcpServerDirectory,
-            KnowledgeBaseDirectory knowledgeBaseDirectory,
-            ObjectMapper objectMapper,
-            List<AgentUsageGuard> usageGuards,
+            AgentBindings channelBindings,
             ApplicationEventPublisher events
     ) {
         this.agentMapper = agentMapper;
@@ -72,7 +57,7 @@ public class AgentAdminService {
         this.mcpServerDirectory = mcpServerDirectory;
         this.knowledgeBaseDirectory = knowledgeBaseDirectory;
         this.objectMapper = objectMapper;
-        this.usageGuards = usageGuards == null ? List.of() : List.copyOf(usageGuards);
+        this.channelBindings = channelBindings;
         this.events = events;
     }
 
@@ -239,7 +224,9 @@ public class AgentAdminService {
 
     @Transactional
     public AgentView updateMcpBindings(Long id, List<AgentMcpBindingItem> bindings) {
-        requireAgent(id);
+        if (agentMapper.lockForBinding(id) == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "Agent 不存在: id=" + id);
+        }
         validateMcpBindings(bindings);
         replaceBindings(id, bindings == null ? List.of() : bindings);
         return toView(requireAgent(id));
@@ -255,13 +242,17 @@ public class AgentAdminService {
         return toView(requireAgent(id));
     }
 
+    public long bindingCount(Long id) {
+        requireAgent(id);
+        return channelBindings.count(id);
+    }
+
     @Transactional
     public void delete(Long id) {
-        requireAgent(id);
-        for (AgentUsageGuard guard : usageGuards) {
-            guard.ensureCanDelete(id);
+        if (agentMapper.deleteById(id) == 0) {
+            throw new BizException(ErrorCode.NOT_FOUND, "Agent 不存在: id=" + id);
         }
-        agentMapper.deleteById(id);
+        channelBindings.detachAll(id);
         bindingMapper.deleteByAgentId(id);
         agentMapper.deleteKnowledgeBindings(id);
     }
@@ -311,9 +302,9 @@ public class AgentAdminService {
                 throw new BizException(ErrorCode.BAD_REQUEST, "重复绑定了同一个 MCP 服务: id=" + item.mcpServerId());
             }
         }
-        var servers = mcpServerDirectory.findByIds(seenIds);
+        var servers = mcpServerDirectory.lockForBinding(seenIds);
         for (Long id : seenIds) {
-            if (!servers.containsKey(id)) {
+            if (!servers.contains(id)) {
                 throw new BizException(ErrorCode.BAD_REQUEST, "绑定的 MCP 服务不存在: id=" + id);
             }
         }

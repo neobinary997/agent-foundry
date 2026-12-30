@@ -12,6 +12,7 @@ type ConfirmDialogProps = {
   cancelLabel?: string
   danger?: boolean
   busy?: boolean
+  confirmDisabled?: boolean
   onConfirm: () => void
   onCancel: () => void
   children?: ReactNode
@@ -25,6 +26,7 @@ export function ConfirmDialog({
   cancelLabel = '取消',
   danger = true,
   busy = false,
+  confirmDisabled = false,
   onConfirm,
   onCancel,
   children,
@@ -42,7 +44,7 @@ export function ConfirmDialog({
         {children}
         <AlertDialogFooter>
           <AlertDialogCancel ref={cancelBtnRef} disabled={busy}>{cancelLabel}</AlertDialogCancel>
-          <AlertDialogAction disabled={busy} variant={danger ? 'destructive' : 'default'} onClick={onConfirm}>
+          <AlertDialogAction disabled={busy || confirmDisabled} variant={danger ? 'destructive' : 'default'} onClick={onConfirm}>
             {busy ? '处理中...' : confirmLabel}
           </AlertDialogAction>
         </AlertDialogFooter>

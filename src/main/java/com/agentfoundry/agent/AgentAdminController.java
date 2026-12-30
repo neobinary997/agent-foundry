@@ -92,6 +92,11 @@ public class AgentAdminController {
         return ApiResponse.ok(agentAdminService.toggleEnabled(id, request.enabled()));
     }
 
+    @GetMapping("/{id}/binding-count")
+    public ApiResponse<Long> bindingCount(@PathVariable("id") Long id) {
+        return ApiResponse.ok(agentAdminService.bindingCount(id));
+    }
+
     @DeleteMapping("/{id}")
     public ApiResponse<Void> delete(@PathVariable("id") Long id) {
         agentAdminService.delete(id);

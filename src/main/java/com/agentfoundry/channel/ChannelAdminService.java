@@ -177,7 +177,7 @@ public class ChannelAdminService {
         if (duplicate != null && !duplicate.getId().equals(id)) {
             throw new BizException(ErrorCode.CONFLICT, "渠道名称已存在");
         }
-        if (request.agentId() != null && !agents.exists(request.agentId())) {
+        if (request.agentId() != null && !agents.lockForBinding(request.agentId())) {
             throw new BizException(ErrorCode.BAD_REQUEST, "绑定的 Agent 不存在");
         }
     }

@@ -2,7 +2,6 @@ package com.agentfoundry.mcp;
 
 import com.agentfoundry.common.crypto.CryptoService;
 import com.agentfoundry.common.exception.BizException;
-import com.agentfoundry.common.exception.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -19,7 +18,6 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -30,7 +28,7 @@ class McpServerAdminServiceTest {
     @Mock
     private McpServerMapper mcpServerMapper;
     @Mock
-    private McpServerUsageGuard usageGuard;
+    private McpServerBindings agentBindings;
 
     private CryptoService cryptoService;
 
@@ -44,7 +42,7 @@ class McpServerAdminServiceTest {
     @Test
     void summaryReadsOnlyCountsAndStatusWithoutParsingToolsOrHeaders() {
         var router = mock(McpToolRouter.class);
-        var service = new McpServerAdminService(mcpServerMapper, List.of(usageGuard),
+        var service = new McpServerAdminService(mcpServerMapper, agentBindings,
                 mock(McpClientManager.class), router, cryptoService, new ObjectMapper());
         var summary = new McpServerAdminService.Summary(1L, "maps", true, "OK", 24);
         when(mcpServerMapper.findSummaries("maps", "SSE", true)).thenReturn(List.of(summary));
@@ -58,7 +56,7 @@ class McpServerAdminServiceTest {
 
     @Test
     void createAndUpdatePersistTrimmedMcpQueryValues() {
-        var service = new McpServerAdminService(mcpServerMapper, List.of(usageGuard),
+        var service = new McpServerAdminService(mcpServerMapper, agentBindings,
                 mock(McpClientManager.class), mock(McpToolRouter.class), cryptoService, new ObjectMapper());
         var saved = new McpServerEntity();
         saved.setId(1L);
@@ -84,7 +82,7 @@ class McpServerAdminServiceTest {
     @Test
     void mcpHeaderEditsPreserveUntouchedValuesAndReturnOnlyKeys() {
         var mapper = new ObjectMapper();
-        var service = new McpServerAdminService(mcpServerMapper, List.of(usageGuard),
+        var service = new McpServerAdminService(mcpServerMapper, agentBindings,
                 mock(McpClientManager.class), mock(McpToolRouter.class), cryptoService, mapper);
         var saved = new McpServerEntity();
         saved.setId(1L);
@@ -118,7 +116,7 @@ class McpServerAdminServiceTest {
 
     @Test
     void unreadableMcpHeadersCannotBeSilentlyOverwrittenByPartialEdits() {
-        var service = new McpServerAdminService(mcpServerMapper, List.of(usageGuard),
+        var service = new McpServerAdminService(mcpServerMapper, agentBindings,
                 mock(McpClientManager.class), mock(McpToolRouter.class), cryptoService, new ObjectMapper());
         var saved = new McpServerEntity();
         saved.setAuthHeadersEncrypted("invalid-ciphertext");
@@ -131,15 +129,20 @@ class McpServerAdminServiceTest {
     }
 
     @Test
-    void deleteBlockedByUsageGuard() {
-        var service = new McpServerAdminService(mcpServerMapper, List.of(usageGuard),
-                mock(McpClientManager.class), mock(McpToolRouter.class), cryptoService, new ObjectMapper());
+    void deletingBoundServerDetachesAgentsAndClosesClient() {
+        var clients = mock(McpClientManager.class);
+        var service = new McpServerAdminService(mcpServerMapper, agentBindings,
+                clients, mock(McpToolRouter.class), cryptoService, new ObjectMapper());
         when(mcpServerMapper.findById(2L)).thenReturn(new McpServerEntity());
-        doThrow(new BizException(ErrorCode.CONFLICT, "被 Agent 绑定")).when(usageGuard).ensureCanDelete(2L);
-        assertThatThrownBy(() -> service.delete(2L))
-                .isInstanceOf(BizException.class)
-                .extracting(ex -> ((BizException) ex).errorCode())
-                .isEqualTo(ErrorCode.CONFLICT);
+        when(agentBindings.count(2L)).thenReturn(3L);
+        assertThat(service.bindingCount(2L)).isEqualTo(3);
+        when(mcpServerMapper.deleteById(2L)).thenReturn(1);
+        service.delete(2L);
+        verify(agentBindings).detachAll(2L);
+        verify(clients).invalidate(2L);
+        when(mcpServerMapper.deleteById(2L)).thenReturn(0);
+        assertThatThrownBy(() -> service.delete(2L)).isInstanceOf(BizException.class);
+        verify(agentBindings).detachAll(2L);
     }
 
     @Test

@@ -20,6 +20,8 @@ interface ChannelMapper {
     int updateEnabled(@Param("id") Long id, @Param("enabled") boolean enabled);
     int updateRuntime(@Param("id") Long id, @Param("runtimeStatus") String runtimeStatus,
                             @Param("lastError") String lastError);
+    int unbindAgent(@Param("agentId") long agentId);
+
     long countByAgentId(@Param("agentId") Long agentId);
     long countUnprocessed(@Param("id") Long id);
     int deleteById(@Param("id") Long id);

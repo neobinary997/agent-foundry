@@ -59,6 +59,9 @@
     <select id="findByAgentId" resultMap="ChannelResultMap">
         <include refid="SelectChannel"/> WHERE c.agent_id = #{agentId}
     </select>
+    <update id="unbindAgent">
+        UPDATE channel SET agent_id = NULL WHERE agent_id = #{agentId}
+    </update>
     <select id="countByAgentId" resultType="long">
         SELECT COUNT(*) FROM channel WHERE agent_id = #{agentId}
     </select>

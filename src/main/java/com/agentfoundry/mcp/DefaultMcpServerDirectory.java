@@ -6,6 +6,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Component
 class DefaultMcpServerDirectory implements McpServerDirectory {
@@ -17,8 +18,8 @@ class DefaultMcpServerDirectory implements McpServerDirectory {
     }
 
     @Override
-    public boolean exists(long mcpServerId) {
-        return !mapper.findSummariesByIds(List.of(mcpServerId)).isEmpty();
+    public Set<Long> lockForBinding(Collection<Long> ids) {
+        return ids.isEmpty() ? Set.of() : Set.copyOf(mapper.lockForBinding(List.copyOf(ids)));
     }
 
     @Override

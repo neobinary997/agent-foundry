@@ -6,7 +6,6 @@ import com.agentfoundry.knowledge.KnowledgeBaseDirectory;
 import com.agentfoundry.llm.LlmModelDirectory;
 import com.agentfoundry.llm.ModelSummary;
 import com.agentfoundry.mcp.McpServerDirectory;
-import com.agentfoundry.mcp.McpServerSummary;
 import org.springframework.context.ApplicationEventPublisher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,7 +22,6 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -36,7 +34,7 @@ class AgentAdminServiceTest {
     @Mock
     private AgentMapper agentMapper;
     @Mock
-    private AgentUsageGuard usageGuard;
+    private AgentBindings channelBindings;
     @Mock
     private ApplicationEventPublisher events;
     @Mock
@@ -57,7 +55,7 @@ class AgentAdminServiceTest {
                 mcpServerDirectory,
                 knowledgeBaseDirectory,
                 new ObjectMapper(),
-                List.of(usageGuard),
+                channelBindings,
                 events
         );
     }
@@ -73,11 +71,15 @@ class AgentAdminServiceTest {
     }
 
     @Test
-    void refusesDeletingBoundAgent() {
+    void deletingAgentDetachesChannelsAndRemovesItsOwnBindings() {
         when(agentMapper.findById(1L)).thenReturn(new AgentEntity());
-        doThrow(new BizException(ErrorCode.CONFLICT, "请先解除渠道与该 Agent 的绑定"))
-                .when(usageGuard).ensureCanDelete(1L);
-        assertThatThrownBy(() -> agentAdminService.delete(1L)).isInstanceOf(BizException.class);
+        when(channelBindings.count(1L)).thenReturn(2L);
+        assertThat(agentAdminService.bindingCount(1L)).isEqualTo(2);
+        when(agentMapper.deleteById(1L)).thenReturn(1);
+        agentAdminService.delete(1L);
+        verify(channelBindings).detachAll(1L);
+        verify(bindingMapper).deleteByAgentId(1L);
+        verify(agentMapper).deleteKnowledgeBindings(1L);
     }
 
     @Test
@@ -85,8 +87,8 @@ class AgentAdminServiceTest {
         var agent = new AgentEntity();
         agent.setId(1L);
         when(agentMapper.findById(1L)).thenReturn(agent);
-        when(mcpServerDirectory.findByIds(Set.of(2L))).thenReturn(Map.of(2L,
-                new McpServerSummary(2L, "erp", "SSE", "OK", true)));
+        when(agentMapper.lockForBinding(1L)).thenReturn(1L);
+        when(mcpServerDirectory.lockForBinding(Set.of(2L))).thenReturn(Set.of(2L));
         when(bindingMapper.insertBatch(any())).thenAnswer(call -> {
             List<AgentMcpBindingEntity> saved = call.getArgument(0);
             when(bindingMapper.findByAgentId(1L)).thenReturn(saved);
@@ -105,10 +107,9 @@ class AgentAdminServiceTest {
         agent.setId(1L);
         when(agentMapper.findById(1L)).thenReturn(agent);
         var bindings = List.of(new AgentMcpBindingItem(2L, null), new AgentMcpBindingItem(3L, List.of("read")));
-        var first = new McpServerSummary(2L, "erp", "SSE", "OK", true);
-        var second = new McpServerSummary(3L, "orders", "SSE", "OK", true);
-        when(mcpServerDirectory.findByIds(Set.of(2L, 3L)))
-                .thenReturn(Map.of(2L, first), Map.of(2L, first, 3L, second));
+        when(agentMapper.lockForBinding(1L)).thenReturn(1L);
+        when(mcpServerDirectory.lockForBinding(Set.of(2L, 3L)))
+                .thenReturn(Set.of(2L), Set.of(2L, 3L));
         assertThatThrownBy(() -> agentAdminService.updateMcpBindings(1L, bindings))
                 .isInstanceOf(BizException.class).hasMessageContaining("id=3");
         verify(bindingMapper, never()).deleteByAgentId(1L);
@@ -182,7 +183,7 @@ class AgentAdminServiceTest {
             assertThatThrownBy(() -> agentAdminService.update(1L, request))
                     .isInstanceOf(BizException.class).hasMessageContaining("低推理强度");
         }
-        var directory = new DefaultAgentDirectory(agentMapper, bindingMapper, new ObjectMapper());
+        var directory = new DefaultAgentDirectory(agentMapper, bindingMapper, knowledgeBaseDirectory, new ObjectMapper());
         assertThat(directory.findRuntimeSpec(1L).orElseThrow().lowReasoningEffort()).isFalse();
         agentAdminService.update(1L, request);
         assertThat(directory.findRuntimeSpec(1L).orElseThrow().lowReasoningEffort()).isTrue();

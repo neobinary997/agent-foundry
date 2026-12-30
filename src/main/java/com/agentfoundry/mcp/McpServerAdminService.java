@@ -4,7 +4,6 @@ import com.agentfoundry.common.crypto.CryptoService;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
 import com.agentfoundry.runtime.api.CancellationToken;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
@@ -26,7 +25,7 @@ public class McpServerAdminService {
     private static final String SYNC_FAILED = "FAILED";
 
     private final McpServerMapper mcpServerMapper;
-    private final List<McpServerUsageGuard> usageGuards;
+    private final McpServerBindings agentBindings;
     private final McpClientManager mcpClientManager;
     private final McpToolRouter mcpToolRouter;
     private final CryptoService cryptoService;
@@ -34,25 +33,14 @@ public class McpServerAdminService {
 
     public McpServerAdminService(
             McpServerMapper mcpServerMapper,
-            McpClientManager mcpClientManager,
-            McpToolRouter mcpToolRouter,
-            CryptoService cryptoService,
-            ObjectMapper objectMapper
-    ) {
-        this(mcpServerMapper, List.of(), mcpClientManager, mcpToolRouter, cryptoService, objectMapper);
-    }
-
-    @Autowired
-    public McpServerAdminService(
-            McpServerMapper mcpServerMapper,
-            List<McpServerUsageGuard> usageGuards,
+            McpServerBindings agentBindings,
             McpClientManager mcpClientManager,
             McpToolRouter mcpToolRouter,
             CryptoService cryptoService,
             ObjectMapper objectMapper
     ) {
         this.mcpServerMapper = mcpServerMapper;
-        this.usageGuards = usageGuards == null ? List.of() : List.copyOf(usageGuards);
+        this.agentBindings = agentBindings;
         this.mcpClientManager = mcpClientManager;
         this.mcpToolRouter = mcpToolRouter;
         this.cryptoService = cryptoService;
@@ -167,13 +155,17 @@ public class McpServerAdminService {
         return toView(requireServer(id));
     }
 
+    public long bindingCount(Long id) {
+        requireServer(id);
+        return agentBindings.count(id);
+    }
+
     @Transactional
     public void delete(Long id) {
-        requireServer(id);
-        for (McpServerUsageGuard guard : usageGuards) {
-            guard.ensureCanDelete(id);
+        if (mcpServerMapper.deleteById(id) == 0) {
+            throw new BizException(ErrorCode.NOT_FOUND, "MCP 服务不存在: id=" + id);
         }
-        mcpServerMapper.deleteById(id);
+        agentBindings.detachAll(id);
         mcpClientManager.invalidate(id);
     }
 

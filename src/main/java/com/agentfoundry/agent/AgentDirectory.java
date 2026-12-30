@@ -6,6 +6,8 @@ import java.util.Optional;
 
 public interface AgentDirectory {
 
+    boolean lockForBinding(long agentId);
+
     boolean exists(long agentId);
 
     Optional<AgentSummary> findSummary(long agentId);

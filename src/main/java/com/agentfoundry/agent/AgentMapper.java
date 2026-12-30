@@ -27,6 +27,8 @@ interface AgentMapper {
             @Param("enabled") Boolean enabled
     );
 
+    Long lockForBinding(@Param("id") long id);
+
     AgentEntity findById(@Param("id") Long id);
 
     List<AgentSummary> findSummariesByIds(@Param("ids") List<Long> ids);
@@ -46,6 +48,8 @@ interface AgentMapper {
     List<Long> findActiveBoundKnowledgeBaseIds(@Param("agentId") long agentId, @Param("baseIds") List<Long> baseIds);
 
     List<KnowledgeBinding> findKnowledgeBindings(@Param("baseIds") List<Long> baseIds);
+
+    int deleteBindingsByKnowledgeBaseId(@Param("baseId") long baseId);
 
     int deleteKnowledgeBindings(@Param("id") Long id);
 
