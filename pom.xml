@@ -12,9 +12,9 @@
     </parent>
 
     <groupId>com.agentfoundry</groupId>
-    <artifactId>backend</artifactId>
+    <artifactId>agentfoundry</artifactId>
     <version>0.1.0-SNAPSHOT</version>
-    <name>backend</name>
+    <name>agentfoundry</name>
     <description>AgentFoundry Control Plane and Runtime Backend</description>
 
     <properties>
@@ -123,6 +123,7 @@
     </dependencies>
 
     <build>
+        <finalName>backend-${project.version}</finalName>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
