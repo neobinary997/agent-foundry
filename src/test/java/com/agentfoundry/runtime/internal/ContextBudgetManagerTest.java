@@ -77,7 +77,7 @@ class ContextBudgetManagerTest {
         // Old tool output is masked while keeping toolCallId pairing
         assertThat(prepared.messages().get(2).role()).isEqualTo(LlmRole.TOOL);
         assertThat(prepared.messages().get(2).toolCallId()).isEqualTo("c1");
-        assertThat(prepared.messages().get(2).content()).contains("已折叠较早的工具输出").contains("OLD_PAYLOAD_");
+        assertThat(prepared.messages().get(2).content()).contains("已折叠较早的工具输出", "OLD_PAYLOAD_", "以本轮列表为准");
         // Latest tool step stays raw
         assertThat(prepared.messages().get(4).content()).isEqualTo(latestPayload);
     }

@@ -48,21 +48,32 @@
         )
     </sql>
 
-    <!-- Only project dialogue text. Tool steps and reasoning stay in the run detail. -->
-    <select id="findRecentTurns" resultType="com.agentfoundry.session.ChatMessageMapper$HistoryTurn">
-        SELECT sender_name, content AS question,
-               (SELECT a.content
-                FROM chat_message a JOIN agent_run r ON r.id = a.run_id AND r.session_id = a.session_id
-                WHERE a.session_id = chat_message.session_id AND a.run_id = chat_message.run_id
-                  AND a.id &gt; chat_message.id AND r.status = 'COMPLETED'
-                  AND a.role = 'ASSISTANT' AND a.tool_calls_json IS NULL
-                ORDER BY a.id DESC LIMIT 1) AS reply
-        FROM chat_message
-        WHERE session_id = #{sessionId} AND role = 'USER'
-        <if test="ownerUserId != null">
-            AND <include refid="OwnedPlaygroundMessage"/>
-        </if>
-        ORDER BY id DESC LIMIT #{limit}
+    <!-- Limit by questions before joining steps, so large tool groups cannot displace earlier turns. -->
+    <select id="findRecentTurns" resultType="com.agentfoundry.session.ChatMessageMapper$HistoryRow">
+        SELECT m.run_id, m.role, m.sender_name,
+               CASE WHEN m.tool_calls_json IS NULL THEN m.content END AS content,
+               m.tool_calls_json, m.tool_call_id, m.tool_name, COALESCE(m.is_tool_error, FALSE) AS tool_error
+        FROM (
+            SELECT id, session_id, run_id FROM chat_message
+            WHERE session_id = #{sessionId} AND role = 'USER'
+            <if test="ownerUserId != null">
+                AND <include refid="OwnedPlaygroundMessage"/>
+            </if>
+            ORDER BY id DESC LIMIT #{limit}
+        ) turns
+        JOIN chat_message m ON m.session_id = turns.session_id
+            AND (m.id = turns.id OR (m.run_id = turns.run_id AND m.id &gt; turns.id))
+        LEFT JOIN agent_run r ON r.id = m.run_id AND r.session_id = m.session_id
+        WHERE m.id = turns.id OR (r.id IS NOT NULL AND (
+            (m.role = 'ASSISTANT' AND (m.tool_calls_json IS NOT NULL OR (
+                r.status = 'COMPLETED' AND m.id = (
+                    SELECT MAX(a.id) FROM chat_message a
+                    WHERE a.session_id = m.session_id AND a.run_id = m.run_id AND a.role = 'ASSISTANT'
+                )
+            )))
+            OR (m.role = 'TOOL' AND m.tool_call_id IS NOT NULL)
+        ))
+        ORDER BY turns.id, m.id
     </select>
 
     <select id="hasCursor" resultType="boolean">

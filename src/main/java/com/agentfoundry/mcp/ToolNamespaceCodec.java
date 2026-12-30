@@ -4,11 +4,27 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.OptionalLong;
+import java.util.regex.Pattern;
 
 public final class ToolNamespaceCodec {
 
     public static final int MAX_EXPOSED_NAME_LENGTH = 64;
     private static final int HASH_SUFFIX_LENGTH = 8;
+
+    private static final Pattern EXPOSED_NAME = Pattern.compile("mcp_([1-9][0-9]{0,18})__[a-zA-Z0-9_-]+");
+
+    /** History may identify a service, but only the current registry authorizes execution. */
+    public static OptionalLong serverId(String name) {
+        if (name == null || name.length() > MAX_EXPOSED_NAME_LENGTH) return OptionalLong.empty();
+        var match = EXPOSED_NAME.matcher(name);
+        if (!match.matches()) return OptionalLong.empty();
+        try {
+            return OptionalLong.of(Long.parseLong(match.group(1)));
+        } catch (NumberFormatException overflow) {
+            return OptionalLong.empty();
+        }
+    }
 
     private ToolNamespaceCodec() {
     }

@@ -194,7 +194,7 @@ final class ContextBudgetManager {
         } else {
             String preview = safeHead(content, MASK_PREVIEW_CHARS).replace('\n', ' ').trim();
             masked = "[已折叠较早的工具输出（" + toolLabel + "，原长 " + content.length()
-                    + " 字符）；开头预览：" + preview + "...；如仍需完整内容可重新调用]";
+                    + " 字符）；开头预览：" + preview + "...；可用工具以本轮列表为准]";
         }
         return LlmMessage.toolResult(msg.toolCallId(), msg.toolName(), masked, msg.isToolError());
     }

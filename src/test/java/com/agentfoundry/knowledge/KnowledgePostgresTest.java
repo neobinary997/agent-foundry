@@ -18,6 +18,7 @@ import com.agentfoundry.llm.ProviderAdminService;
 import com.agentfoundry.llm.SaveModelRequest;
 import com.agentfoundry.mcp.McpClientManager;
 import com.agentfoundry.mcp.McpServerAdminService;
+import com.agentfoundry.mcp.McpToolDescriptor;
 import com.agentfoundry.mcp.McpToolRouter;
 import com.agentfoundry.mcp.SaveMcpServerRequest;
 import com.agentfoundry.model.EmbeddingClient;
@@ -52,6 +53,7 @@ import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -104,10 +106,22 @@ class KnowledgePostgresTest {
             assertThat(agentDirectory.findRuntimeSpec(agents.getFirst()).orElseThrow().usesKnowledgeTool()).isFalse();
             service.toggle(base, true);
             assertThat(agentDirectory.findRuntimeSpec(agents.getFirst()).orElseThrow().usesKnowledgeTool()).isTrue();
+            var router = app.getBean(McpToolRouter.class);
+            when(app.getBean(McpClientManager.class).syncTools(any(), any()))
+                    .thenReturn(List.of(new McpToolDescriptor("read", "查询", Map.of())));
+            servers.syncTools(shared);
+            String historical = "mcp_" + shared + "__read";
+            var before = agentDirectory.findRuntimeSpec(agents.getFirst()).orElseThrow();
+            var available = router.resolveTools(before.mcpBindings(), Set.of(historical), true);
+            assertThat(available.registry().resolve(historical)).isPresent();
+            assertThat(available.unavailable()).isEmpty();
             servers.delete(shared);
             service.delete(base);
             for (long id : agents) {
                 var spec = agentDirectory.findRuntimeSpec(id).orElseThrow();
+                var after = router.resolveTools(spec.mcpBindings(), Set.of(historical), true);
+                assertThat(after.registry().resolve(historical)).isEmpty();
+                assertThat(after.unavailable()).containsEntry(historical, McpToolRouter.Unavailable.SERVER_MISSING);
                 assertThat(spec.mcpBindings()).singleElement().satisfies(binding -> {
                     assertThat(binding.mcpServerId()).isEqualTo(keep);
                     assertThat(binding.allowedTools()).containsExactly("read");
@@ -168,7 +182,7 @@ class KnowledgePostgresTest {
     )
     @ComponentScan(basePackages = {"com.agentfoundry.mcp", "com.agentfoundry.channel"}, useDefaultFilters = false,
             includeFilters = @ComponentScan.Filter(type = FilterType.REGEX,
-                    pattern = ".*[.](DefaultMcpServerDirectory|McpServerAdminService|ChannelAdminService|ChannelAgentBindings)"))
+                    pattern = ".*[.](DefaultMcpServerDirectory|McpServerAdminService|McpToolRouter|ChannelAdminService|ChannelAgentBindings)"))
     @MapperScan(basePackages = {"com.agentfoundry.llm", "com.agentfoundry.agent", "com.agentfoundry.knowledge",
             "com.agentfoundry.mcp", "com.agentfoundry.channel"},
             annotationClass = org.apache.ibatis.annotations.Mapper.class)
@@ -178,7 +192,6 @@ class KnowledgePostgresTest {
         @Bean LlmClientRegistry clients() { return new LlmClientRegistry(List.of()); }
         @Bean EmbeddingClient embeddingClient() { return mock(EmbeddingClient.class); }
         @Bean McpClientManager clientsForTools() { return mock(McpClientManager.class); }
-        @Bean McpToolRouter router() { return mock(McpToolRouter.class); }
         @Bean OperationRegistry operationRegistry() { return new OperationRegistry(); }
     }
 

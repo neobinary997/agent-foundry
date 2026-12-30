@@ -44,6 +44,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
@@ -86,13 +87,55 @@ class AgentRunnerTest {
                 "http://localhost:9000/mcp", Map.of(), "", 15);
         var registry = ToolRegistry.builder().registerServerTools(server,
                 List.of(new McpToolDescriptor("get_order", "查询订单", Map.of())), null).build();
-        org.mockito.Mockito.lenient().when(mcpToolRouter.buildRegistry(any())).thenReturn(registry);
+        org.mockito.Mockito.lenient().when(mcpToolRouter.resolveTools(any(), any(), org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenAnswer(call -> new McpToolRouter.Resolution(
+                        call.<Boolean>getArgument(2) && !call.<List<?>>getArgument(0).isEmpty()
+                                ? registry : ToolRegistry.empty(), Map.of()));
     }
 
     private void bind(LlmClient client) {
         runner = new AgentRunner(agents, mock(LlmModelDirectory.class),
                 TestChatModels.factory(client, contextWindow, outputLimit),
                 new RunContextBuilder(mcpToolRouter, retrieval, new ObjectMapper()));
+    }
+
+    @Test
+    void deletedMcpIsExplainedWithoutGrantingAccessOrCopyingHistoryIntoSystemPrompt() {
+        String name = "mcp_1__get_order";
+        var question = LlmMessage.user("查订单");
+        var invocation = LlmMessage.assistant(null, null, List.of(new ToolCall("order", name, "{\"id\":1001}")));
+        var result = LlmMessage.toolResult("order", name, "运单 SF123456", false);
+        var answer = LlmMessage.assistant("已发货", null, List.of());
+        var history = List.of(question, invocation, result, answer);
+        var agent = buildContext(5, 30, List.of(), "AUTO", false).agent();
+        var input = new RunInput(100L, history, "物流进度呢", "物流进度呢", recorder, traceSink);
+        when(mcpToolRouter.resolveTools(List.of(), Set.of(name), true)).thenReturn(
+                new McpToolRouter.Resolution(ToolRegistry.empty(), Map.of(name, McpToolRouter.Unavailable.SERVER_MISSING)));
+        useClient((req, handler, token) -> {
+            assertThat(req.systemPrompt()).startsWith(agent.systemPrompt()).contains(name, "服务已删除", "不代表最新状态")
+                    .doesNotContain("1001", "SF123456");
+            assertThat(req.messages()).containsExactly(question, invocation, result, answer, LlmMessage.user("物流进度呢"));
+            assertThat(req.tools()).isEmpty();
+            return response();
+        });
+        assertThat(execute(new Turn(agent, input), null, null).status()).isEqualTo(AgentRunStatus.COMPLETED);
+        verify(mcpToolRouter, never()).execute(any(), any(), anyInt(), any());
+    }
+
+    @Test
+    void availableHistoricalToolNeedsNoNoticeAndRemainsCallable() {
+        var agent = buildContext(5, 30).agent();
+        var history = List.of(LlmMessage.user("查订单"),
+                LlmMessage.assistant(null, null, List.of(new ToolCall("order", "mcp_1__get_order", "{}"))),
+                LlmMessage.toolResult("order", "mcp_1__get_order", "已发货", false));
+        useClient((req, handler, token) -> {
+            assertThat(req.systemPrompt()).isEqualTo(agent.systemPrompt());
+            assertThat(req.messages()).startsWith(history.toArray(LlmMessage[]::new));
+            assertThat(req.tools()).extracting(ToolDefinition::name).containsExactly("mcp_1__get_order");
+            return response();
+        });
+        var input = new RunInput(100L, history, "继续", "继续", recorder, traceSink);
+        assertThat(execute(new Turn(agent, input), null, null).status()).isEqualTo(AgentRunStatus.COMPLETED);
     }
 
     @Test

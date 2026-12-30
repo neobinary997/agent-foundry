@@ -8,9 +8,10 @@ import java.util.List;
 @Mapper
 interface ChatMessageMapper {
 
-    record HistoryTurn(String senderName, String question, String reply) {}
+    record HistoryRow(Long runId, String role, String senderName, String content, String toolCallsJson,
+                      String toolCallId, String toolName, boolean toolError) {}
 
-    List<HistoryTurn> findRecentTurns(
+    List<HistoryRow> findRecentTurns(
             @Param("sessionId") Long sessionId,
             @Param("limit") int limit,
             @Param("ownerUserId") Long ownerUserId

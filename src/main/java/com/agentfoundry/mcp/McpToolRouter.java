@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -41,31 +42,57 @@ public class McpToolRouter {
         this.argumentValidator = new ToolArgumentValidator(objectMapper);
     }
 
-    public ToolRegistry buildRegistry(List<McpBindingSpec> bindings) {
-        if (bindings == null || bindings.isEmpty()) {
-            return ToolRegistry.empty();
-        }
-        List<Long> serverIds = bindings.stream()
-                .map(McpBindingSpec::mcpServerId)
-                .distinct()
-                .toList();
-        Map<Long, McpServerEntity> serverMap = mcpServerMapper.findByIds(serverIds).stream()
-                .collect(Collectors.toMap(McpServerEntity::getId, Function.identity()));
+    public enum Unavailable {
+        SERVER_MISSING, DISABLED, UNBOUND, NOT_ALLOWED, NOT_LISTED, NAME_CONFLICT, MODEL_UNSUPPORTED
+    }
 
-        ToolRegistry.Builder builder = ToolRegistry.builder();
-        for (McpBindingSpec binding : bindings) {
-            McpServerEntity server = serverMap.get(binding.mcpServerId());
-            if (server == null || !Boolean.TRUE.equals(server.getEnabled())) {
-                continue;
-            }
-            List<McpToolDescriptor> cachedTools = parseCachedTools(server.getCachedToolsJson());
-            if (cachedTools.isEmpty()) {
-                continue;
-            }
-            McpServerConfig config = toConfig(server);
-            builder.registerServerTools(config, cachedTools, binding.allowedTools());
+    public record Resolution(ToolRegistry registry, Map<String, Unavailable> unavailable) {}
+
+    public Resolution resolveTools(List<McpBindingSpec> bindings, Set<String> historicalNames, boolean supportTools) {
+        var history = new LinkedHashMap<String, Long>();
+        for (String name : historicalNames) {
+            ToolNamespaceCodec.serverId(name).ifPresent(id -> history.put(name, id));
         }
-        return builder.build();
+        var bound = bindings.stream().map(McpBindingSpec::mcpServerId).distinct().toList();
+        var serverMap = bound.isEmpty() || !supportTools ? Map.<Long, McpServerEntity>of()
+                : mcpServerMapper.findByIds(bound).stream()
+                        .collect(Collectors.toMap(McpServerEntity::getId, Function.identity()));
+
+        var builder = ToolRegistry.builder();
+        for (var binding : bindings) {
+            var server = serverMap.get(binding.mcpServerId());
+            if (server == null || !Boolean.TRUE.equals(server.getEnabled())) continue;
+            var cachedTools = parseCachedTools(server.getCachedToolsJson());
+            if (cachedTools.isEmpty()) continue;
+            builder.registerServerTools(toConfig(server), cachedTools, binding.allowedTools());
+        }
+        var registry = builder.build();
+        history.keySet().removeIf(name -> registry.resolve(name).isPresent());
+        if (history.isEmpty()) return new Resolution(registry, Map.of());
+
+        // Historical references never load credentials or register tools from an unbound server.
+        var unbound = new LinkedHashSet<>(history.values());
+        unbound.removeAll(bound);
+        var existing = unbound.isEmpty() ? Set.<Long>of()
+                : mcpServerMapper.findSummariesByIds(List.copyOf(unbound)).stream()
+                        .map(McpServerSummary::id).collect(Collectors.toSet());
+        var reasons = new LinkedHashMap<String, Unavailable>();
+        history.forEach((name, id) -> {
+            if (unbound.contains(id)) {
+                reasons.put(name, existing.contains(id) ? Unavailable.UNBOUND : Unavailable.SERVER_MISSING);
+            } else if (!supportTools) {
+                reasons.put(name, Unavailable.MODEL_UNSUPPORTED);
+            } else {
+                var server = serverMap.get(id);
+                if (server == null) reasons.put(name, Unavailable.SERVER_MISSING);
+                else if (!Boolean.TRUE.equals(server.getEnabled())) reasons.put(name, Unavailable.DISABLED);
+                else if (builder.conflicting(name)) reasons.put(name, Unavailable.NAME_CONFLICT);
+                else if (builder.denied(name)) reasons.put(name, Unavailable.NOT_ALLOWED);
+                else reasons.put(name, Unavailable.NOT_LISTED);
+            }
+        });
+
+        return new Resolution(registry, Map.copyOf(reasons));
     }
 
     public ToolExecutionResult execute(

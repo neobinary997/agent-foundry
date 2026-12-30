@@ -21,6 +21,10 @@
 
 管理端回显和运行时必须使用同一解析规则，避免编辑后扩大权限。模型使用[带服务标识的名称](../../src/main/java/com/agentfoundry/mcp/ToolNamespaceCodec.java)，调用由[本轮注册表](../../src/main/java/com/agentfoundry/mcp/ToolRegistry.java)反查。发往模型的参数 Schema 会经 [ToolSchemaCompactor](../../src/main/java/com/agentfoundry/mcp/ToolSchemaCompactor.java) 剥离 `$schema` 等元字段及冗长校验正则以降低每步固定 Token 开销，本地前置校验仍使用完整原始 `inputSchema`。若多个工具编码后仍然同名，全部排除。展示名不能用于路由。[内置知识库检索](knowledge-base.md#内置检索工具)独立授权，不受 MCP 白名单控制。
 
+[每轮装配](../../src/main/java/com/agentfoundry/assembly/RunContextBuilder.java)将历史 MCP 工具名与本轮注册表对照。已删除、停用、解绑、白名单不允许、同步列表缺失、名称冲突或模型不支持时，系统提示词按工具说明当前不可用的原因，提醒模型历史结果可能过期，影响当前任务时再向用户解释。判断基于本地配置及同步缓存，不额外探测远端。
+
+[回放历史](agent-runtime.md#会话与上下文)不授予调用权限。删除、解绑或收紧工具白名单后，原会话仍能在历史窗口和上下文预算内使用已保存的参数与结果。仅当前绑定且获准的工具可以执行。已移除的服务只按 ID 批量查询是否存在，不加载其凭据。
+
 ## 失败与截断
 
 断连时远端可能已执行操作。淘汰失效连接，禁止自动重发同一次调用。超时、参数错误和远端失败通过 `ToolExecutionResult` 的 `isError` 回填。模型仍可能发起新调用，写入工具需自行保证幂等。

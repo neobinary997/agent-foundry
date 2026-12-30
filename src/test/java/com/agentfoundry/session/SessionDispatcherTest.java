@@ -14,6 +14,7 @@ import com.agentfoundry.llm.ChatModelFactory;
 import com.agentfoundry.llm.LlmModelDirectory;
 import com.agentfoundry.mcp.McpBindingSpec;
 import com.agentfoundry.mcp.McpToolRouter;
+import com.agentfoundry.mcp.ToolRegistry;
 import com.agentfoundry.runtime.api.AgentEvent;
 import com.agentfoundry.runtime.api.AgentEventListener;
 import com.agentfoundry.runtime.api.AgentRunResult;
@@ -35,6 +36,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -42,6 +44,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -103,9 +106,11 @@ class SessionDispatcherTest {
             return 1;
         });
         var json = new ObjectMapper();
+        when(tools.resolveTools(any(), any(), anyBoolean()))
+                .thenReturn(new McpToolRouter.Resolution(ToolRegistry.empty(), Map.of()));
         runner = spy(new AgentRunner(agents, models, factory,
                 new RunContextBuilder(tools, retrieval, json)));
-        dispatcher = new DefaultSessionDispatcher(queue, new SessionContextLoader(messages),
+        dispatcher = new DefaultSessionDispatcher(queue, new SessionContextLoader(messages, json),
                 runner, json, sessions, messages, runs, new RunRegistration(sessions, runs));
     }
 
@@ -263,7 +268,7 @@ class SessionDispatcherTest {
 
     @Test
     void unexpectedSetupFailureFinishesRunAndClosesStreamWithoutExposingDetails() throws Exception {
-        when(tools.buildRegistry(any())).thenThrow(new IllegalStateException("internal detail"));
+        when(tools.resolveTools(any(), any(), eq(true))).thenThrow(new IllegalStateException("internal detail"));
         List<AgentEvent> events = new ArrayList<>();
         var handle = dispatcher.dispatch(message(session.getSessionKey()), events::add, null);
         var outcome = handle.completion().toCompletableFuture().get(3, TimeUnit.SECONDS);
@@ -321,7 +326,7 @@ class SessionDispatcherTest {
             stored.put(created.getSessionKey(), created);
             return 1;
         });
-        var histories = new HashMap<Long, List<ChatMessageMapper.HistoryTurn>>();
+        var histories = new HashMap<Long, List<ChatMessageMapper.HistoryRow>>();
         when(messages.findRecentTurns(anyLong(), eq(20), eq(null))).thenAnswer(call ->
                 histories.getOrDefault(call.getArgument(0), List.of()));
         var contexts = new ArrayList<RunInput>();
@@ -333,7 +338,8 @@ class SessionDispatcherTest {
         });
 
         var first = dispatchGroup(1L, "甲", "查询");
-        histories.put(first.sessionId(), List.of(new ChatMessageMapper.HistoryTurn("甲", "查询", "已发货")));
+        histories.put(first.sessionId(), List.of(new ChatMessageMapper.HistoryRow(5L, "USER", "甲", "查询", null, null, null, false),
+                new ChatMessageMapper.HistoryRow(5L, "ASSISTANT", null, "已发货", null, null, null, false)));
         var second = dispatchGroup(2L, "甲", "B 的消息");
         var back = dispatchGroup(1L, "乙", "继续");
 

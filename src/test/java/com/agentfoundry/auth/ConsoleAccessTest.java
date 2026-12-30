@@ -355,7 +355,7 @@ class ConsoleAccessTest {
 
     @Test
     @Transactional
-    void historyReplaysOnlyQuestionsAndCompletedAnswersWhileRunDetailsKeepToolSteps() {
+    void historyReplaysMcpPairsAndCompletedAnswersWhileRunDetailsKeepAllSteps() {
         var jdbc = new JdbcTemplate(transactions.getDataSource());
         jdbc.update("""
                 INSERT INTO chat_session(id, session_key, source_type, owner_user_id, agent_id)
@@ -366,7 +366,7 @@ class ConsoleAccessTest {
                 (851, 850, 85, 85, 'COMPLETED'), (852, 850, 85, 85, 'FAILED'),
                 (853, 850, 85, 85, 'MAX_STEPS_EXCEEDED'), (854, 850, 85, 86, 'COMPLETED')
                 """);
-        var call = new ToolCall("call-1", "mcp_1__order", "{}");
+        var call = new ToolCall("call-1", "mcp_1__order", "{\"orderId\":1001}");
         jdbc.update("""
                 INSERT INTO chat_message(id, session_id, run_id, role, content, reasoning_content,
                                          tool_calls_json, tool_call_id, tool_name) VALUES
@@ -382,9 +382,20 @@ class ConsoleAccessTest {
                 (869, 850, 854, 'ASSISTANT', '其他用户的回复', NULL, NULL, NULL, NULL)
                 """, json.writeValueAsString(List.of(call)));
 
+        var failedCall = new ToolCall("call-2", "mcp_1__ship", "{}");
+        jdbc.update("""
+                INSERT INTO chat_message(id, session_id, run_id, role, content, tool_calls_json, tool_call_id, tool_name)
+                VALUES (870, 850, 852, 'ASSISTANT', '查询中', ?, NULL, NULL),
+                       (871, 850, 852, 'TOOL', '物流已更新', NULL, 'call-2', 'mcp_1__ship')
+                """, json.writeValueAsString(List.of(failedCall)));
+
         assertThat(sessionContextLoader.loadHistory(850L, 3, ChatType.PLAYGROUND, 85L)).containsExactly(
-                LlmMessage.user("查订单"), LlmMessage.assistant("订单已发货", null, List.of()),
-                LlmMessage.user("查物流"), LlmMessage.user("继续"));
+                LlmMessage.user("查订单"), LlmMessage.assistant(null, null, List.of(call)),
+                LlmMessage.toolResult(call.id(), call.name(), "订单原始数据", false),
+                LlmMessage.assistant("订单已发货", null, List.of()),
+                LlmMessage.user("查物流"), LlmMessage.assistant(null, null, List.of(failedCall)),
+                LlmMessage.toolResult(failedCall.id(), failedCall.name(), "物流已更新", false),
+                LlmMessage.user("继续"));
         assertThat(sessionContextLoader.loadHistory(850L, 1, ChatType.PLAYGROUND, 85L))
                 .containsExactly(LlmMessage.user("继续"));
         assertThat(sessionContextLoader.loadHistory(850L, 3, ChatType.PLAYGROUND, 86L)).isEmpty();

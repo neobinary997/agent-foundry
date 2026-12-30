@@ -75,6 +75,7 @@ public final class ToolRegistry {
 
     public static final class Builder {
         private final Map<String, RegisteredTool> entries = new LinkedHashMap<>();
+        private final Set<String> denied = new HashSet<>();
         private final Set<String> conflicts = new HashSet<>();
 
         public Builder registerServerTools(
@@ -89,10 +90,11 @@ public final class ToolRegistry {
                 if (tool == null || tool.name() == null || tool.name().isBlank()) {
                     continue;
                 }
+                String exposedName = ToolNamespaceCodec.encode(server.id(), tool.name());
                 if (allowedToolNames != null && !allowedToolNames.contains(tool.name())) {
+                    denied.add(exposedName);
                     continue;
                 }
-                String exposedName = ToolNamespaceCodec.encode(server.id(), tool.name());
                 if (conflicts.contains(exposedName)) continue;
                 // Distinct remote names can collapse to the same model-safe identifier.
                 if (entries.containsKey(exposedName)) {
@@ -118,6 +120,14 @@ public final class ToolRegistry {
                 ));
             }
             return this;
+        }
+
+        boolean denied(String exposedName) {
+            return denied.contains(exposedName);
+        }
+
+        boolean conflicting(String exposedName) {
+            return conflicts.contains(exposedName);
         }
 
         public ToolRegistry build() {
