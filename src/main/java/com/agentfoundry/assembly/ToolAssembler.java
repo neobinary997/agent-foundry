@@ -30,10 +30,6 @@ final class ToolAssembler {
         return List.copyOf(tools);
     }
 
-    static boolean replayable(String name) {
-        return !KnowledgeSearchTool.NAME.equals(name);
-    }
-
     private final class RemoteTool implements Tool {
         private final ToolRegistry registry;
         private final ToolRegistry.RegisteredTool target;

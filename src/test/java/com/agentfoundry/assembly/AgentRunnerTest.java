@@ -744,7 +744,7 @@ class AgentRunnerTest {
         var parsed = trace.getValue();
         assertThat(parsed.calls()).extracting(KnowledgeTrace.Call::status).containsExactly("HIT", "HIT");
         assertThat(parsed.hits()).extracting(KnowledgeTrace.Source::id).containsExactly(1, 2);
-        assertThat(rows).filteredOn(r -> r.role() == LlmRole.TOOL && !RunContextBuilder.replayable(r.toolName()))
+        assertThat(rows).filteredOn(r -> r.role() == LlmRole.TOOL && KnowledgeSearchTool.NAME.equals(r.toolName()))
                 .hasSize(2)
                 .allSatisfy(r -> assertThat(r.content()).doesNotContain("内部资料", "补充资料"));
     }

@@ -105,7 +105,7 @@ class SessionDispatcherTest {
         var json = new ObjectMapper();
         runner = spy(new AgentRunner(agents, models, factory,
                 new RunContextBuilder(tools, retrieval, json)));
-        dispatcher = new DefaultSessionDispatcher(queue, new SessionContextLoader(messages, json),
+        dispatcher = new DefaultSessionDispatcher(queue, new SessionContextLoader(messages),
                 runner, json, sessions, messages, runs, new RunRegistration(sessions, runs));
     }
 
@@ -283,7 +283,7 @@ class SessionDispatcherTest {
 
     @Test
     void stillNotifiesClientIfHistoryAndFailurePersistenceAreUnavailable() throws Exception {
-        when(messages.findRecentBySessionId(4L, 20, 7L)).thenThrow(new IllegalStateException("offline"));
+        when(messages.findRecentTurns(4L, 20, 7L)).thenThrow(new IllegalStateException("offline"));
         when(runs.updateFinished(eq(5L), eq("FAILED"), eq(0), eq(0), eq(0), eq(0), any(), any(), anyLong()))
                 .thenThrow(new IllegalStateException("offline"));
         List<AgentEvent> events = new ArrayList<>();
@@ -310,7 +310,7 @@ class SessionDispatcherTest {
     }
 
     @Test
-    void groupRebindingKeepsToolResultsAndMessagesWithTheOriginalAgent() throws Exception {
+    void groupRebindingRestoresOnlyTheOriginalAgentsDialogue() throws Exception {
         AgentRuntimeSpec other = spec(2L, "sys", List.of(), "AUTO", 5);
         when(agents.findRuntimeSpec(2L)).thenReturn(java.util.Optional.of(other));
         var stored = new HashMap<String, ChatSessionEntity>();
@@ -321,14 +321,9 @@ class SessionDispatcherTest {
             stored.put(created.getSessionKey(), created);
             return 1;
         });
-        var histories = new HashMap<Long, List<ChatMessageEntity>>();
-        when(messages.findRecentBySessionId(anyLong(), eq(20), eq(null))).thenAnswer(call ->
+        var histories = new HashMap<Long, List<ChatMessageMapper.HistoryTurn>>();
+        when(messages.findRecentTurns(anyLong(), eq(20), eq(null))).thenAnswer(call ->
                 histories.getOrDefault(call.getArgument(0), List.of()));
-        when(messages.insert(any())).thenAnswer(call -> {
-            ChatMessageEntity user = call.getArgument(0);
-            histories.computeIfAbsent(user.getSessionId(), ignored -> new ArrayList<>()).add(user);
-            return 1;
-        });
         var contexts = new ArrayList<RunInput>();
         stubExecution();
         when(executor.execute(any(), any(), any())).thenAnswer(call -> {
@@ -338,14 +333,7 @@ class SessionDispatcherTest {
         });
 
         var first = dispatchGroup(1L, "甲", "查询");
-        var assistant = new ChatMessageEntity();
-        assistant.setRole("ASSISTANT");
-        assistant.setToolCallsJson(new ObjectMapper().writeValueAsString(List.of(new ToolCall("call1", "lookup", "{}"))));
-        var tool = new ChatMessageEntity();
-        tool.setRole("TOOL");
-        tool.setToolCallId("call1");
-        tool.setContent("仅 A 可见");
-        histories.get(first.sessionId()).addAll(List.of(assistant, tool));
+        histories.put(first.sessionId(), List.of(new ChatMessageMapper.HistoryTurn("甲", "查询", "已发货")));
         var second = dispatchGroup(2L, "甲", "B 的消息");
         var back = dispatchGroup(1L, "乙", "继续");
 
@@ -357,7 +345,7 @@ class SessionDispatcherTest {
         assertThat(contexts.getFirst().currentUserPrompt()).isEqualTo("[甲]: 查询");
         assertThat(contexts.get(1).historyMessages()).isEmpty();
         assertThat(contexts.get(2).historyMessages()).extracting(LlmMessage::content)
-                .containsExactly("[甲]: 查询", null, "仅 A 可见");
+                .containsExactly("[甲]: 查询", "已发货");
     }
 
     private DispatchHandle dispatchGroup(long agentId, String sender, String content) throws Exception {

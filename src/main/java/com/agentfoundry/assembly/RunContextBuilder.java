@@ -36,11 +36,6 @@ public final class RunContextBuilder {
                 tools.assemble(registry, prompt.search(), input.trace()), options, input.recorder());
     }
 
-    /** Applied to stored calls even if the tool is no longer enabled on the current run. */
-    public static boolean replayable(String toolName) {
-        return ToolAssembler.replayable(toolName);
-    }
-
     static final class RetrievalFailure extends RuntimeException {
         RetrievalFailure(Throwable cause) { super(cause); }
     }

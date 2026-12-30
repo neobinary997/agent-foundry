@@ -10,6 +10,7 @@
 
 | 日期 | 变更主题 | 已确立的新事实与查阅入口 |
 | --- | --- | --- |
+| 2026-12-30 | 跨轮对话上下文（T23，`main`） | [历史窗口](../design/agent-runtime.md#会话与上下文)只回放提问与成功完成的最终正文。[回归测试](../../src/test/java/com/agentfoundry/auth/ConsoleAccessTest.java)对照模型历史与运行详情。 |
 | 2026-12-30 | 配置删除自动解绑（T22，`main`） | [删除规则](../business-rules.md#配置与删除保护)覆盖 MCP、知识库和 Agent。通过[临时数据库测试](../../src/test/java/com/agentfoundry/knowledge/KnowledgePostgresTest.java)核对共享绑定、工具权限和渠道保留。 |
 | 2026-12-30 | 执行内核与平台装配解耦（T21，`refactor/runtime-sdk-assembly`） | [包级 SDK](../decisions/0004-runtime-sdk.md)通过构造器注入模型，知识和 MCP 在[装配层](../design/agent-runtime.md#装配与执行)转换为消息和工具。会话继续负责排队与持久化。用户已完成本地手动验收，复核补充了检索摘要写入与凭据脱敏的异常路径测试。 |
 | 2026-12-29 | 模型首正文与飞书发送延迟 | [模型协议适配](../design/agent-runtime.md#模型协议适配)支持按 Agent 调低推理强度，[飞书占位卡](../design/channel-feishu.md#占位卡与更新)单槽预建并复核连接。[实测](latency-results.md)覆盖基线、中间版、最终版与关闭选项后的同进程对照 |
@@ -17,5 +18,3 @@
 | 2026-12-29 | 性能与体验评审（基线 `0df7e09`） | [评审与实测](../design/performance-review.md)复现了总览慢请求阻塞和 Playground 回载期间无法追问，验证了上下文预算、运行深分页、历史增量和向量精确检索的隔离原型 |
 | 2026-12-28 | CI 第一档升级：补齐测试盲区、并行拆分与测试汇总 | [frontend/package.json](../../frontend/package.json) 与 [Makefile](../../Makefile) 接入前端 `npm test`；新增 [check-pgvector.sh](../../scripts/check-pgvector.sh) 以临时容器运行真实 `KnowledgePostgresTest` 并防静默跳过；新增 [ci-test-summary.mjs](../../scripts/ci-test-summary.mjs) 向 GitHub Step Summary 输出 JUnit 汇总；[ci.yml](../../.github/workflows/ci.yml) 拆分为 `frontend` / `backend` / `pgvector-integration` / `docker-smoke` / `publish` 并行与最小权限流水线 |
 | 2026-12-28 | 上下文工程优化与长工具链可靠性修复 | 末步收尾改为保留 `system`/`tools` 前缀 + `tool_choice=none` + 末尾近因提醒（支持 400/422 降级）；新增 [ToolSchemaCompactor](../../src/main/java/com/agentfoundry/mcp/ToolSchemaCompactor.java) 精简发往模型的 MCP Schema（本地校验保留完整 Schema）；历史窗口改为按最近 `N` 轮 `USER` 完整轮次加载修复多步后失忆；[ToolLoopGuard](../../src/main/java/com/agentfoundry/runtime/internal/ToolLoopGuard.java) 区分有进展的异步轮询；网关与 Playground 补齐 Prompt Cache 命中遥测及 Anthropic `cache_control` 断点 |
-| 2026-12-27 | Agent Loop 端到端验收与 Playground 遥测保留修复 | 完成 `E2E-01` ~ `E2E-12`（含真实飞书卡片送达与脱敏），修复 [PlaygroundPage](../../frontend/src/pages/PlaygroundPage.tsx) 流结束后回载消息丢失步骤遥测问题，在 [playground-messages.ts](../../frontend/src/utils/playground-messages.ts) 新增 `attachRunTelemetry` 并在切换/清空会话时重置 |
-| 2026-12-27 | 只读 MCP 工具并发执行与工具协调器抽取 | MCP 同步捕获 `annotations.readOnlyHint`（默认保守视为非只读），抽取 [ToolExecutionCoordinator](../../src/main/java/com/agentfoundry/runtime/internal/ToolExecutionCoordinator.java) 对同步连续只读 MCP 工具启用虚拟线程并发并按原序归集；详见[步数与超时](../design/agent-runtime.md#步数与超时) |

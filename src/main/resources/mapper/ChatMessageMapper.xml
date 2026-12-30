@@ -48,35 +48,21 @@
         )
     </sql>
 
-    <select id="findRecentBySessionId" resultMap="ChatMessageResultMap">
-        SELECT
-            <include refid="BaseColumns"/>
-        FROM (
-            SELECT
-                <include refid="BaseColumns"/>
-            FROM chat_message
-            WHERE session_id = #{sessionId}
-              AND id &gt;= (
-                  SELECT MIN(id)
-                  FROM (
-                      SELECT id
-                      FROM chat_message
-                      WHERE session_id = #{sessionId}
-                        AND role = 'USER'
-                      <if test="ownerUserId != null">
-                        AND <include refid="OwnedPlaygroundMessage"/>
-                      </if>
-                      ORDER BY id DESC
-                      LIMIT #{limit}
-                  ) recent_users
-              )
-            <if test="ownerUserId != null">
-                AND <include refid="OwnedPlaygroundMessage"/>
-            </if>
-            ORDER BY id DESC
-            LIMIT 500
-        ) recent
-        ORDER BY id ASC
+    <!-- Only project dialogue text. Tool steps and reasoning stay in the run detail. -->
+    <select id="findRecentTurns" resultType="com.agentfoundry.session.ChatMessageMapper$HistoryTurn">
+        SELECT sender_name, content AS question,
+               (SELECT a.content
+                FROM chat_message a JOIN agent_run r ON r.id = a.run_id AND r.session_id = a.session_id
+                WHERE a.session_id = chat_message.session_id AND a.run_id = chat_message.run_id
+                  AND a.id &gt; chat_message.id AND r.status = 'COMPLETED'
+                  AND a.role = 'ASSISTANT' AND a.tool_calls_json IS NULL
+                ORDER BY a.id DESC LIMIT 1) AS reply
+        FROM chat_message
+        WHERE session_id = #{sessionId} AND role = 'USER'
+        <if test="ownerUserId != null">
+            AND <include refid="OwnedPlaygroundMessage"/>
+        </if>
+        ORDER BY id DESC LIMIT #{limit}
     </select>
 
     <select id="hasCursor" resultType="boolean">

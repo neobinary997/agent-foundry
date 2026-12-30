@@ -17,6 +17,8 @@ import com.agentfoundry.llm.ChatModelFactory;
 import com.agentfoundry.llm.LlmModelDirectory;
 import com.agentfoundry.playground.PlaygroundController;
 import com.agentfoundry.playground.PlaygroundService;
+import com.agentfoundry.runtime.api.LlmMessage;
+import com.agentfoundry.runtime.api.ToolCall;
 import com.agentfoundry.session.AgentRunAdminService;
 import com.agentfoundry.session.ChannelExistenceLookup;
 import com.agentfoundry.session.ChatType;
@@ -349,6 +351,79 @@ class ConsoleAccessTest {
         mvc.perform(get("/api/admin/runs/19").session(mine)).andExpect(jsonPath("$.data.messages").isEmpty());
         mvc.perform(get("/api/admin/runs/19").session(other)).andExpect(status().isNotFound());
         assertThat(runAdminService.getDetail(19L, 7L).run().sourceType()).isEqualTo("PLAYGROUND");
+    }
+
+    @Test
+    @Transactional
+    void historyReplaysOnlyQuestionsAndCompletedAnswersWhileRunDetailsKeepToolSteps() {
+        var jdbc = new JdbcTemplate(transactions.getDataSource());
+        jdbc.update("""
+                INSERT INTO chat_session(id, session_key, source_type, owner_user_id, agent_id)
+                VALUES (850, 'PLAYGROUND:85:replay', 'PLAYGROUND', 85, 85)
+                """);
+        jdbc.update("""
+                INSERT INTO agent_run(id, session_id, agent_id, owner_user_id, status) VALUES
+                (851, 850, 85, 85, 'COMPLETED'), (852, 850, 85, 85, 'FAILED'),
+                (853, 850, 85, 85, 'MAX_STEPS_EXCEEDED'), (854, 850, 85, 86, 'COMPLETED')
+                """);
+        var call = new ToolCall("call-1", "mcp_1__order", "{}");
+        jdbc.update("""
+                INSERT INTO chat_message(id, session_id, run_id, role, content, reasoning_content,
+                                         tool_calls_json, tool_call_id, tool_name) VALUES
+                (860, 850, 851, 'USER', '查订单', NULL, NULL, NULL, NULL),
+                (861, 850, 851, 'ASSISTANT', '正在查询', '中间推理', ?, NULL, NULL),
+                (862, 850, 851, 'TOOL', '订单原始数据', NULL, NULL, 'call-1', 'mcp_1__order'),
+                (863, 850, 851, 'ASSISTANT', '订单已发货', '最终推理', NULL, NULL, NULL),
+                (864, 850, 852, 'USER', '查物流', NULL, NULL, NULL, NULL),
+                (865, 850, 852, 'ASSISTANT', '未完成的回复', NULL, NULL, NULL, NULL),
+                (866, 850, 853, 'USER', '继续', NULL, NULL, NULL, NULL),
+                (867, 850, 853, 'ASSISTANT', '达到步数上限', NULL, NULL, NULL, NULL),
+                (868, 850, 854, 'USER', '其他用户的问题', NULL, NULL, NULL, NULL),
+                (869, 850, 854, 'ASSISTANT', '其他用户的回复', NULL, NULL, NULL, NULL)
+                """, json.writeValueAsString(List.of(call)));
+
+        assertThat(sessionContextLoader.loadHistory(850L, 3, ChatType.PLAYGROUND, 85L)).containsExactly(
+                LlmMessage.user("查订单"), LlmMessage.assistant("订单已发货", null, List.of()),
+                LlmMessage.user("查物流"), LlmMessage.user("继续"));
+        assertThat(sessionContextLoader.loadHistory(850L, 1, ChatType.PLAYGROUND, 85L))
+                .containsExactly(LlmMessage.user("继续"));
+        assertThat(sessionContextLoader.loadHistory(850L, 3, ChatType.PLAYGROUND, 86L)).isEmpty();
+
+        var steps = runAdminService.getDetail(851L, 85L).messages();
+        assertThat(steps).extracting(message -> message.content())
+                .containsExactly("查订单", "正在查询", "订单原始数据", "订单已发货");
+        assertThat(steps.get(1).toolCalls()).containsExactly(call);
+        assertThat(steps.get(2).toolCallId()).isEqualTo(call.id());
+        assertThat(steps.getLast().reasoningContent()).isEqualTo("最终推理");
+    }
+
+    @Test
+    @Transactional
+    void channelHistoryCountsUserTurnsEvenWhenToolsProduceManyRows() {
+        var jdbc = new JdbcTemplate(transactions.getDataSource());
+        jdbc.update("""
+                INSERT INTO agent_run(id, session_id, agent_id, channel_id, status) VALUES
+                (871, 4, 3, 6, 'COMPLETED'), (872, 4, 3, 6, 'COMPLETED')
+                """);
+        jdbc.update("""
+                INSERT INTO chat_message(id, session_id, run_id, role, content, tool_calls_json) VALUES
+                (880, 4, 871, 'USER', '上轮提问', NULL),
+                (881, 4, 871, 'ASSISTANT', '上轮回答', NULL),
+                (882, 4, 872, 'USER', '本轮提问', NULL),
+                (883, 4, 872, 'ASSISTANT', '检索中', '[{"name":"knowledge_search"}]')
+                """);
+        jdbc.update("""
+                INSERT INTO chat_message(id, session_id, run_id, role, content)
+                SELECT 884 + seq.n, 4, 872, 'TOOL', '工具结果' FROM SYSTEM_RANGE(1, 501) AS seq(n)
+                """);
+        jdbc.update("""
+                INSERT INTO chat_message(id, session_id, run_id, role, content)
+                VALUES (1386, 4, 872, 'ASSISTANT', '本轮回答')
+                """);
+        assertThat(sessionContextLoader.loadHistory(4L, 1, ChatType.DM, null)).containsExactly(
+                LlmMessage.user("本轮提问"), LlmMessage.assistant("本轮回答", null, List.of()));
+        assertThat(sessionContextLoader.loadHistory(4L, 2, ChatType.DM, null))
+                .extracting(LlmMessage::content).containsExactly("上轮提问", "上轮回答", "本轮提问", "本轮回答");
     }
 
     @Test

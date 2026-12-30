@@ -8,7 +8,9 @@ import java.util.List;
 @Mapper
 interface ChatMessageMapper {
 
-    List<ChatMessageEntity> findRecentBySessionId(
+    record HistoryTurn(String senderName, String question, String reply) {}
+
+    List<HistoryTurn> findRecentTurns(
             @Param("sessionId") Long sessionId,
             @Param("limit") int limit,
             @Param("ownerUserId") Long ownerUserId

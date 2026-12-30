@@ -4,7 +4,9 @@
 
 [同一会话](../business-rules.md#消息触发与会话隔离)通过 [MessageDispatcher](../../src/main/java/com/agentfoundry/session/MessageDispatcher.java) 入队并由 `session` 内部生成与校验会话键，按入队顺序串行执行，不同会话可以并发。[执行队列](../../src/main/java/com/agentfoundry/common/concurrent/InMemoryKeyedSerialExecutor.java)（由 [SessionConfiguration](../../src/main/java/com/agentfoundry/session/SessionConfiguration.java) 独立装配）满时直接失败。上轮结束后、本轮用户消息写入前加载历史，避免遗漏上轮回答或重复本轮输入。
 
-[历史窗口](../../src/main/java/com/agentfoundry/session/SessionContextLoader.java)按最近 `N` 轮用户消息加载历史（附安全行数上限），避免多步工具调用后按原始行数截断导致下一轮丢失整段上下文；从首条用户消息开始回放，排除[内置检索调用及其结果](knowledge-base.md#历史与运行记录)。同一步的 MCP 结果齐全时保留整组，缺失时只保留非空的助手正文。跳过孤立的工具结果。
+[历史窗口](../../src/main/java/com/agentfoundry/session/SessionContextLoader.java)按最近 `N` 条用户提问取轮次，按时间顺序回放提问和同一 Run 成功完成时的最终回复正文。失败、取消、超时或达到步数上限时只保留已写入的提问。群聊仍附发言人前缀。
+
+工具调用、工具结果、中间正文和推理内容仅供当轮执行使用。[跨轮查询](../../src/main/resources/mapper/ChatMessageMapper.xml)不加载这些内容。运行详情和 Playground 历史仍按原规则展示已保存的步骤，[知识检索](knowledge-base.md#历史与运行记录)只保存允许记录的摘要。
 
 单次 Run 内通过[上下文预算管理](../../src/main/java/com/agentfoundry/runtime/internal/ContextBudgetManager.java)按模型 `contextWindow`（未配置时默认 `65536`）控制发往模型的请求视图（不改写落库历史）：在预算软阈值内保持前缀不变以利于缓存命中；超阈值后依次折叠较早步骤的工具输出、按完整轮次淘汰最早历史、必要时对超长当步输出做紧急收缩，并结合上一步真实 `promptTokens` 校准估算。每步完成发出 `StepFinished` 事件记录耗时、Token、Prompt Cache 命中数与压缩状态。
 
