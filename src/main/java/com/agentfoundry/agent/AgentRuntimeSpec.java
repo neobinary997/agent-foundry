@@ -1,6 +1,7 @@
 package com.agentfoundry.agent;
 
 import com.agentfoundry.mcp.McpBindingSpec;
+import com.agentfoundry.skill.SkillDirectory;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -24,12 +25,18 @@ public record AgentRuntimeSpec(
         double knowledgeMinScore,
         int knowledgeMaxChars,
         List<McpBindingSpec> mcpBindings,
-        boolean lowReasoningEffort
+        boolean lowReasoningEffort,
+        List<SkillDirectory.Summary> skills
 ) {
     public AgentRuntimeSpec {
+        skills = List.copyOf(skills);
         knowledgeBaseIds = knowledgeBaseIds == null ? List.of() : List.copyOf(knowledgeBaseIds);
         knowledgeMode = knowledgeMode == null ? "AUTO" : knowledgeMode;
         mcpBindings = mcpBindings == null ? List.of() : List.copyOf(mcpBindings);
+    }
+
+    public boolean requiresTools() {
+        return usesKnowledgeTool() || !skills.isEmpty();
     }
 
     public boolean usesKnowledgeTool() {

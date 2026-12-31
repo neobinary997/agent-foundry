@@ -6,6 +6,7 @@ import com.agentfoundry.knowledge.KnowledgeBaseDirectory;
 import com.agentfoundry.llm.LlmModelDirectory;
 import com.agentfoundry.llm.ModelSummary;
 import com.agentfoundry.mcp.McpServerDirectory;
+import com.agentfoundry.skill.SkillDirectory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,6 +45,9 @@ class AgentAdminServiceTest {
     @Mock
     private KnowledgeBaseDirectory knowledgeBaseDirectory;
 
+    @Mock
+    private SkillDirectory skills;
+
     private AgentAdminService agentAdminService;
 
     @BeforeEach
@@ -53,7 +57,7 @@ class AgentAdminServiceTest {
                 modelDirectory,
                 bindingMapper,
                 mcpServerDirectory,
-                knowledgeBaseDirectory,
+                knowledgeBaseDirectory, skills,
                 new ObjectMapper(),
                 channelBindings,
                 events
@@ -149,6 +153,7 @@ class AgentAdminServiceTest {
         var existing = new AgentEntity();
         existing.setId(1L);
         existing.setKnowledgeBaseIds(new Long[]{3L});
+        when(agentMapper.lockForBinding(1L)).thenReturn(1L);
         when(agentMapper.findById(1L)).thenReturn(existing);
         when(agentMapper.update(existing)).thenReturn(1);
         when(modelDirectory.findModelForUpdate(5L)).thenReturn(Optional.of(chatModel(5L, true)));
@@ -168,9 +173,10 @@ class AgentAdminServiceTest {
     @Test
     void lowEffortIsOptInAndRequiresReasoningAndOpenAiProtocol() {
         var request = new SaveAgentRequest("助手", null, "NATIVE", "{\"reasoningEffort\":\"low\"}", 5L, "请回答",
-                null, null, 10, 180, 8000, 20, true, null, null, 3, 0.5, 2000, null);
+                null, null, 10, 180, 8000, 20, true, null, null, 3, 0.5, 2000, null, null);
         var existing = new AgentEntity();
         existing.setId(1L);
+        when(agentMapper.lockForBinding(1L)).thenReturn(1L);
         when(agentMapper.findById(1L)).thenReturn(existing);
         when(agentMapper.update(existing)).thenReturn(1);
         var anthropic = new ModelSummary(5L, 1L, "p", "ANTHROPIC", true, "model", "model", "CHAT",
@@ -183,7 +189,7 @@ class AgentAdminServiceTest {
             assertThatThrownBy(() -> agentAdminService.update(1L, request))
                     .isInstanceOf(BizException.class).hasMessageContaining("低推理强度");
         }
-        var directory = new DefaultAgentDirectory(agentMapper, bindingMapper, knowledgeBaseDirectory, new ObjectMapper());
+        var directory = new DefaultAgentDirectory(agentMapper, bindingMapper, knowledgeBaseDirectory, skills, new ObjectMapper());
         assertThat(directory.findRuntimeSpec(1L).orElseThrow().lowReasoningEffort()).isFalse();
         agentAdminService.update(1L, request);
         assertThat(directory.findRuntimeSpec(1L).orElseThrow().lowReasoningEffort()).isTrue();
@@ -205,7 +211,7 @@ class AgentAdminServiceTest {
 
     private SaveAgentRequest agentWithKnowledge(List<Long> ids, String mode) {
         return new SaveAgentRequest("助手", null, "NATIVE", null, 5L, "请回答",
-                null, null, 10, 180, 8000, 20, true, null, ids, 3, 0.5, 2000, mode);
+                null, null, 10, 180, 8000, 20, true, null, ids, 3, 0.5, 2000, mode, null);
     }
 
     @Test
@@ -220,6 +226,7 @@ class AgentAdminServiceTest {
         existing.setId(1L);
         existing.setKnowledgeMode("TOOL");
         existing.setKnowledgeBaseIds(new Long[]{3L});
+        when(agentMapper.lockForBinding(1L)).thenReturn(1L);
         when(agentMapper.findById(1L)).thenReturn(existing);
         assertThatThrownBy(() -> agentAdminService.update(1L, agentWithKnowledge(null)))
                 .isInstanceOf(BizException.class).hasMessageContaining("工具调用");
@@ -236,21 +243,53 @@ class AgentAdminServiceTest {
 
         assertThatThrownBy(() -> agentAdminService.create(new SaveAgentRequest(
                 "NoModelAgent", null, "NATIVE", null, null, "You are helpful",
-                null, null, 10, 180, 8000, 20, true, null, null, null, null, null, null
+                null, null, 10, 180, 8000, 20, true, null, null, null, null, null, null, null
         )))
                 .isInstanceOf(BizException.class)
                 .extracting(ex -> ((BizException) ex).errorCode())
                 .isEqualTo(ErrorCode.BAD_REQUEST);
-
-        when(modelDirectory.findModelForUpdate(5L)).thenReturn(Optional.of(chatModel(5L, true)));
 
         assertThatThrownBy(() -> agentAdminService.create(new SaveAgentRequest(
                 "TooManyStepsAgent", null, "NATIVE", null, 5L, "You are helpful",
-                null, null, 31, 180, 8000, 20, true, null, null, null, null, null, null
+                null, null, 31, 180, 8000, 20, true, null, null, null, null, null, null, null
         )))
                 .isInstanceOf(BizException.class)
                 .extracting(ex -> ((BizException) ex).errorCode())
                 .isEqualTo(ErrorCode.BAD_REQUEST);
+    }
+
+    @Test
+    void rechecksDisabledSkillBindingAfterConcurrentDetach() {
+        var stale = new AgentEntity();
+        stale.setId(1L);
+        stale.setSkillIds(new Long[]{9L});
+        var detached = new AgentEntity();
+        detached.setId(1L);
+        var current = new java.util.concurrent.atomic.AtomicReference<>(stale);
+        when(agentMapper.lockForBinding(1L)).thenAnswer(invocation -> {
+            current.set(detached); // The preceding editor has committed and released the Agent row.
+            return 1L;
+        });
+        when(agentMapper.findById(1L)).thenAnswer(invocation -> current.get());
+        when(agentMapper.update(any())).thenReturn(1);
+        when(modelDirectory.findModelForUpdate(5L)).thenReturn(Optional.of(chatModel(5L, true)));
+        org.mockito.Mockito.doThrow(new BizException(ErrorCode.BAD_REQUEST, "已停用"))
+                .when(skills).lockForBinding(List.of(9L), Set.of());
+        var request = new SaveAgentRequest("助手", null, null, null, 5L, "回答", null, null, 5,
+                null, null, null, true, null, null, null, null, null, null, List.of(9L));
+        assertThatThrownBy(() -> agentAdminService.update(1L, request)).hasMessageContaining("已停用");
+        verify(agentMapper, never()).insertSkills(1L, List.of(9L));
+    }
+
+    @Test
+    void skillBindingsRequireToolsAndEnoughSteps() {
+        when(modelDirectory.findModelForUpdate(5L)).thenReturn(Optional.of(chatModel(5L, false)));
+        for (int steps : List.of(1, 2)) {
+            var request = new SaveAgentRequest("助手", null, null, null, 5L, "回答", null, null, steps,
+                    null, null, null, true, null, null, null, null, null, null, List.of(1L));
+            assertThatThrownBy(() -> agentAdminService.create(request)).isInstanceOf(BizException.class)
+                    .hasMessageContaining(steps == 1 ? "至少" : "支持工具调用");
+        }
     }
 
     private static ModelSummary chatModel(long id, boolean supportTools) {

@@ -10,6 +10,7 @@ const store = await server.ssrLoadModule('/src/utils/auth.ts')
 const knowledge = await server.ssrLoadModule('/src/api/knowledge.ts')
 const providers = await server.ssrLoadModule('/src/api/providers.ts')
 const mcp = await server.ssrLoadModule('/src/api/mcp.ts')
+const skills = await server.ssrLoadModule('/src/api/skills.ts')
 const user = { id: 1, username: 'admin', displayName: '管理员', role: 'ADMIN', mustChangePassword: false }
 const ok = (data) => Response.json({ code: 'OK', message: 'success', data })
 const fail = (status, code) => Response.json({ code, message: code, data: null }, { status })
@@ -36,11 +37,47 @@ test('return paths are limited to known internal pages', () => {
   assert.equal(store.safeReturnPath('/'), '/')
   assert.equal(store.safeReturnPath('/playground?agentId=2#reply'), '/playground?agentId=2#reply')
   assert.equal(store.safeReturnPath('/users'), '/users')
+  assert.equal(store.safeReturnPath('/skills?enabled=false'), '/skills?enabled=false')
   assert.equal(store.safeReturnPath('/knowledge-bases?id=8&tab=search'), '/knowledge-bases?id=8&tab=search')
   assert.equal(store.safeReturnPath('/login-logs?page=2'), '/login-logs?page=2')
   for (const path of ['//evil.example', '/\\evil.example', 'https://evil.example', '/login', '/unknown', null]) {
     assert.equal(store.safeReturnPath(path), '/')
   }
+})
+
+test('技能导入使用 multipart，修改携带版本并保留二进制资源，导出只接受 ZIP', async () => {
+  const file = new File(['zip'], 'weekly-report.zip')
+  const signal = new AbortController().signal
+  await withFetch(path => {
+    if (path === '/api/auth/csrf') return token('skill')
+    if (path === '/api/auth/me') return ok(user)
+    if (path.endsWith('/export')) return new Response('zip', { headers: { 'Content-Type': 'application/zip' } })
+    return ok({ id: 7, enabled: false, version: 2 })
+  }, async calls => {
+    store.setCurrentUser(user)
+    await skills.listSkills(signal, '周报', 'false')
+    assert.equal(calls.at(-1).path, '/api/admin/skills?keyword=%E5%91%A8%E6%8A%A5&enabled=false')
+    const imported = await skills.importSkill(file, signal)
+    const { path, options } = calls.at(-1)
+    assert.equal(path, '/api/admin/skills/import')
+    assert.equal(options.headers['X-CSRF-TOKEN'], 'skill')
+    assert.equal(options.headers['Content-Type'], undefined)
+    assert.equal(options.body.get('file').name, file.name)
+    const resources = [{ path: 'assets/logo.png', content: null }, { path: 'references/guide.md', content: '正文' }]
+    const draft = { markdown: '技能说明', resources: resources.map(resource => ({ ...resource, size: 7 })), enabled: true }
+    await skills.saveSkill(draft, imported)
+    assert.equal(calls.at(-1).path, '/api/admin/skills/7')
+    assert.equal(calls.at(-1).options.method, 'PUT')
+    assert.deepEqual(JSON.parse(calls.at(-1).options.body), { ...draft, resources, version: 2, previousEnabled: false })
+    await skills.toggleSkill(7, true, imported)
+    assert.deepEqual(JSON.parse(calls.at(-1).options.body), { enabled: true, version: 2 })
+    const zip = await skills.exportSkill(7, signal)
+    assert.equal(calls.at(-1).path, '/api/admin/skills/7/export')
+    assert.equal(await zip.text(), 'zip')
+  })
+  await withFetch(() => ok({}), async () => {
+    await assert.rejects(skills.exportSkill(7, signal), { code: 'INVALID_ZIP' })
+  })
 })
 
 test('手动上传原件复用身份核验与 CSRF，保留文件名和原始内容，由浏览器添加 multipart 边界', async () => {

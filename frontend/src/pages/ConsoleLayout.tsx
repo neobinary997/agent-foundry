@@ -21,6 +21,7 @@ import {
   ScrollText,
   Search,
   Shield,
+  Sparkles,
   Sun,
   Users,
   Wrench,
@@ -70,6 +71,7 @@ const OVERVIEW_NAV_ITEMS: readonly NavItem[] = [
 const CONFIG_NAV_ITEMS: readonly NavItem[] = [
   { to: '/providers', label: '模型管理', icon: Cpu, tone: 'indigo' },
   { to: '/knowledge-bases', label: '知识库', icon: BookOpen, tone: 'blue' },
+  { to: '/skills', label: '技能管理', icon: Sparkles, tone: 'indigo' },
   { to: '/mcp-servers', label: 'MCP 工具', icon: Wrench, tone: 'amber' },
   { to: '/agents', label: 'Agent 管理', icon: Bot, tone: 'emerald' },
   { to: '/channels', label: '渠道管理', icon: MessagesSquare, tone: 'slate' },

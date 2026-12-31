@@ -88,7 +88,7 @@ home=$(request /)
   echo '首页异常' >&2
   exit 1
 }
-for page in login change-password providers models knowledge-bases mcp-servers channels agents playground runs users login-logs; do
+for page in login change-password providers models knowledge-bases skills mcp-servers channels agents playground runs users login-logs; do
   expect_response "$(request "/$page")" 200 "${home%???}"
 done
 asset=$(printf '%s\n' "${home%???}" | sed -n 's/.*src="\([^"]*\.js\)".*/\1/p' | head -n 1)

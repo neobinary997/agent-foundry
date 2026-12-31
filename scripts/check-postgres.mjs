@@ -38,11 +38,39 @@ const provider = await request('/admin/providers', {
 assert.ok(provider.id > 0)
 assert.equal((await request('/admin/providers?keyword=smoke'))[0].id, provider.id)
 const model = await request('/admin/models', {
-  providerId: provider.id, modelCode: 'smoke', displayName: '演示', supportTools: false,
+  providerId: provider.id, modelCode: 'smoke', displayName: '演示', supportTools: true,
 })
-assert.equal(model.supportTools, false)
-const agent = await request('/admin/agents', { name: '演示', modelId: model.id, systemPrompt: '测试' })
+assert.equal(model.supportTools, true)
+const skills = '/admin/skills'
+const draft = {
+  markdown: '---\nname: weekly-report\ndescription: 周报\n---\n阅读 references/guide.md',
+  resources: [{ path: 'references/guide.md', content: '测试模板' }], enabled: true,
+}
+const created = await request(skills, draft)
+assert.equal(created.version, 1)
+const archive = await fetch(base + '/api' + skills + '/' + created.id + '/export', {
+  headers: { Cookie: cookie }, signal: AbortSignal.timeout(8000),
+})
+assert.equal(archive.headers.get('content-type'), 'application/zip')
+const zip = await archive.blob()
+const agent = await request('/admin/agents', { name: '演示', modelId: model.id, systemPrompt: '测试', skillIds: [created.id] })
 assert.equal(agent.modelAvailable, true)
+assert.deepEqual(agent.skillIds, [created.id])
+assert.equal(await request(skills + '/' + created.id + '/binding-count'), 1)
+await request(skills + '/' + created.id, undefined, 'DELETE')
+assert.deepEqual((await request('/admin/agents/' + agent.id)).skillIds, [])
+const form = new FormData()
+form.append('file', zip, 'weekly-report.zip')
+const csrf = await request('/auth/csrf')
+const upload = await fetch(base + '/api' + skills + '/import', {
+  method: 'POST', body: form, headers: { Cookie: cookie, [csrf.headerName]: csrf.token },
+  signal: AbortSignal.timeout(8000),
+})
+assert.equal(upload.status, 200)
+const restored = (await upload.json()).data
+assert.equal(restored.enabled, false)
+assert.equal(restored.markdown, draft.markdown)
+assert.equal(restored.resources[0].content, draft.resources[0].content)
 const session = await request('/playground/sessions', { agentId: agent.id })
 const sessions = '/playground/sessions?agentId=' + agent.id
 assert.equal((await request(sessions))[0].sessionKey, session.sessionKey)

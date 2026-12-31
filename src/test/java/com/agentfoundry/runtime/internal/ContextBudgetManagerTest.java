@@ -3,16 +3,42 @@ package com.agentfoundry.runtime.internal;
 import com.agentfoundry.runtime.api.LlmMessage;
 import com.agentfoundry.runtime.api.LlmRole;
 import com.agentfoundry.runtime.api.ToolCall;
+import com.agentfoundry.runtime.api.ModelException;
+import com.agentfoundry.runtime.api.Tool;
+import com.agentfoundry.runtime.api.ToolDefinition;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class ContextBudgetManagerTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Test
+    void retainsCurrentInstructionsOrRejectsAnImpossibleBudget() {
+        Tool tool = mock(Tool.class);
+        when(tool.definition()).thenReturn(new ToolDefinition("guide", "guide", java.util.Map.of()));
+        when(tool.timeoutSeconds()).thenReturn(10);
+        when(tool.retainResult()).thenReturn(true);
+        var tools = new RunTools(List.of(tool));
+        var instructions = LlmMessage.toolResult("a", "guide", "必读".repeat(450), false);
+        var messages = List.of(LlmMessage.user("任务"), instructions,
+                LlmMessage.toolResult("b", "lookup", "数据".repeat(1800), false),
+                LlmMessage.assistant("", null, List.of(new ToolCall("c", "lookup", "{}"))),
+                LlmMessage.toolResult("c", "lookup", "新结果", false));
+        var manager = new ContextBudgetManager(2000, 200, objectMapper, tools);
+        var prepared = manager.prepare("sys", List.of(), messages, 0);
+        assertThat(prepared.messages().get(1)).isEqualTo(instructions);
+        assertThat(prepared.maskedToolResults()).isEqualTo(1);
+        var tiny = new ContextBudgetManager(500, 100, objectMapper, tools);
+        assertThatThrownBy(() -> tiny.prepare("sys", List.of(), messages, 0)).isInstanceOf(ModelException.class);
+    }
 
     @Test
     void largeHistoryUpdatesCostsWithoutMutatingInputOrSplittingTurns() {

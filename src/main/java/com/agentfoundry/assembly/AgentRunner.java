@@ -40,7 +40,7 @@ public class AgentRunner {
     /** Validate before creating a session or a run. Do not resolve credentials while waiting in the queue. */
     public long admit(long agentId) {
         var agent = requireAgent(agentId);
-        var error = models.checkChatModelReady(agent.modelId(), agent.usesKnowledgeTool());
+        var error = models.checkChatModelReady(agent.modelId(), agent.requiresTools());
         if (error != null) throw new BizException(ErrorCode.CONFIGURATION_ERROR, error);
         return agent.modelId();
     }
@@ -48,8 +48,8 @@ public class AgentRunner {
     /** Reload the complete configuration at dequeue time. Only session metadata escapes this boundary. */
     public PreparedRun prepare(long agentId) {
         var agent = requireAgent(agentId);
-        var model = factory.bind(agent.modelId(), agent.usesKnowledgeTool(), agent.lowReasoningEffort(),
-                !agent.knowledgeBaseIds().isEmpty());
+        var model = factory.bind(agent.modelId(), agent.requiresTools(), agent.lowReasoningEffort(),
+                !agent.knowledgeBaseIds().isEmpty() || !agent.skills().isEmpty());
         return new PreparedRun(model.modelId(), agent.historyWindowSize(),
                 (input, listener, token) -> execute(agent, model, input, listener, token));
     }

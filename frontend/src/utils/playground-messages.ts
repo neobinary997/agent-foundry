@@ -53,8 +53,16 @@ export function isKnowledgeTool(name: string | null) {
   return name === 'knowledge_search' || name === '知识库检索'
 }
 
+export function skillLabel(name: string | null) {
+  if (name === 'load_skill' || name === '加载技能') return '加载技能'
+  if (name === 'read_skill_resource' || name === '读取技能资源') return '读取技能资源'
+  return null
+}
+
 export function toolLabel(name: string, bindings: AgentMcpBindingView[]) {
   if (isKnowledgeTool(name)) return '知识库检索'
+  const skill = skillLabel(name)
+  if (skill) return skill
   const match = /^mcp_(\d+)__(.+)$/.exec(name)
   if (!match) return name
   const server = bindings.find((binding) => String(binding.mcpServerId) === match[1])

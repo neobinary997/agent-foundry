@@ -20,6 +20,7 @@ import { useEditor } from '../hooks/use-editor'
 import { listModels } from '../api/models'
 import { canLowerReasoning, runtimeOptions, withReasoningEffort } from '../utils/agent-runtime'
 import { listMcpServers } from '../api/mcp'
+import { listSkills } from '../api/skills'
 import {
   createAgent,
   deleteAgent,
@@ -47,6 +48,7 @@ type AgentDraft = KnowledgeDraft & {
   historyWindowSize: string
   enabled: boolean
   mcpBindings: AgentMcpBindingItem[]
+  skillIds: number[]
 }
 
 function createEmptyDraft(defaultModelId: string): AgentDraft {
@@ -65,6 +67,7 @@ function createEmptyDraft(defaultModelId: string): AgentDraft {
     historyWindowSize: '20',
     enabled: true,
     mcpBindings: [],
+    skillIds: [],
     knowledgeBaseIds: [],
     knowledgeMode: 'AUTO',
     ...retrievalDefaults,
@@ -88,6 +91,7 @@ function toDraft(item: AgentView): AgentDraft {
     historyWindowSize: String(item.historyWindowSize),
     enabled: item.enabled,
     knowledgeBaseIds: item.knowledgeBaseIds,
+    skillIds: item.skillIds ?? [],
     knowledgeMode: item.knowledgeMode ?? 'AUTO',
     knowledgeTopK: String(item.knowledgeTopK),
     knowledgeMinScore: String(item.knowledgeMinScore),
@@ -120,6 +124,10 @@ export function AgentsPage() {
     [editingOpen],
   ))
   const { draft, setDraft, editing } = editor
+  const skills = useCollection(useCallback(
+    (signal: AbortSignal) => editingOpen ? listSkills(signal) : Promise.resolve([]),
+    [editingOpen],
+  ))
   const [activeTab, setActiveTab] = useState('basic')
 
   useEffect(() => {
@@ -128,8 +136,9 @@ export function AgentsPage() {
 
   const preferred = models.rows.find((model) => model.enabled && model.providerEnabled) ?? models.rows[0]
   const boundModel = models.rows.find((model) => String(model.id) === draft.modelId)
-  const incompatible = draft.knowledgeBaseIds.length > 0 && draft.knowledgeMode === 'TOOL' && !boundModel?.supportTools
-  const capabilityCount = draft.knowledgeBaseIds.length + draft.mcpBindings.length
+  const incompatible = !boundModel?.supportTools && (draft.skillIds.length > 0 ||
+    (draft.knowledgeBaseIds.length > 0 && draft.knowledgeMode === 'TOOL'))
+  const capabilityCount = draft.knowledgeBaseIds.length + draft.mcpBindings.length + draft.skillIds.length
 
   function toggleMcpServer(serverId: number) {
     const exists = draft.mcpBindings.some((b) => b.mcpServerId === serverId)
@@ -177,6 +186,7 @@ export function AgentsPage() {
       maxTokens = parsed
     }
     const maxSteps = Number(draft.maxSteps)
+    if (draft.skillIds.length && maxSteps < 2) return failOn('guardrails', '绑定技能时，最大循环步数至少为 2')
     if (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 30) {
       return failOn('guardrails', '最大循环步数 (max_steps) 必须在 1 ~ 30 之间')
     }
@@ -211,6 +221,7 @@ export function AgentsPage() {
       historyWindowSize,
       enabled: draft.enabled,
       mcpBindings: draft.mcpBindings,
+      skillIds: draft.skillIds,
       knowledgeBaseIds: draft.knowledgeBaseIds,
       knowledgeMode: knowledge.knowledgeMode,
       knowledgeTopK: Number(knowledge.knowledgeTopK),
@@ -227,7 +238,7 @@ export function AgentsPage() {
     <>
       <ManagementList
         title='Agent 管理'
-        subtitle='编排智能体的对话模型、系统提示词、知识库检索策略与 MCP 工具权限。'
+        subtitle='编排智能体的对话模型、系统提示词、知识库、技能与 MCP 工具权限。'
         noun='Agent'
         name={(item) => item.name}
         data={data}
@@ -246,7 +257,7 @@ export function AgentsPage() {
             </span>
           ) : undefined
         }
-        emptyHint='创建 Agent，绑定对话模型、知识库和 MCP 工具，并设置系统提示词与运行限制。'
+        emptyHint='创建 Agent，绑定对话模型、知识库、技能和 MCP 工具，并设置系统提示词与运行限制。'
         create={() => editor.create(createEmptyDraft(preferred ? String(preferred.id) : ''))}
         edit={editor.edit}
         toggle={toggleAgentEnabled}
@@ -315,15 +326,17 @@ export function AgentsPage() {
           },
           {
             id: 'mcp',
-            label: 'MCP 工具',
+            label: '技能与 MCP',
             width: '19%',
             cell: (item) => {
               const bindings = item.mcpBindings ?? []
-              if (bindings.length === 0) {
+              const skillCount = item.skillIds?.length ?? 0
+              if (bindings.length === 0 && !skillCount) {
                 return <span className='af-muted'>未绑定</span>
               }
               return (
                 <div className='af-capabilities'>
+                  {skillCount > 0 && <Badge variant='secondary' className='af-badge'>{skillCount} 个技能</Badge>}
                   {bindings.map((b) => (
                     <Hint
                       key={b.mcpServerId}
@@ -363,7 +376,7 @@ export function AgentsPage() {
         description={`运行时：${draft.runtimeType}`}
         tabs={[
           { id: 'basic', label: '基础与提示词' },
-          { id: 'capabilities', label: '知识库与 MCP', count: capabilityCount },
+          { id: 'capabilities', label: '知识库、技能与 MCP', count: capabilityCount },
           { id: 'guardrails', label: '参数与护栏' },
         ]}
         activeTab={activeTab}
@@ -436,7 +449,7 @@ export function AgentsPage() {
               )}
               {incompatible && (
                 <span className='af-field-error' role='alert'>
-                  请更换支持工具调用的模型，或在「知识库与 MCP」中改用自动检索。
+                  {draft.skillIds.length ? '绑定技能需要支持工具调用的模型，请更换模型或解除技能绑定。' : '请更换支持工具调用的模型，或将知识库改为自动检索。'}
                 </span>
               )}
             </Label>
@@ -478,6 +491,40 @@ export function AgentsPage() {
               update={(changes) => setDraft({ ...draft, ...changes })}
             />
           )}
+
+          <FieldGroup title='绑定技能' summary={draft.skillIds.length ? `已选 ${draft.skillIds.length} 个技能` : '未绑定'}>
+            <span className='af-muted'>需要支持工具调用的模型和至少 2 个循环步数。已停用的技能可保留绑定。</span>
+            {skills.loading ? <span role='status'>正在加载技能…</span> : skills.error ? (
+              <div role='alert' className='flex items-center gap-2'>
+                <span>{skills.error}</span>
+                <Button type='button' variant='outline' size='sm' onClick={skills.reload}>重试</Button>
+              </div>
+            ) : !skills.rows.length ? (
+              <span className='af-muted'>暂无技能，可前往 <Link className='af-link-btn' to='/skills'>技能管理</Link> 创建。</span>
+            ) : (
+              <div className='grid gap-2'>
+                {skills.rows.map((skill) => {
+                  const checked = draft.skillIds.includes(skill.id)
+                  return <Card key={skill.id} className='af-binding-card'>
+                    <Label className='flex items-start gap-2'>
+                      <Checkbox checked={checked} disabled={!skill.enabled && !checked}
+                        onCheckedChange={(value) => setDraft({ ...draft, skillIds: value
+                          ? [...draft.skillIds, skill.id] : draft.skillIds.filter((id) => id !== skill.id) })} />
+                      <span className='min-w-0 wrap-anywhere'>
+                        {skill.name} {!skill.enabled && <Badge variant='secondary'>已停用</Badge>}
+                        <span className='af-muted block'>{skill.description}</span>
+                      </span>
+                    </Label>
+                  </Card>
+                })}
+              </div>
+            )}
+            {!skills.loading && !skills.error && draft.skillIds.filter(id => !skills.rows.some(skill => skill.id === id)).map(id => (
+              <Button key={id} type='button' variant='outline' onClick={() => setDraft({
+                ...draft, skillIds: draft.skillIds.filter(value => value !== id),
+              })}>移除已失效的技能 #{id}</Button>
+            ))}
+          </FieldGroup>
 
           <FieldGroup
             title='绑定 MCP 工具'

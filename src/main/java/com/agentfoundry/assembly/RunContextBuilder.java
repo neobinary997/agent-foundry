@@ -8,9 +8,11 @@ import com.agentfoundry.mcp.ToolRegistry;
 import com.agentfoundry.runtime.api.CancellationToken;
 import com.agentfoundry.runtime.api.RunContext;
 import com.agentfoundry.runtime.api.RunOptions;
+import com.agentfoundry.skill.SkillDirectory;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.Map;
 
@@ -19,8 +21,13 @@ public final class RunContextBuilder {
     private final McpToolRouter router;
     private final ToolAssembler tools;
     private final KnowledgeContext knowledge;
+    private final SkillDirectory skills;
+    private final ObjectMapper json;
 
-    public RunContextBuilder(McpToolRouter router, KnowledgeRetrievalService retrieval, ObjectMapper json) {
+    public RunContextBuilder(McpToolRouter router, KnowledgeRetrievalService retrieval, ObjectMapper json,
+                             SkillDirectory skills) {
+        this.skills = skills;
+        this.json = json;
         this.router = router;
         this.tools = new ToolAssembler(router);
         this.knowledge = new KnowledgeContext(retrieval, json);
@@ -42,8 +49,13 @@ public final class RunContextBuilder {
             throw new RetrievalFailure(failure);
         }
         String system = withToolStatus(prompt.system(), resolved.unavailable());
-        return new RunContext(input.runId(), system, input.historyMessages(), prompt.user(),
-                tools.assemble(resolved.registry(), prompt.search(), input.trace()), options, input.recorder());
+        var bound = new ArrayList<>(tools.assemble(resolved.registry(), prompt.search(), input.trace()));
+        if (supportTools && !agent.skills().isEmpty()) {
+            var context = new SkillContext(skills, agent, input.rawQuestion(), json);
+            system += context.prompt();
+            bound.addAll(context.tools());
+        }
+        return new RunContext(input.runId(), system, input.historyMessages(), prompt.user(), bound, options, input.recorder());
     }
 
     public static boolean isMcpTool(String name) {

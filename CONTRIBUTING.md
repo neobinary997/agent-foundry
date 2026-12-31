@@ -15,6 +15,7 @@
 - 业务页面按路由懒加载。管理列表与总览优先请求摘要，局部失败只重试关联查询。新增控制台页面时同步[前端路由](frontend/src/App.tsx)、[后端页面路径](src/main/java/com/agentfoundry/config/ConsoleWebConfig.java)和[镜像冒烟检查](scripts/check-readiness.sh)，验证直接打开子路由及刷新页面。
 - [控制台组件](frontend/src/components/saas-ui/)组合基础组件，封装表单校验、未保存提醒、列表筛选和分页等通用行为。页面优先复用现有封装，业务规则放在基础组件目录之外。
 - 新增、编辑和详情使用[居中弹窗](frontend/src/components/saas-ui/form-dialog.tsx)，长表单只滚动内容区。选择字段使用[统一下拉框](frontend/src/components/saas-ui/select.tsx)，区分空值选项与未选择状态。
+- [技能编辑器](frontend/src/components/skill-editor.tsx)保留二进制资源引用。调整导入导出时一并检查[客户端](frontend/src/api/skills.ts)、[技能包契约](docs/design/skills.md)和[冒烟测试](scripts/check-postgres.mjs)。
 - Playground 流式状态、错误和 `AbortController` 集中在 [usePlaygroundStream](frontend/src/hooks/use-playground-stream.ts)。密钥输入框禁止回填明文，编辑时提示“留空则保持不变”。
 
 ## 提交与评审

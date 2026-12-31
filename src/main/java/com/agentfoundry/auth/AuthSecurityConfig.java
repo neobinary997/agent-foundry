@@ -31,7 +31,7 @@ import static org.springframework.security.web.servlet.util.matcher.PathPatternR
 public class AuthSecurityConfig {
     private static final RequestMatcher LOGIN = pathPattern(POST, "/api/auth/login");
     private static final RequestMatcher STREAM = pathPattern(POST, "/api/playground/chat/stream");
-    private static final String CONFIG = "/api/admin/{resource:providers|models|agents|channels|mcp-servers|knowledge-bases}";
+    private static final String CONFIG = "/api/admin/{resource:providers|models|agents|channels|mcp-servers|skills|knowledge-bases}";
     private static final String KNOWLEDGE = "/api/admin/knowledge-bases/{id:[0-9]+}";
     private static final String DOCUMENTS = KNOWLEDGE + "/documents";
     private static final String DOCUMENT = DOCUMENTS + "/{documentId:[0-9]+}";
@@ -96,13 +96,15 @@ public class AuthSecurityConfig {
                                 pathPattern(GET, CONFIG), pathPattern(POST, CONFIG),
                                 pathPattern(GET, ITEM), pathPattern(PUT, ITEM), pathPattern(DELETE, ITEM),
                                 pathPattern(PATCH, ITEM + "/enabled"),
+                                pathPattern(POST, "/api/admin/skills/import"),
+                                pathPattern(GET, "/api/admin/skills/{id}/export"),
                                 pathPattern(POST, KNOWLEDGE + "/preview"),
                                 pathPattern(POST, KNOWLEDGE + "/search"), pathPattern(POST, KNOWLEDGE + "/rebuild"),
                                 pathPattern(GET, DOCUMENTS), pathPattern(POST, DOCUMENTS),
                                 pathPattern(DELETE, DOCUMENT), pathPattern(GET, DOCUMENT + "/chunks"),
                                 pathPattern(POST, DOCUMENT + "/retry"),
                                 pathPattern(POST, "/api/admin/providers/{id}/test"),
-                                pathPattern(GET, "/api/admin/{resource:agents|mcp-servers}/{id}/binding-count"),
+                                pathPattern(GET, "/api/admin/{resource:agents|mcp-servers|skills}/{id}/binding-count"),
                                 pathPattern(POST, "/api/admin/mcp-servers/{id}/sync"),
                                 pathPattern(POST, "/api/admin/operations/{id}/cancel"),
                                 pathPattern(PUT, "/api/admin/agents/{id}/mcp-bindings"),

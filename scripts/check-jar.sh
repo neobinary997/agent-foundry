@@ -15,7 +15,7 @@ fi
 for item in application.yml db/check-vector.sql db/postgresql/V1__init.sql db/postgresql/V2__model_types.sql \
     db/postgresql/V3__knowledge.sql db/postgresql/V4__agent_knowledge.sql db/postgresql/V5__chunking_strategy.sql \
     db/postgresql/V6__agent_knowledge_mode.sql db/postgresql/V7__mcp_tools_count.sql \
-    mapper/ChannelMapper.xml com/agentfoundry/Application.class; do
+    db/postgresql/V8__skills.sql mapper/SkillMapper.xml mapper/ChannelMapper.xml com/agentfoundry/Application.class; do
   grep -Fxq "BOOT-INF/classes/$item" <<< "$entries" || { echo "JAR 缺少 $item" >&2; exit 1; }
 done
 echo "JAR 校验通过 · ${jars[0]}"

@@ -25,6 +25,7 @@ import com.agentfoundry.runtime.api.LlmMessage;
 import com.agentfoundry.runtime.api.LlmResponse;
 import com.agentfoundry.runtime.api.RunFailureCode;
 import com.agentfoundry.runtime.api.ToolCall;
+import com.agentfoundry.skill.SkillDirectory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -109,7 +110,7 @@ class SessionDispatcherTest {
         when(tools.resolveTools(any(), any(), anyBoolean()))
                 .thenReturn(new McpToolRouter.Resolution(ToolRegistry.empty(), Map.of()));
         runner = spy(new AgentRunner(agents, models, factory,
-                new RunContextBuilder(tools, retrieval, json)));
+                new RunContextBuilder(tools, retrieval, json, mock(SkillDirectory.class))));
         dispatcher = new DefaultSessionDispatcher(queue, new SessionContextLoader(messages, json),
                 runner, json, sessions, messages, runs, new RunRegistration(sessions, runs));
     }
@@ -124,7 +125,7 @@ class SessionDispatcherTest {
     private static AgentRuntimeSpec spec(long id, String prompt, List<Long> kbIds, String kbMode, int topK) {
         return new AgentRuntimeSpec(id, "Agent-" + id, "NATIVE", 2L, prompt, null, null,
                 10, 180, 8000, 20, true, kbIds, kbMode, topK, 0.3, 6000,
-                kbIds.isEmpty() ? List.of(new McpBindingSpec(1L, null)) : List.of(), false);
+                kbIds.isEmpty() ? List.of(new McpBindingSpec(1L, null)) : List.of(), false, List.of());
     }
 
     @AfterEach

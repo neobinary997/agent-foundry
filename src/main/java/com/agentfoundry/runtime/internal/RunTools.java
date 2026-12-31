@@ -32,6 +32,11 @@ final class RunTools {
         return tools.values().stream().filter(Tool::available).map(Tool::definition).toList();
     }
 
+    boolean retainResult(String name) {
+        var tool = tools.get(name);
+        return tool != null && tool.retainResult();
+    }
+
     boolean sensitive(String name) {
         var tool = tools.get(name);
         return tool != null && tool.sensitive();

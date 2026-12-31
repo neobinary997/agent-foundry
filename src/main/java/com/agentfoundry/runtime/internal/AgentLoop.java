@@ -53,6 +53,15 @@ public final class AgentLoop {
 
     public AgentRunResult execute() {
         try {
+            for (var tool : context.tools()) {
+                if (deadline.stopped()) return stopped();
+                var initial = tool.initialCall();
+                if (initial == null) continue;
+                if (!tool.definition().name().equals(initial.name())) throw new IllegalArgumentException("初始工具名称不匹配");
+                var execution = executeTools(new LlmResponse("", "", List.of(initial), "tool_calls", null));
+                calls += execution.executedCount();
+                if (execution.cancelled() || deadline.stopped()) return stopped();
+            }
             while (step < context.options().maxSteps()) {
                 if (deadline.stopped()) return stopped();
                 long start = System.nanoTime();

@@ -11,6 +11,11 @@ public interface Tool {
      */
     default void onResult(ToolCall call, ToolResult result) {}
 
+    /** Optional user-requested call, executed through the normal coordinator before inference. */
+    default ToolCall initialCall() { return null; }
+    /** Keep successful current-turn instructions intact during context compression. */
+    default boolean retainResult() { return false; }
+
     default String name() { return definition().name(); }
     default String displayName() { return name(); }
     default boolean available() { return true; }

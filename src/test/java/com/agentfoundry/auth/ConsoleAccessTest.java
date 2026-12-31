@@ -2,6 +2,8 @@ package com.agentfoundry.auth;
 
 import com.agentfoundry.agent.AgentAdminController;
 import com.agentfoundry.agent.AgentAdminService;
+import com.agentfoundry.skill.SkillAdminController;
+import com.agentfoundry.skill.SkillAdminService;
 import com.agentfoundry.mcp.McpServerAdminController;
 import com.agentfoundry.mcp.McpServerAdminService;
 import com.agentfoundry.operation.OperationRegistry;
@@ -79,7 +81,7 @@ class ConsoleAccessTest {
             AccountAuthentication.class, LoginEvents.class, PasswordCodec.class, UserAdminController.class,
             UserAdminService.class, LoginLogAdminController.class, LoginLogAdminService.class, LoginLogListener.class,
             LoginLogWriter.class, PlaygroundController.class, PlaygroundService.class,
-            AgentAdminController.class, McpServerAdminController.class})
+            SkillAdminController.class, AgentAdminController.class, McpServerAdminController.class})
     static class Config {
         @Bean DataSource dataSource() {
             return new EmbeddedDatabaseBuilder().setType(EmbeddedDatabaseType.H2)
@@ -96,6 +98,7 @@ class ConsoleAccessTest {
         @Bean LoginSessions sessions(Clock clock) {
             return new LoginSessions(clock, Duration.ofHours(2), Duration.ofHours(24));
         }
+        @Bean SkillAdminService skills() { return mock(SkillAdminService.class); }
         @Bean AgentAdminService agentAdmin() { return mock(AgentAdminService.class); }
         @Bean McpServerAdminService mcpAdmin() { return mock(McpServerAdminService.class); }
         @Bean OperationRegistry operations() { return new OperationRegistry(); }
@@ -291,9 +294,22 @@ class ConsoleAccessTest {
     }
 
     @Test
+    void skillsRequireAdminAndCsrfAndCannotExecuteFiles() throws Exception {
+        String base = "/api/admin/skills";
+        var admin = signedIn(7, "ADMIN");
+        mvc.perform(get(base + "/3/export")).andExpect(status().isUnauthorized());
+        mvc.perform(get(base).session(admin)).andExpect(status().isOk());
+        mvc.perform(multipart(base + "/import").file("file", new byte[]{1}).session(admin))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CSRF_INVALID"));
+        mvc.perform(write(admin, post(base + "/3/execute"))).andExpect(status().isForbidden());
+        mvc.perform(write(admin, post(base)).content("{}")).andExpect(status().isBadRequest());
+        mvc.perform(write(admin, patch(base + "/3/enabled")).content("{\"enabled\":true,\"version\":1}")).andExpect(status().isOk());
+    }
+
+    @Test
     void bindingCountsRequireConsoleAccess() throws Exception {
         var admin = signedIn(7, "ADMIN");
-        for (String resource : List.of("agents", "mcp-servers")) {
+        for (String resource : List.of("agents", "mcp-servers", "skills")) {
             String path = "/api/admin/" + resource + "/3/binding-count";
             mvc.perform(get(path)).andExpect(status().isUnauthorized());
             mvc.perform(get(path).session(admin)).andExpect(status().isOk()).andExpect(jsonPath("$.data").value(0));
@@ -565,7 +581,7 @@ class ConsoleAccessTest {
     @Test
     void aQueuedRunAndItsNewSessionBelongToTheSignedInUser() throws Exception {
         var agent = new AgentRuntimeSpec(6L, "A", "NATIVE", 5L, "sys", null, null, 10, 180, 8000, 20,
-                true, List.of(), "AUTO", 5, 0.3, 6000, List.of(), false);
+                true, List.of(), "AUTO", 5, 0.3, 6000, List.of(), false, List.of());
         when(agents.findRuntimeSpec(6L)).thenReturn(java.util.Optional.of(agent));
         when(models.checkChatModelReady(5L, false)).thenReturn(null);
         var task = ArgumentCaptor.forClass(Runnable.class);

@@ -606,7 +606,7 @@ export function PlaygroundPage() {
                             {selectedAgent?.name ?? '开始在线调试'}
                           </h2>
                           <p className='text-xs leading-relaxed text-muted-foreground'>
-                            {selectedAgent?.description || '发送一条消息开始调试，实时观测思考过程、知识库检索与 MCP 工具调用。'}
+                            {selectedAgent?.description || '发送一条消息开始调试，实时观测思考过程、技能加载、知识库检索与 MCP 工具调用。'}
                           </p>
                         </div>
                         {selectedAgent && (
@@ -653,7 +653,7 @@ export function PlaygroundPage() {
                       ? '请先选择 Agent'
                       : !selectedAgent.enabled || !selectedAgent.modelAvailable
                         ? '当前 Agent 或其绑定模型已停用，无法发起对话'
-                        : '输入消息给 Agent…'
+                        : '输入消息给 Agent，或用 /技能名 手动调用已绑定的技能…'
                   }
                   disabled={!selectedAgent?.enabled || !selectedAgent.modelAvailable || creating}
                   value={input}

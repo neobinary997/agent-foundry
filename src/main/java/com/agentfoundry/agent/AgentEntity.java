@@ -22,6 +22,10 @@ public class AgentEntity {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
+    private Long[] skillIds = new Long[0];
+    public Long[] getSkillIds() { return skillIds.clone(); }
+    public void setSkillIds(Long[] ids) { skillIds = ids.clone(); }
+
     private Long[] knowledgeBaseIds = new Long[0];
     private String knowledgeMode = "AUTO";
     private int knowledgeTopK = 5;

@@ -18,6 +18,7 @@
         <result property="runTimeoutSeconds" column="run_timeout_seconds"/>
         <result property="toolResultMaxChars" column="tool_result_max_chars"/>
         <result property="historyWindowSize" column="history_window_size"/>
+        <result property="skillIds" column="skill_ids" typeHandler="org.apache.ibatis.type.ArrayTypeHandler"/>
         <result property="knowledgeBaseIds" column="knowledge_base_ids" typeHandler="org.apache.ibatis.type.ArrayTypeHandler"/>
         <result property="knowledgeMode" column="knowledge_mode"/>
         <result property="knowledgeTopK" column="knowledge_top_k"/>
@@ -46,6 +47,7 @@
         a.knowledge_top_k,
         a.knowledge_min_score,
         a.knowledge_max_chars,
+        ARRAY(SELECT b.skill_id FROM agent_skill_binding b WHERE b.agent_id = a.id ORDER BY b.skill_id) AS skill_ids,
         ARRAY(SELECT b.knowledge_base_id FROM agent_knowledge_binding b
               WHERE b.agent_id = a.id ORDER BY b.id) AS knowledge_base_ids,
         a.enabled,
@@ -235,6 +237,20 @@
     <insert id="insertKnowledgeBindings">
         INSERT INTO agent_knowledge_binding (agent_id, knowledge_base_id) VALUES
         <foreach collection="ids" item="base" separator=",">(#{id}, #{base})</foreach>
+    </insert>
+
+    <select id="countSkillBindings" resultType="long">
+        SELECT count(*) FROM agent_skill_binding WHERE skill_id = #{skillId}
+    </select>
+    <select id="hasActiveSkill" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM agent_skill_binding b JOIN agent a ON a.id = b.agent_id
+                       WHERE a.enabled AND b.agent_id = #{agentId} AND b.skill_id = #{skillId})
+    </select>
+    <delete id="detachSkill">DELETE FROM agent_skill_binding WHERE skill_id = #{skillId}</delete>
+    <delete id="deleteSkills">DELETE FROM agent_skill_binding WHERE agent_id = #{agentId}</delete>
+    <insert id="insertSkills">
+        INSERT INTO agent_skill_binding (agent_id, skill_id) VALUES
+        <foreach collection="ids" item="id" separator=",">(#{agentId}, #{id})</foreach>
     </insert>
 
     <delete id="deleteById">

@@ -27,6 +27,7 @@ type KnowledgeSettings = {
 }
 
 export type AgentView = KnowledgeSettings & {
+  skillIds: number[]
   knowledgeMode?: KnowledgeMode
   id: number
   name: string
@@ -54,6 +55,7 @@ export type AgentView = KnowledgeSettings & {
 }
 
 export type SaveAgentPayload = KnowledgeSettings & {
+  skillIds: number[]
   knowledgeMode: KnowledgeMode
   name: string
   description: string | null

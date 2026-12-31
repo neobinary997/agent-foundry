@@ -84,10 +84,13 @@ type ManagementProps<T> = {
   emptyHint: ReactNode
   prerequisite?: ReactNode
   create: () => void
+  headerAction?: ReactNode
+  createDisabled?: boolean
   edit: (item: T) => void
-  toggle: (id: number, enabled: boolean) => Promise<unknown>
+  toggle: (id: number, enabled: boolean, item: T) => Promise<unknown>
   remove: (id: number) => Promise<void>
   deleteHint: string | ((item: T, count?: number) => string)
+  toggleHint?: (item: T, count?: number) => string
   loadBindingCount?: (id: number, signal: AbortSignal) => Promise<number>
   extraAction?: (item: T) => ReactNode
   notice: string
@@ -105,7 +108,7 @@ export function EnabledBadge({ enabled }: { enabled: boolean }) {
 
 type RowActions<T> = Pick<
   ManagementProps<T>,
-  'noun' | 'name' | 'options' | 'edit' | 'toggle' | 'remove' | 'deleteHint' | 'loadBindingCount' | 'extraAction' | 'setNotice'
+  'noun' | 'name' | 'options' | 'edit' | 'toggle' | 'remove' | 'deleteHint' | 'toggleHint' | 'loadBindingCount' | 'extraAction' | 'setNotice'
 > & { data: Pick<Collection<T>, 'loading' | 'reload'> }
 
 export function useRowActions<T extends { id: number; enabled: boolean }>({
@@ -117,17 +120,23 @@ export function useRowActions<T extends { id: number; enabled: boolean }>({
   toggle,
   remove,
   deleteHint,
+  toggleHint,
   loadBindingCount,
   extraAction,
   setNotice,
 }: RowActions<T>) {
-  const [target, setTarget] = useState<T | null>(null)
+  const [confirmation, setConfirmation] = useState<{ item: T; deleting: boolean } | null>(null)
+  const target = confirmation?.item
+  const deleting = confirmation?.deleting ?? false
   const bindings = useListResult(useCallback(
     (signal) => target && loadBindingCount ? loadBindingCount(target.id, signal) : Promise.resolve(undefined),
     [target, loadBindingCount],
   ))
   const loadingCount = !!target && !!loadBindingCount && bindings.loading
-  const hint = typeof deleteHint === 'string' ? deleteHint : target ? deleteHint(target, bindings.data) : ''
+  const action = deleting ? '删除' : target?.enabled ? '停用' : '启用'
+  let hint = ''
+  if (target && deleting) hint = typeof deleteHint === 'string' ? deleteHint : deleteHint(target, bindings.data)
+  if (target && !deleting) hint = toggleHint?.(target, bindings.data) ?? ''
   const [busyId, setBusyId] = useState<number | null>(null)
   const [actionError, setActionError] = useState('')
   const label = noun === 'Agent' ? ' Agent' : noun
@@ -139,14 +148,14 @@ export function useRowActions<T extends { id: number; enabled: boolean }>({
     setActionError('')
     try {
       if (deleting) await remove(item.id)
-      else await toggle(item.id, !item.enabled)
+      else await toggle(item.id, !item.enabled, item)
       setNotice('已' + (deleting ? '删除' : item.enabled ? '停用' : '启用') + label + '「' + name(item) + '」')
       data.reload()
     } catch (error) {
       setActionError(error instanceof Error ? error.message : '操作失败，请重试')
     } finally {
       setBusyId(null)
-      setTarget(null)
+      setConfirmation(null)
     }
   }
 
@@ -170,23 +179,24 @@ export function useRowActions<T extends { id: number; enabled: boolean }>({
           enabled={item.enabled}
           busy={busyId === item.id}
           disabled={busyId !== null || data.loading}
-          onToggle={() => void mutate(item)}
-          onDelete={() => setTarget(item)}
+          onToggle={() => toggleHint ? setConfirmation({ item, deleting: false }) : void mutate(item)}
+          onDelete={() => setConfirmation({ item, deleting: true })}
         />
       </div>
     ),
     confirmation: (
       <ConfirmDialog
         open={!!target}
-        title={target ? '删除' + label + '「' + name(target) + '」？' : ''}
+        title={target ? action + label + '「' + name(target) + '」？' : ''}
         description={hint + (loadingCount ? ' 正在查询绑定数量…' : bindings.error ? ' 暂时无法获取绑定数量。' : '')}
         confirmDisabled={loadingCount}
-        confirmLabel='确认删除'
+        confirmLabel={'确认' + action}
+        danger={deleting || target?.enabled}
         busy={busyId !== null}
         onConfirm={() => {
-          if (target) void mutate(target, true)
+          if (target) void mutate(target, deleting)
         }}
-        onCancel={() => setTarget(null)}
+        onCancel={() => setConfirmation(null)}
       />
     ),
   }
@@ -209,10 +219,13 @@ export function ManagementList<T extends { id: number; enabled: boolean }>({
   emptyHint,
   prerequisite,
   create,
+  headerAction,
+  createDisabled,
   edit,
   toggle,
   remove,
   deleteHint,
+  toggleHint,
   loadBindingCount,
   extraAction,
   notice,
@@ -228,6 +241,7 @@ export function ManagementList<T extends { id: number; enabled: boolean }>({
     toggle,
     remove,
     deleteHint,
+    toggleHint,
     loadBindingCount,
     extraAction,
     setNotice,
@@ -252,7 +266,7 @@ export function ManagementList<T extends { id: number; enabled: boolean }>({
     clearError()
   }
 
-  const canCreate = !prerequisite && !options?.error && !options?.loading
+  const canCreate = !createDisabled && !prerequisite && !options?.error && !options?.loading
   const allColumns: Column<T>[] = [
     ...columns,
     {
@@ -284,12 +298,13 @@ export function ManagementList<T extends { id: number; enabled: boolean }>({
         filters={filters}
         onRefresh={refresh}
         refreshing={refreshing}
-        actions={
+        actions={<>
+          {headerAction}
           <Button type='button' size='sm' disabled={!canCreate} onClick={() => create()}>
             <Plus className='size-4' />
             {'新建' + label}
           </Button>
-        }
+        </>}
         failure={
           loadError || actionError || detailError?.actionError ? (
             <Alert variant='destructive' className='af-alert-box'>

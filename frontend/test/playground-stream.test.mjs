@@ -365,3 +365,18 @@ test('只展示已收到的会话排队耗时和自动检索阶段', () => {
   assert.equal(state.retrieving, false)
   assert.equal(state.queueMs, 480)
 })
+
+test('skill summaries identify the version in both streamed and restored tool cards', () => {
+  for (const tool of [
+    { displayName: '加载技能', preview: '已加载技能 weekly-report v2' },
+    { displayName: 'load_skill', result: '已加载技能 weekly-report v2' },
+    { displayName: 'read_skill_resource', result: '已读取 weekly-report v2 · references/guide.md' },
+  ]) {
+    const html = renderToStaticMarkup(h(PlaygroundReply, {
+      agentName: '助手', bindings: [], runId: 1, streaming: false,
+      steps: [{ text: '', reasoning: '', tools: [{ ...tool, toolCallId: 'a', argumentsJson: '{}', status: 'success' }] }],
+    }))
+    assert.match(html, /weekly-report v2/)
+    assert.doesNotMatch(html, /load_skill|read_skill_resource/)
+  }
+})

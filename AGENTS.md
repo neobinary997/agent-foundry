@@ -23,6 +23,7 @@
 | 同会话串行、上下文、Agent Loop、Playground 取消 | [运行时](docs/design/agent-runtime.md) |
 | 模型协议、SSE 分片、工具参数拼接 | [模型协议适配](docs/design/agent-runtime.md#模型协议适配) · [协议测试](src/test/java/com/agentfoundry/model/) |
 | 知识库、Embedding、向量存储、RAG 检索 | [知识库](docs/design/knowledge-base.md) |
+| 技能包、ZIP、资源读取、手动激活 | [Agent Skills](docs/design/skills.md) |
 | 远程 MCP、工具权限、截断、同步取消 | [MCP](docs/design/mcp-integration.md) |
 | 飞书接入、ACK、卡片送达、连接故障 | [飞书](docs/design/channel-feishu.md) |
 | 表结构、迁移、数据归属 | [存储约定](docs/architecture.md#存储约定) · [Flyway 脚本](src/main/resources/db/postgresql/) |

@@ -9,6 +9,7 @@ import com.agentfoundry.llm.ModelSummary;
 import com.agentfoundry.mcp.McpServerDirectory;
 import com.agentfoundry.mcp.McpServerSummary;
 import com.agentfoundry.mcp.ToolAllowlist;
+import com.agentfoundry.skill.SkillDirectory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,6 +34,7 @@ public class AgentAdminService {
     private static final int DEFAULT_HISTORY_WINDOW_SIZE = 20;
 
     private final AgentMapper agentMapper;
+    private final SkillDirectory skills;
     private final LlmModelDirectory modelDirectory;
     private final AgentMcpBindingMapper bindingMapper;
     private final McpServerDirectory mcpServerDirectory;
@@ -47,11 +49,13 @@ public class AgentAdminService {
             AgentMcpBindingMapper bindingMapper,
             McpServerDirectory mcpServerDirectory,
             KnowledgeBaseDirectory knowledgeBaseDirectory,
+            SkillDirectory skills,
             ObjectMapper objectMapper,
             AgentBindings channelBindings,
             ApplicationEventPublisher events
     ) {
         this.agentMapper = agentMapper;
+        this.skills = skills;
         this.modelDirectory = modelDirectory;
         this.bindingMapper = bindingMapper;
         this.mcpServerDirectory = mcpServerDirectory;
@@ -143,8 +147,9 @@ public class AgentAdminService {
         String runtimeType = validateRuntimeType(req.runtimeType());
         AgentEntity entity = new AgentEntity();
         configureKnowledge(entity, req);
-        validateModelBinding(runtimeType, req.modelId(), entity.usesKnowledgeTool(), req.runtimeConfigJson());
         int maxSteps = validateMaxSteps(req.maxSteps());
+        validateModelBinding(runtimeType, req.modelId(), entity.usesKnowledgeTool(),
+                usesSkills(req.skillIds(), entity, maxSteps), req.runtimeConfigJson());
         validateMcpBindings(req.mcpBindings());
 
         entity.setName(name);
@@ -162,6 +167,7 @@ public class AgentAdminService {
         entity.setEnabled(req.enabled() == null || req.enabled());
 
         agentMapper.insert(entity);
+        replaceSkills(entity, req.skillIds());
         if (req.knowledgeBaseIds() != null) replaceKnowledge(entity.getId(), req.knowledgeBaseIds());
         if (req.mcpBindings() != null) {
             replaceBindings(entity.getId(), req.mcpBindings());
@@ -171,6 +177,8 @@ public class AgentAdminService {
 
     @Transactional
     public AgentView update(Long id, SaveAgentRequest req) {
+        // Read the binding arrays in a fresh statement after any concurrent editor releases the row.
+        lockAgent(id);
         AgentEntity existing = requireAgent(id);
         String name = req.name().trim();
         AgentEntity duplicate = agentMapper.findByName(name);
@@ -180,8 +188,9 @@ public class AgentAdminService {
 
         String runtimeType = validateRuntimeType(req.runtimeType());
         configureKnowledge(existing, req);
-        validateModelBinding(runtimeType, req.modelId(), existing.usesKnowledgeTool(), req.runtimeConfigJson());
-        int maxSteps = req.maxSteps() != null ? validateMaxSteps(req.maxSteps()) : existing.getMaxSteps();
+        int maxSteps = req.maxSteps() != null ? validateMaxSteps(req.maxSteps()) : validateMaxSteps(existing.getMaxSteps());
+        validateModelBinding(runtimeType, req.modelId(), existing.usesKnowledgeTool(),
+                usesSkills(req.skillIds(), existing, maxSteps), req.runtimeConfigJson());
         if (req.mcpBindings() != null) {
             validateMcpBindings(req.mcpBindings());
         }
@@ -212,6 +221,7 @@ public class AgentAdminService {
         if (agentMapper.update(existing) == 0) {
             throw new BizException(ErrorCode.NOT_FOUND, "Agent 已被删除");
         }
+        replaceSkills(existing, req.skillIds());
         if (req.knowledgeBaseIds() != null) replaceKnowledge(id, req.knowledgeBaseIds());
         if (!wasEnabled && Boolean.TRUE.equals(existing.getEnabled())) {
             events.publishEvent(new AgentEnabled(id));
@@ -224,9 +234,7 @@ public class AgentAdminService {
 
     @Transactional
     public AgentView updateMcpBindings(Long id, List<AgentMcpBindingItem> bindings) {
-        if (agentMapper.lockForBinding(id) == null) {
-            throw new BizException(ErrorCode.NOT_FOUND, "Agent 不存在: id=" + id);
-        }
+        lockAgent(id);
         validateMcpBindings(bindings);
         replaceBindings(id, bindings == null ? List.of() : bindings);
         return toView(requireAgent(id));
@@ -255,6 +263,7 @@ public class AgentAdminService {
         channelBindings.detachAll(id);
         bindingMapper.deleteByAgentId(id);
         agentMapper.deleteKnowledgeBindings(id);
+        agentMapper.deleteSkills(id);
     }
 
     private AgentView toView(AgentEntity entity) {
@@ -276,6 +285,19 @@ public class AgentAdminService {
         if (req.knowledgeTopK() != null) agent.setKnowledgeTopK(req.knowledgeTopK());
         if (req.knowledgeMinScore() != null) agent.setKnowledgeMinScore(req.knowledgeMinScore());
         if (req.knowledgeMaxChars() != null) agent.setKnowledgeMaxChars(req.knowledgeMaxChars());
+    }
+
+    private static boolean usesSkills(List<Long> ids, AgentEntity agent, int steps) {
+        boolean enabled = ids != null ? !ids.isEmpty() : agent.getSkillIds().length > 0;
+        if (enabled && steps < 2) throw new BizException(ErrorCode.BAD_REQUEST, "绑定技能至少需要 2 个推理步骤");
+        return enabled;
+    }
+
+    private void replaceSkills(AgentEntity agent, List<Long> ids) {
+        if (ids == null) return;
+        skills.lockForBinding(ids, Set.of(agent.getSkillIds()));
+        agentMapper.deleteSkills(agent.getId());
+        if (!ids.isEmpty()) agentMapper.insertSkills(agent.getId(), ids);
     }
 
     private void replaceKnowledge(Long id, List<Long> ids) {
@@ -381,7 +403,7 @@ public class AgentAdminService {
         return normalized;
     }
 
-    private void validateModelBinding(String runtimeType, Long modelId, boolean requiresKnowledgeTool, String config) {
+    private void validateModelBinding(String runtimeType, Long modelId, boolean requiresKnowledgeTool, boolean usesSkills, String config) {
         if (RUNTIME_NATIVE.equals(runtimeType)) {
             if (modelId == null) {
                 throw new BizException(ErrorCode.BAD_REQUEST, "NATIVE 模式必须绑定一个具体模型");
@@ -397,6 +419,9 @@ public class AgentAdminService {
                     && (!"OPENAI".equals(model.providerProtocol()) || !model.supportReasoning())) {
                 throw new BizException(ErrorCode.BAD_REQUEST, "低推理强度需要支持推理的 OpenAI 兼容模型");
             }
+            if (usesSkills && !model.supportTools()) {
+                throw new BizException(ErrorCode.BAD_REQUEST, "技能需要支持工具调用的对话模型");
+            }
             if (requiresKnowledgeTool && !model.supportTools()) {
                 throw new BizException(ErrorCode.BAD_REQUEST, "知识库工具检索需要支持工具调用的对话模型");
             }
@@ -409,6 +434,12 @@ public class AgentAdminService {
             throw new BizException(ErrorCode.BAD_REQUEST, "maxSteps 允许配置范围为 1 ~ 30");
         }
         return value;
+    }
+
+    private void lockAgent(Long id) {
+        if (agentMapper.lockForBinding(id) == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "Agent 不存在: id=" + id);
+        }
     }
 
     private AgentEntity requireAgent(Long id) {

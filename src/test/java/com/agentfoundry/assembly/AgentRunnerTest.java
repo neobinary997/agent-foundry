@@ -33,6 +33,7 @@ import com.agentfoundry.runtime.api.TokenUsage;
 import com.agentfoundry.runtime.api.ToolCall;
 import com.agentfoundry.runtime.api.ToolChoice;
 import com.agentfoundry.runtime.api.ToolDefinition;
+import com.agentfoundry.skill.SkillDirectory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -96,7 +97,7 @@ class AgentRunnerTest {
     private void bind(LlmClient client) {
         runner = new AgentRunner(agents, mock(LlmModelDirectory.class),
                 TestChatModels.factory(client, contextWindow, outputLimit),
-                new RunContextBuilder(mcpToolRouter, retrieval, new ObjectMapper()));
+                new RunContextBuilder(mcpToolRouter, retrieval, new ObjectMapper(), mock(SkillDirectory.class)));
     }
 
     @Test
@@ -956,7 +957,7 @@ class AgentRunnerTest {
                                                boolean withMcp, boolean lowEffort) {
         var agent = new AgentRuntimeSpec(5L, "agent", "NATIVE", 1L, "You are helpful.", null, null,
                 maxSteps, timeoutSeconds, 8000, 20, true, kbIds, kbMode, 5, 0.3, 6000,
-                withMcp ? List.of(new McpBindingSpec(1L, null)) : List.of(), lowEffort);
+                withMcp ? List.of(new McpBindingSpec(1L, null)) : List.of(), lowEffort, List.of());
         return new Turn(agent, new RunInput(99L, List.of(), "查一下 1001 订单", "查一下 1001 订单", recorder, traceSink));
     }
 

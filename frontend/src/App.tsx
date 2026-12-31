@@ -75,6 +75,7 @@ const router = createBrowserRouter([
       { path: 'providers', lazy: async () => ({ Component: (await import('./pages/ProvidersPage')).ProvidersPage }) },
       { path: 'knowledge-bases', lazy: async () => ({ Component: (await import('./pages/KnowledgeBasesPage')).KnowledgeBasesPage }) },
       { path: 'models', Component: LegacyModelsRoute },
+      { path: 'skills', lazy: async () => ({ Component: (await import('./pages/SkillsPage')).SkillsPage }) },
       { path: 'mcp-servers', lazy: async () => ({ Component: (await import('./pages/McpServersPage')).McpServersPage }) },
       { path: 'channels', lazy: async () => ({ Component: (await import('./pages/ChannelsPage')).ChannelsPage }) },
       { path: 'agents', lazy: async () => ({ Component: (await import('./pages/AgentsPage')).AgentsPage }) },

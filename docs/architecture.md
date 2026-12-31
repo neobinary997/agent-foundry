@@ -21,6 +21,8 @@ flowchart LR
     IM[channel / playground] --> S[session]
     S --> A[assembly]
     A --> Config[agent]
+    A --> SK[skill]
+    Config --> SK
     A --> KB[knowledge]
     A --> MCP[mcp]
     A --> L[llm]
@@ -44,9 +46,10 @@ flowchart LR
 | [运行装配](design/agent-runtime.md#装配与执行) | `assembly` 读取 Agent 配置，取得已绑定的对话模型，将知识资料、获准工具与会话输入整理为一次运行的上下文。检索来源经独立回调交给 `session`。 |
 | [执行内核](design/agent-runtime.md#步数与超时) | `runtime.api` 提供模型、工具、消息与事件契约。`AgentRuntime` 注入 `ChatModel`，内部循环负责推理、预算、工具协调和终态。内核不依赖 Spring、数据库、密钥或平台业务包。 |
 | [模型配置与调用](design/agent-runtime.md#模型协议适配) | `llm` 校验模型、解密、绑定客户端并管理端点并发。`model` 实现对话和向量协议、流式解析与错误脱敏。知识库通过 `llm` 调用向量模型。 |
+| [技能](design/skills.md) | `skill` 管理技能包和版本，通过绑定 SPI 复核授权。`agent` 管理绑定并读取技能目录，`assembly` 将加载和读取能力装配为本轮工具。 |
 | [知识库](design/knowledge-base.md#agent-检索模式)与 [MCP](design/mcp-integration.md#工具权限) | 各自负责数据与授权。前者检索可用版本，后者维护工具注册表、参数校验与远程调用。两者都不控制推理步骤。 |
 
-**控制台管理**　各有状态配置上下文（`auth`、`llm`、`mcp`、`knowledge`、`agent`、`channel`）在各自包内聚合控制器、服务与持久化实现；`operation` 为纯内存的在途操作注册与取消模块，无持久化表；运行记录管理由 `session` 提供。管理员登录后可测试模型、同步 MCP 工具和管理知识库；飞书接收消息不依赖控制台登录。渠道配置提交后才切换连接，知识库索引任务使用[入队时的配置快照](design/knowledge-base.md#配置与重建)。
+**控制台管理**　各有状态配置上下文（`auth`、`llm`、`mcp`、`knowledge`、`skill`、`agent`、`channel`）在各自包内聚合控制器、服务与持久化实现；`operation` 为纯内存的在途操作注册与取消模块，无持久化表；运行记录管理由 `session` 提供。管理员登录后可测试模型、同步 MCP 工具和管理知识库；飞书接收消息不依赖控制台登录。渠道配置提交后才切换连接，知识库索引任务使用[入队时的配置快照](design/knowledge-base.md#配置与重建)。
 
 ## 存储约定
 

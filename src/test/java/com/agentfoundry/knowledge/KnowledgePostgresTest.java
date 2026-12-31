@@ -1,6 +1,10 @@
 package com.agentfoundry.knowledge;
 
 import com.agentfoundry.agent.AgentAdminService;
+import com.agentfoundry.skill.SkillAdminService;
+import com.agentfoundry.skill.SkillAdminService.Input;
+import com.agentfoundry.skill.SkillAdminService.Save;
+import com.agentfoundry.skill.SkillDirectory;
 import com.agentfoundry.agent.AgentDirectory;
 import com.agentfoundry.agent.AgentMcpBindingItem;
 import com.agentfoundry.channel.ChannelAdminService;
@@ -84,6 +88,55 @@ class KnowledgePostgresTest {
     private ChunkPreviewService previews;
 
     @Test
+    void skillVersionsFollowRunSnapshotButAuthorizationIsCheckedForEveryRead() {
+        tx.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var skills = app.getBean(SkillAdminService.class);
+            var directory = app.getBean(SkillDirectory.class);
+            String md = "---\nname: weekly-report\ndescription: 周报\n---\n按格式输出";
+            String path = "references/guide.md";
+            var created = skills.save(null, new Save(md, List.of(new Input(path, "旧内容")), true, null, null));
+            long id = created.id();
+            long chat = modelAdmin.create(new SaveModelRequest(provider(), "chat", "Chat", 4000, null,
+                    true, false, true, "CHAT", null, null)).id();
+            var agents = List.of("甲", "乙").stream().map(name -> agentAdmin.create(new SaveAgentRequest(
+                    name, null, "NATIVE", null, chat, "回答", null, null, 5, null, null, null, true,
+                    null, null, null, null, null, null, List.of(id))).id()).toList();
+            long agent = agents.getFirst();
+            assertThat(skills.bindingCount(id)).isEqualTo(2);
+            assertThat(skills.list("周报", true)).hasSize(1);
+            var pinned = agentDirectory.findRuntimeSpec(agent).orElseThrow().skills().getFirst();
+            assertThat(directory.load(agent, pinned).paths()).containsExactly(path);
+            assertThat(directory.read(-1, pinned, path)).isNull();
+            assertThat(directory.read(agent, pinned, "../guide.md")).isNull();
+            var update = new Save(md + "新版", List.of(new Input(path, "新内容")), true, 1, true);
+            assertThat(skills.save(id, update).version()).isEqualTo(2);
+            assertThatThrownBy(() -> skills.save(id, update)).isInstanceOf(BizException.class);
+            assertThat(directory.read(agent, pinned, path)).isEqualTo("旧内容");
+            var current = agentDirectory.findRuntimeSpec(agent).orElseThrow().skills().getFirst();
+            assertThat(directory.load(agent, current).body()).endsWith("新版");
+            assertThat(directory.read(agent, current, path)).isEqualTo("新内容");
+            assertThat(skills.export(id).bytes()).isNotEmpty();
+            assertThatThrownBy(() -> skills.toggle(id, false, 1)).isInstanceOf(BizException.class);
+            skills.toggle(id, false, 2);
+            var stale = new Save(md, List.of(), true, 2, true);
+            assertThatThrownBy(() -> skills.save(id, stale)).isInstanceOf(BizException.class);
+            assertThat(directory.read(agent, pinned, path)).isNull();
+            assertThat(directory.load(agent, current)).isNull();
+            assertThat(agentDirectory.findRuntimeSpec(agent).orElseThrow().skills()).isEmpty();
+            assertThat(agentAdmin.getById(agent).skillIds()).containsExactly(id);
+            skills.toggle(id, true, 2);
+            agentAdmin.update(agent, new SaveAgentRequest("甲", null, null, null, chat, "回答", null,
+                    null, 5, null, null, null, true, null, null, null, null, null, null, List.of()));
+            assertThat(directory.read(agent, pinned, path)).isNull();
+            assertThat(skills.bindingCount(id)).isEqualTo(1);
+            skills.delete(id);
+            assertThat(agentAdmin.getById(agents.getLast()).skillIds()).isEmpty();
+            assertThat(directory.load(agents.getLast(), current)).isNull();
+        });
+    }
+
+    @Test
     void deletingSharedResourcesDetachesOnlyTheirBindingsForTheNextRun() {
         tx.executeWithoutResult(status -> {
             status.setRollbackOnly();
@@ -100,7 +153,7 @@ class KnowledgePostgresTest {
             var tools = List.of(new AgentMcpBindingItem(shared, null), new AgentMcpBindingItem(keep, List.of("read")));
             var agents = List.of("甲", "乙").stream().map(name -> agentAdmin.create(new SaveAgentRequest(
                     name, null, "NATIVE", null, chat, "回答", null, null, null, null, null, null, true,
-                    tools, List.of(base), 3, 0.5, 2000, "TOOL")).id()).toList();
+                    tools, List.of(base), 3, 0.5, 2000, "TOOL", null)).id()).toList();
             assertThat(servers.bindingCount(shared)).isEqualTo(2);
             service.toggle(base, false);
             assertThat(agentDirectory.findRuntimeSpec(agents.getFirst()).orElseThrow().usesKnowledgeTool()).isFalse();
@@ -154,11 +207,11 @@ class KnowledgePostgresTest {
                     true, false, true, "CHAT", null, null)).id();
 
             var legacy = new SaveAgentRequest("助手", null, null, null, chatId, "回答", null, null,
-                    null, null, null, null, true, null, null, null, null, null, null);
+                    null, null, null, null, true, null, null, null, null, null, null, null);
             var created = agentAdmin.create(legacy);
             assertThat(created.knowledgeMode()).isEqualTo("AUTO");
             var tool = new SaveAgentRequest("助手", null, null, null, chatId, "回答", null, null,
-                    null, null, null, null, true, null, List.of(base), 3, 0.5, 2000, "TOOL");
+                    null, null, null, null, true, null, List.of(base), 3, 0.5, 2000, "TOOL", null);
             assertThat(agentAdmin.update(created.id(), tool).knowledgeMode()).isEqualTo("TOOL");
             var updated = agentAdmin.update(created.id(), legacy);
             assertThat(updated.knowledgeMode()).isEqualTo("TOOL");
@@ -176,14 +229,14 @@ class KnowledgePostgresTest {
 
     @Configuration
     @ComponentScan(
-            basePackages = {"com.agentfoundry.llm", "com.agentfoundry.agent", "com.agentfoundry.knowledge"},
+            basePackages = {"com.agentfoundry.skill", "com.agentfoundry.llm", "com.agentfoundry.agent", "com.agentfoundry.knowledge"},
             excludeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE,
                     classes = {LocalFileStorage.class, EmbeddingService.class})
     )
     @ComponentScan(basePackages = {"com.agentfoundry.mcp", "com.agentfoundry.channel"}, useDefaultFilters = false,
             includeFilters = @ComponentScan.Filter(type = FilterType.REGEX,
                     pattern = ".*[.](DefaultMcpServerDirectory|McpServerAdminService|McpToolRouter|ChannelAdminService|ChannelAgentBindings)"))
-    @MapperScan(basePackages = {"com.agentfoundry.llm", "com.agentfoundry.agent", "com.agentfoundry.knowledge",
+    @MapperScan(basePackages = {"com.agentfoundry.skill", "com.agentfoundry.llm", "com.agentfoundry.agent", "com.agentfoundry.knowledge",
             "com.agentfoundry.mcp", "com.agentfoundry.channel"},
             annotationClass = org.apache.ibatis.annotations.Mapper.class)
     static class TestContextConfig {
@@ -313,13 +366,13 @@ class KnowledgePostgresTest {
             long base = service.save(null, request(model)).id();
             committedBase = base;
             long id = agentAdmin.create(new SaveAgentRequest("检索权限测试", null, "NATIVE", null, chatId, "测试",
-                    null, null, 5, 120, 8000, 20, true, null, List.of(), 5, 0.3, 6000, "TOOL")).id();
+                    null, null, 5, 120, 8000, 20, true, null, List.of(), 5, 0.3, 6000, "TOOL", null)).id();
             committedAgent = id;
             var ids = List.of(base);
             var token = CancellationToken.none();
             assertThat(retrieval.searchForAgent(id, ids, "未绑定", 5, 0, token)).isEmpty();
             agentAdmin.update(id, new SaveAgentRequest("检索权限测试", null, "NATIVE", null, chatId, "测试",
-                    null, null, 5, 120, 8000, 20, true, null, ids, 5, 0.3, 6000, "TOOL"));
+                    null, null, 5, 120, 8000, 20, true, null, ids, 5, 0.3, 6000, "TOOL", null));
             service.toggle(base, false);
             assertThat(retrieval.searchForAgent(id, ids, "已停用", 5, 0, token)).isEmpty();
             service.toggle(base, true);
@@ -334,7 +387,7 @@ class KnowledgePostgresTest {
             assertThat(retrieval.searchForAgent(id, ids, "已绑定", 5, 0, token)).hasSize(1);
             when(embeddings.embed(eq(model), eq(List.of("途中解绑")), any(), anyInt())).thenAnswer(call -> {
                 agentAdmin.update(id, new SaveAgentRequest("检索权限测试", null, "NATIVE", null, chatId, "测试",
-                        null, null, 5, 120, 8000, 20, true, null, List.of(), 5, 0.3, 6000, "TOOL"));
+                        null, null, 5, 120, 8000, 20, true, null, List.of(), 5, 0.3, 6000, "TOOL", null));
                 return vector;
             });
             assertThat(retrieval.searchForAgent(id, ids, "途中解绑", 5, 0, token)).isEmpty();

@@ -19,6 +19,8 @@
 3. [RunContextBuilder](../../src/main/java/com/agentfoundry/assembly/RunContextBuilder.java) 组装系统提示词、历史、当轮输入和执行限制。自动检索使用无渠道前缀的原始问题。按需检索和获准的远程工具由 [ToolAssembler](../../src/main/java/com/agentfoundry/assembly/ToolAssembler.java) 转成可调用的 Tool。检索正文和调用参数的保存限制见[历史与运行记录](knowledge-base.md#历史与运行记录)。
 4. [AgentRuntime](../../src/main/java/com/agentfoundry/runtime/AgentRuntime.java) 用构造器接收模型，每次执行创建独立的 [AgentLoop](../../src/main/java/com/agentfoundry/runtime/internal/AgentLoop.java)。内核通过 [RunRecorder](../../src/main/java/com/agentfoundry/runtime/api/RunRecorder.java) 回传消息和终态。[SessionRunRecorder](../../src/main/java/com/agentfoundry/session/SessionRunRecorder.java) 绑定可信的会话与 Run，另行保存检索摘要。终态先记录再通知。会话开始和检索开始由平台扩展事件表达。
 
+绑定技能的 Agent 还会装配[技能目录与内置工具](skills.md#运行流程)。显式加载在首步模型请求前执行，共用工具的超时、取消、记录与事件处理。推理步数只统计模型步骤。
+
 ## Playground 历史与运行记录
 
 - [会话存储](../../src/main/java/com/agentfoundry/session/DefaultPlaygroundSessionStore.java)在同一快照中先找用户消息边界，再取完整窗口。`beforeId` 必须是本人可见的用户消息，`afterId` 可指向尚未结束的轮次。游标失效时返回最新窗口并标记 `reset`。写入与清理按[会话归属](../business-rules.md#playground-归属)处理。

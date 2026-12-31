@@ -3,6 +3,7 @@ package com.agentfoundry.agent;
 import com.agentfoundry.knowledge.KnowledgeBaseDirectory;
 import com.agentfoundry.mcp.McpBindingSpec;
 import com.agentfoundry.mcp.ToolAllowlist;
+import com.agentfoundry.skill.SkillDirectory;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
@@ -20,17 +21,20 @@ class DefaultAgentDirectory implements AgentDirectory {
     private final AgentMapper agentMapper;
     private final AgentMcpBindingMapper bindingMapper;
     private final KnowledgeBaseDirectory knowledge;
+    private final SkillDirectory skills;
     private final ObjectMapper objectMapper;
 
     DefaultAgentDirectory(
             AgentMapper agentMapper,
             AgentMcpBindingMapper bindingMapper,
             KnowledgeBaseDirectory knowledge,
+            SkillDirectory skills,
             ObjectMapper objectMapper
     ) {
         this.agentMapper = agentMapper;
         this.bindingMapper = bindingMapper;
         this.knowledge = knowledge;
+        this.skills = skills;
         this.objectMapper = objectMapper;
     }
 
@@ -98,7 +102,8 @@ class DefaultAgentDirectory implements AgentDirectory {
                 entity.getKnowledgeMinScore(),
                 entity.getKnowledgeMaxChars(),
                 bindings,
-                NativeRuntimeConfig.lowReasoningEffort(objectMapper, entity.getRuntimeConfigJson())
+                NativeRuntimeConfig.lowReasoningEffort(objectMapper, entity.getRuntimeConfigJson()),
+                skills.enabled(List.of(entity.getSkillIds()))
         ));
     }
 

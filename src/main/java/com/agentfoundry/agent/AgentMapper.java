@@ -55,5 +55,11 @@ interface AgentMapper {
 
     int insertKnowledgeBindings(@Param("id") Long id, @Param("ids") List<Long> ids);
 
+    long countSkillBindings(long skillId);
+    boolean hasActiveSkill(long agentId, long skillId);
+    void detachSkill(long skillId);
+    void deleteSkills(long agentId);
+    void insertSkills(long agentId, List<Long> ids);
+
     int deleteById(@Param("id") Long id);
 }

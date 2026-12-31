@@ -200,6 +200,15 @@ export function apiRequest<T>(path: string, options: RequestOptions = {}): Promi
   return request(path, options, 'application/json', readApiResponse<T>)
 }
 
+export function apiZip(path: string, signal: AbortSignal): Promise<Blob> {
+  return request(path, { signal }, 'application/zip, application/json', async (response) => {
+    const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+    if (response.ok && type === 'application/zip') return response.blob()
+    await readApiResponse(response)
+    throw new ApiError('INVALID_ZIP', '服务未返回 ZIP 文件', response.status)
+  })
+}
+
 export function apiStream(path: string, options: RequestOptions): Promise<Response> {
   return request(path, options, 'text/event-stream, application/json', async (response) => {
     const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()

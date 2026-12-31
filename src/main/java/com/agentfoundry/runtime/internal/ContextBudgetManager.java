@@ -2,6 +2,7 @@ package com.agentfoundry.runtime.internal;
 
 import com.agentfoundry.runtime.api.LlmMessage;
 import com.agentfoundry.runtime.api.LlmRole;
+import com.agentfoundry.runtime.api.ModelException;
 import com.agentfoundry.runtime.api.RunOptions;
 import com.agentfoundry.runtime.api.ToolCall;
 import com.agentfoundry.runtime.api.ToolDefinition;
@@ -112,6 +113,7 @@ final class ContextBudgetManager {
         int latestProtectedToolStart = findLatestToolGroupStart(working, safeTurnStart);
         for (int i = 0; i < latestProtectedToolStart && applyCalibration(rawEstimate) > targetLimitTokens; i++) {
             LlmMessage msg = working.get(i);
+            if (i >= safeTurnStart && retained(msg)) continue;
             if (msg.role() == LlmRole.TOOL && msg.content() != null && msg.content().length() > MASK_MIN_CHARS) {
                 LlmMessage masked = maskToolMessage(msg);
                 working.set(i, masked);
@@ -140,6 +142,7 @@ final class ContextBudgetManager {
             int totalToolChars = 0;
             for (int i = 0; i < working.size(); i++) {
                 LlmMessage msg = working.get(i);
+                if (i + first >= safeTurnStart && retained(msg)) continue;
                 if (msg.role() == LlmRole.TOOL && msg.content() != null && msg.content().length() > EMERGENCY_MIN_TOOL_CHARS) {
                     toolIndices.add(i);
                     totalToolChars += msg.content().length();
@@ -166,8 +169,16 @@ final class ContextBudgetManager {
         }
 
         int finalEstimate = applyCalibration(rawEstimate);
+        if (finalEstimate > inputBudgetTokens && working.stream().anyMatch(this::retained)) {
+            throw new ModelException(ModelException.Kind.FAILED,
+                    "本轮必要指令超出上下文预算，请精简任务或增大模型上下文窗口");
+        }
         boolean compacted = maskedCount > 0 || droppedTurns > 0;
         return new PreparedContext(List.copyOf(working), finalEstimate, compacted, maskedCount, droppedTurns);
+    }
+
+    private boolean retained(LlmMessage msg) {
+        return msg.role() == LlmRole.TOOL && !msg.isToolError() && runTools.retainResult(msg.toolName());
     }
 
     private static int findLatestToolGroupStart(List<LlmMessage> messages, int currentTurnStart) {

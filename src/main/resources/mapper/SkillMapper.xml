@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agentfoundry.skill.SkillMapper">
+    <sql id="columns">id, name, description, enabled, version, resource_count</sql>
+    <select id="list" resultType="com.agentfoundry.skill.SkillDirectory$Summary">
+        SELECT <include refid="columns"/> FROM skill
+        <where>
+            <if test="enabled != null">AND enabled = #{enabled}</if>
+            <if test="keyword != null">
+                AND (strpos(lower(name), lower(#{keyword})) &gt; 0 OR strpos(lower(description), lower(#{keyword})) &gt; 0)
+            </if>
+        </where>
+        ORDER BY id DESC
+    </select>
+    <select id="byIds" resultType="com.agentfoundry.skill.SkillDirectory$Summary">
+        SELECT <include refid="columns"/> FROM skill WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        <if test="!lock">AND enabled</if>
+        ORDER BY id
+        <if test="lock">FOR SHARE</if>
+    </select>
+    <select id="find" resultType="com.agentfoundry.skill.SkillDirectory$Summary">
+        SELECT <include refid="columns"/> FROM skill WHERE id = #{id}
+        <if test="lock">FOR UPDATE</if>
+    </select>
+    <select id="markdown" resultType="string">
+        SELECT v.markdown FROM skill_version v JOIN skill s ON s.id = v.skill_id
+        WHERE v.skill_id = #{id} AND v.version = #{version}
+        <if test="enabledOnly">AND s.enabled</if>
+    </select>
+    <select id="files" resultType="com.agentfoundry.skill.SkillPackage$File">
+        SELECT path, content, readable FROM skill_resource
+        WHERE skill_id = #{id} AND version = #{version} ORDER BY path
+    </select>
+    <select id="paths" resultType="string">
+        SELECT path FROM skill_resource WHERE skill_id = #{id} AND version = #{version} AND readable ORDER BY path
+    </select>
+    <select id="read" resultType="com.agentfoundry.skill.SkillPackage$File">
+        SELECT r.path, r.content, r.readable FROM skill_resource r JOIN skill s ON s.id = r.skill_id
+        WHERE r.skill_id = #{id} AND r.version = #{version} AND r.path = #{path} AND r.readable AND s.enabled
+    </select>
+    <select id="create" resultType="long" affectData="true" flushCache="true">
+        INSERT INTO skill (name, description, enabled, resource_count)
+        VALUES (#{name}, #{description}, #{enabled}, #{count}) RETURNING id
+    </select>
+    <update id="update">
+        UPDATE skill SET name = #{name}, description = #{description}, enabled = #{enabled},
+            resource_count = #{count}, version = version + 1 WHERE id = #{id}
+    </update>
+    <update id="toggle">UPDATE skill SET enabled = #{enabled} WHERE id = #{id}</update>
+    <insert id="addVersion">
+        INSERT INTO skill_version (skill_id, version, markdown) VALUES (#{id}, #{version}, #{markdown})
+    </insert>
+    <insert id="addFiles">
+        INSERT INTO skill_resource (skill_id, version, path, content, readable) VALUES
+        <foreach collection="files" item="file" separator=",">
+            (#{id}, #{version}, #{file.path}, #{file.content}, #{file.readable})
+        </foreach>
+    </insert>
+    <delete id="deleteFiles">DELETE FROM skill_resource WHERE skill_id = #{id}</delete>
+    <delete id="deleteVersions">DELETE FROM skill_version WHERE skill_id = #{id}</delete>
+    <delete id="delete">DELETE FROM skill WHERE id = #{id}</delete>
+</mapper>

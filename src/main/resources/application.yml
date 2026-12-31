@@ -17,6 +17,7 @@ logging:
   level:
     com.lark.oapi: OFF
     # 禁止 MyBatis 调试输出密码哈希和认证事件的绑定参数。
+    com.agentfoundry.skill.SkillMapper: OFF
     com.agentfoundry.auth.SysUserMapper: OFF
     com.agentfoundry.auth.SysLoginLogMapper: OFF
     com.agentfoundry.knowledge.KnowledgeMapper: OFF

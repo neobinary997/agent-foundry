@@ -8,6 +8,7 @@ import type { AgentMcpBindingView } from '../api/agents'
 import {
   formatCacheHitRate,
   isKnowledgeTool,
+  skillLabel,
   isLengthTruncatedReason,
   toolLabel,
   type ReplyStep,
@@ -35,6 +36,7 @@ function ToolCall({
   const status = tool.status === 'running' && !streaming ? 'incomplete' : tool.status
   const [label, color] = toolStatuses[status]
   const result = tool.result ?? tool.preview
+  const skill = skillLabel(tool.displayName)
   return (
     <Collapsible className='af-pg-call'>
       <CollapsibleTrigger>
@@ -43,7 +45,7 @@ function ToolCall({
         ) : (
           <Wrench size={14} className='text-muted-foreground' aria-hidden='true' />
         )}
-        <span className='af-pg-call-name'>{toolLabel(tool.displayName, bindings)}</span>
+        <span className='af-pg-call-name'>{skill && status === 'success' && result ? result : toolLabel(tool.displayName, bindings)}</span>
         {tool.durationMs != null && <span className='af-mono af-field-hint'>{tool.durationMs} ms</span>}
         <Badge variant='secondary' className={`af-badge af-badge-${color}`}>
           {label}
@@ -51,7 +53,9 @@ function ToolCall({
         <ChevronRight className='af-pg-chevron text-muted-foreground' size={14} aria-hidden='true' />
       </CollapsibleTrigger>
       <CollapsibleContent>
-        {isKnowledgeTool(tool.displayName) ? (
+        {skill ? (
+          <div className='af-field-hint'>{status === 'error' ? result : '仅保留加载摘要，技能指令与资源正文不会进入工具记录。'}</div>
+        ) : isKnowledgeTool(tool.displayName) ? (
           <div className='af-field-hint'>已隐藏查询内容和分片正文。可在运行详情查看检索摘要。</div>
         ) : (
           <div className='grid gap-2'>

@@ -162,7 +162,7 @@ class DefaultLlmModelDirectory implements LlmModelDirectory {
             return "Agent 须绑定已启用的对话模型";
         }
         if (requireTools && !Boolean.TRUE.equals(model.getSupportTools())) {
-            return "知识库工具检索需要支持工具调用的对话模型";
+            return "当前 Agent 需要支持工具调用的对话模型";
         }
         return null;
     }

@@ -7,7 +7,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { DialogFrame, FieldGroup } from './saas-ui/form-dialog'
 import { knowledgeModeLabels } from '../api/agents'
 import { getRunDetail, type AgentRunDetailView, type KnowledgeTrace } from '../api/runs'
-import { isKnowledgeTool } from '../utils/playground-messages'
+import { isKnowledgeTool, skillLabel } from '../utils/playground-messages'
 
 function runStatusMeta(status: string) {
   switch (status) {
@@ -229,7 +229,7 @@ export function RunDetailDialog({ runId, onClose }: { runId: number; onClose: ()
                         ? '用户输入'
                         : msg.role === 'ASSISTANT'
                           ? '模型输出'
-                          : `工具返回 · ${isKnowledgeTool(msg.toolName) ? '知识库检索' : msg.toolName ?? ''}`}
+                          : `工具返回 · ${isKnowledgeTool(msg.toolName) ? '知识库检索' : skillLabel(msg.toolName) ?? msg.toolName ?? ''}`}
                     </strong>
                     <span className='af-mono'>#{msg.id}</span>
                   </div>
@@ -249,7 +249,9 @@ export function RunDetailDialog({ runId, onClose }: { runId: number; onClose: ()
                   {msg.toolCalls && msg.toolCalls.length > 0 && (
                     <div className='grid gap-1.5'>
                       {msg.toolCalls.map((tc) =>
-                        isKnowledgeTool(tc.name) ? (
+                        skillLabel(tc.name) ? (
+                          <div key={tc.id} className='af-muted text-xs'>{skillLabel(tc.name)} · 参数已隐藏</div>
+                        ) : isKnowledgeTool(tc.name) ? (
                           <div key={tc.id} className='af-muted text-xs'>
                             调用知识库检索 · 查询内容已隐藏
                           </div>

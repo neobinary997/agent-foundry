@@ -31,6 +31,8 @@ AgentFoundry 将模型协议适配、知识库检索、远程 MCP 工具编排�
 - **模型协议适配与 Prompt Cache 遥测**
   - 统一适配 OpenAI 兼容与 Anthropic 协议，支持流式正文与思考过程（`reasoning_content` / `thinking`）、模型连通性测试（支持在途取消）及错误脱敏。
   - 原生解析 OpenAI / DashScope / DeepSeek / Anthropic 的 Prompt Cache 命中 Token，Anthropic 请求自动注入 `ephemeral` 缓存断点，在 Playground 实时展示每步耗时、Token 与缓存命中率。
+- **[Agent Skills](docs/design/skills.md)**
+  - 在控制台维护 SKILL.md 和资源，支持 ZIP 导入导出，多个 Agent 可以共享技能。模型按需加载，也可以在 Playground 或飞书使用 `/技能名` 手动指定。暂不执行包内脚本。
 - **远程 MCP 工具编排**
   - 基于官方 MCP Java SDK 支持远程 `STREAMABLE_HTTP` 与 `SSE`，提供 Agent 级工具白名单与命名空间隔离、参数 JSON Schema 前置校验及结构化结果截断。
   - 发往模型的 Schema 自动精简元字段与冗长正则以降低每步固定 Token 开销（本地校验保留完整 Schema）；同一步内连续声明 `readOnlyHint = true` 的只读工具自动虚拟线程并发执行并按原序归集。详见[远程 MCP 设计](docs/design/mcp-integration.md)。
@@ -54,6 +56,7 @@ flowchart LR
     Session --> Assembly[assembly 上下文装配]
     Assembly --> Runtime[runtime Agent 执行内核]
     Assembly --> LLM[llm 模型绑定] --> Model[model 协议适配]
+    Assembly -.-> Skill[skill 技能与资源]
     Assembly -.-> Knowledge[knowledge 知识库检索]
     Assembly -.-> MCP[mcp 远程工具路由]
     style Runtime stroke-width:2px
