@@ -31,3 +31,31 @@ node --test scripts/logistics-gate.test.mjs
 1. 仅在隔离测试 Agent 复刻基线配置。技能管理导入 A，核对后启用，测试 Agent 只绑定该技能。新会话将原命令首词换为 `/logistics-exception-batcha`，余文逐字相同。同名导入会冲突，等长别名与新版本号仍可能影响分词。严格同名对照需在独立空实例分别导入原包和恢复原名及顶层目录名的候选。
 2. 按[真实对照前置条件](logistics-baseline.md#真实对照前置条件)先确认预算和停止条件，再分空历史、相同历史前缀交错重复原版与候选。锁定授权、快照与模型，逐次保存脱敏测量与可信调用投影，补服务端时间线。核验完整分页、12 笔去重、3 笔异常、专属指标、证据、未知与冲突转人工。单列失败，记录输出、缓存、峰值、重试、批次和全程。按基线波动预登记阈值，门禁失败或未达改善即撤回。
 3. A 回退时在测试 Agent 取消 A，恢复只绑定原 logistics-exception-triage v2，保存并核对，再停用专用 A。新建会话恢复原命令。原技能始终保留，同名 ZIP 不用于覆盖。
+
+## B · #279
+
+只从原 v2 取相同的元数据，替换[主指令](../../src/test/resources/logistics/instructions.md)和[参考 SOP](../../src/test/resources/logistics/exception-sop.md)，保留一次必读及续读路径，不含 A 调度指引。输出同目录 logistics-exception-briefb.zip。以下命令分别生成 A、B，均只读原包。
+
+```sh
+mvn -o -B -ntp -Dlogistics.v2=.run/efficiency/v2.zip '-Dtest=LogisticsPackageTest#batchDetails' test
+mvn -o -B -ntp -Dlogistics.v2=.run/efficiency/v2.zip '-Dtest=LogisticsPackageTest#compactInstructions,McpSupportTest,SkillContextTest,ContextBudgetManagerTest,SessionLayerTest,AgentRuntimeTest,SessionDispatcherTest#playgroundMetrics,McpClientManagerFailureTest#routerValidatesJsonAndSchemaBeforeCallingRemoteServer' test
+```
+
+98 未压缩，按实际请求估算累计 29444。其中主指令 6867、schema 5274、SOP 5136、详情 3492、列表 3024、客服 911；其余为当前消息 2193、目录 1512、系统 927、框架 108。技能两项共 12003（40.8%），故先消除重复文字。实际供应商输入 43716，差额 14272 不外推。缓存读已包含在输入中，写入未知。
+
+[假模型](../../src/test/java/com/agentfoundry/assembly/SkillRequestReplay.java)通过真实 SkillDirectory、SkillContext 和 AgentRuntime 取前两次请求中的完整工具消息，沿用 RunMetrics 的逐消息估算。第 1 次仅主指令，第 2–9 次含两项。其余来源逐步固定为 98 的估算值，未重建历史正文。以下均为未校准估算，不能换算实际节省或费用。
+
+| 包 | 主指令 / SOP 单次 | 第 1 至 9 次请求估算 | 合计 |
+| --- | --- | --- | --- |
+| v2 | 763 / 642 | 1728、2412、2871、3201、3376、3711、3799、4107、4239 | 29444 |
+| B | 444 / 261 | 1409、1712、2171、2501、2676、3011、3099、3407、3539 | 23525 |
+
+B 固定轨迹差 5919（20.1%）。A 单次为 819 / 642，若仍走九轮会多 504，须观察是否真的减少往返。两者都不改变工具 schema、业务结果、权限、上下文预算或截断。
+
+| 核查项 | B 保留位置和失败处理 |
+| --- | --- |
+| 快照与覆盖 | 主指令固定快照与筛选、列表和客服游标到 null、去重核对四项总数。完整空结果、未知单、失败、缺失和不完整分列。 |
+| 分类与证据 | 主指令保留每笔详情、实际 ID 和来源。SOP 明确停滞严格超过 168h、引用两项原值，配送失败引用失败码与描述、核对地址争议双方。 |
+| 安全与缺口 | 主指令限制只读和人工处置，未知、冲突转人工。资源缺失仅报已核事实和保守建议。回放验证资源不可用、解绑拒绝。通用回归另核对猜路径、非法参数、长文本续读、历史配对、摘要脱敏及紧预算下指令保留或明确失败。 |
+
+B 手测从原版重新开始，仅绑定 B，命令首词换成 `/logistics-exception-briefb`，其余按上述两组规程。检查实际工具顺序、额外补查及证据是否完整。回退时解绑 B、恢复原 v2 并保存核对，停用专用 B，另开会话用原命令。两包均待 Neo 手测、小栖独立核验。离线门禁使用合成输入，不能证明候选模型回答正确。
