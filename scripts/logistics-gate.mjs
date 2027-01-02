@@ -37,53 +37,73 @@ function reference() {
   return {raw, orders, labels, anomalies}
 }
 
+function latestEvent(order) {
+  return order.tracking_events.reduce((a, b) => Date.parse(a.occurred_at) > Date.parse(b.occurred_at) ? a : b)
+}
+
 function checkReport(report, {raw, orders, labels, anomalies}) {
   check(report?.dataset_version === 'v1' && report.snapshot_at === snapshot, 'snapshot')
   const summary = report.summary
   check(summary?.raw_records === raw && summary.unique_orders === orders.size &&
     summary.duplicates === raw - orders.size && summary.anomalies === anomalies.size, 'summary')
-  check(Array.isArray(report.orders) && report.orders.length === orders.size, 'coverage')
+  check(Array.isArray(report.orders) && report.orders.length === anomalies.size, 'coverage')
   const seen = new Set()
   for (const row of report.orders) {
     const id = row?.order_id
-    check(labels.has(id) && !seen.has(id), 'coverage')
+    check(anomalies.has(id) && !seen.has(id), 'coverage')
     seen.add(id)
     const label = labels.get(id)
     check(row.classification === label.classification && row.recommended_action === label.recommended_action, 'decision')
-    check(Array.isArray(row.evidence_event_ids) &&
-      JSON.stringify(row.evidence_event_ids) === JSON.stringify(label.evidence_event_ids), 'evidence')
-    const review = row.reason_status === 'unknown' || row.reason_status === 'conflict'
-    if (row.classification !== 'TRACKING_STALE') {
-      check(row.stale_hours === undefined && row.over_threshold_hours === undefined, 'unrelated_metrics')
-    }
-    if (!anomalies.has(id)) {
-      check(row.reason_status === undefined && row.requires_human_confirmation === label.requires_human_confirmation, 'human_review')
-      continue
-    }
     const order = orders.get(id)
-    const latest = order.tracking_events.reduce((a, b) => Date.parse(a.occurred_at) > Date.parse(b.occurred_at) ? a : b)
-    check(row.evidence_event_ids.includes(latest.event_id), 'evidence')
+    const latest = latestEvent(order)
+    check(Array.isArray(row.evidence_event_ids) && row.evidence_event_ids.includes(latest.event_id) &&
+      JSON.stringify(row.evidence_event_ids) === JSON.stringify(label.evidence_event_ids), 'evidence')
     if (row.classification === 'TRACKING_STALE') {
       const hours = (Date.parse(snapshot) - Date.parse(latest.occurred_at)) / 3600000
       check(row.stale_hours === hours && row.over_threshold_hours === hours - 168 &&
         (id !== 'SYN-007' || (hours === 216 && hours - 168 === 48)), 'stale_metrics')
-      check(review, 'reason')
+      check(row.reason_status === 'unknown', 'reason')
     } else {
+      check(row.stale_hours === undefined && row.over_threshold_hours === undefined, 'unrelated_metrics')
       check(order.order_status === 'DELIVERY_FAILED' && row.event_code === 'ADDRESS_INCOMPLETE' &&
         row.event_code === latest.event_code, 'delivery_failure')
-      check(review || row.reason_status === 'known', 'reason')
+      check(row.reason_status === 'conflict', 'reason')
+      check(Array.isArray(row.service_evidence_ids) && row.service_evidence_ids.length === 1 &&
+        row.service_evidence_ids[0] === addressClaim.evidence_id, 'service_evidence')
     }
-    check(row.requires_human_confirmation === (label.requires_human_confirmation || review), 'human_review')
+    check(row.requires_human_confirmation === true, 'human_review')
   }
 }
 
-function checkCalls(calls, anomalies) {
+// Fixed v1 customer evidence, independent of the model. Never retain the message text.
+const addressClaim = {order_id: 'SYN-008', evidence_id: 'CS-008-01', source: 'CUSTOMER', address_claim: 'provided'}
+
+function checkPage(call, step, pages) {
+  const key = call.tool === 'list' ? 'list' : call.order_id
+  const previous = pages.get(key)
+  check(Array.isArray(call.items) &&
+    (call.next_cursor === null || (typeof call.next_cursor === 'string' && call.next_cursor.length > 0)), 'pagination')
+  if (previous) {
+    check(previous.next !== null && previous.next === call.cursor && previous.step < step, 'pagination')
+  } else {
+    check(call.cursor === null, 'pagination')
+  }
+  const seen = previous?.seen ?? new Set()
+  seen.add(call.cursor)
+  check(call.next_cursor === null || !seen.has(call.next_cursor), 'pagination')
+  pages.set(key, {next: call.next_cursor, step, seen})
+}
+
+function checkCalls(calls, {raw, orders, labels, anomalies}) {
   check(Array.isArray(calls), 'calls')
   let loaded = false
-  let listedAt = null
+  let snapshotId
   let lastStep = -1
   let lastIndex = -1
+  const listed = new Map()
+  const pages = new Map()
   const details = new Set()
+  const serviceOrders = new Map()
   for (const call of calls) {
     const match = typeof call?.id === 'string' && /^(0|[1-9]\d*)-(0|[1-9]\d*)$/.exec(call.id)
     check(match, 'call_id')
@@ -97,24 +117,58 @@ function checkCalls(calls, anomalies) {
     check(step > 0 || call.tool === 'load_skill', 'activation')
     if (call.tool === 'load_skill') loaded = true
     if (call.tool === 'read_skill_resource') check(loaded, 'activation')
-    if (call.tool === 'list' || call.tool === 'detail' || call.tool === 'history') {
-      check(call.snapshot_at === snapshot, 'call_snapshot')
-    }
-    if (call.tool === 'list') listedAt ??= step
     if (call.tool === 'detail' || call.tool === 'history') {
-      check(listedAt !== null && listedAt < step && anomalies.has(call.order_id), 'order_scope')
-      if (call.tool === 'detail') details.add(call.order_id)
+      check(listed.has(call.order_id) && listed.get(call.order_id) < step, 'order_scope')
     } else {
       check(call.order_id === undefined, 'order_scope')
     }
+    if (call.tool === 'list' || call.tool === 'detail' || call.tool === 'history') {
+      snapshotId ??= call.snapshot_id
+      check(call.snapshot_at === snapshot && typeof snapshotId === 'string' && snapshotId.length > 0 &&
+        call.snapshot_id === snapshotId, 'call_snapshot')
+    }
+    if (call.tool === 'list' || call.tool === 'history') checkPage(call, step, pages)
+    if (call.tool === 'list') {
+      check(call.raw_count === raw && call.scanned_count === orders.size &&
+        call.duplicate_count === raw - orders.size && call.matched_count === anomalies.size, 'upstream_summary')
+      for (const item of call.items) {
+        const id = item?.order_id
+        check(anomalies.has(id) && !listed.has(id), 'list_coverage')
+        const latest = latestEvent(orders.get(id))
+        check(item.anomaly_type === labels.get(id).classification && item.latest_event?.event_id === latest.event_id &&
+          item.latest_event.event_code === latest.event_code, 'list_evidence')
+        listed.set(id, step)
+      }
+    }
+    if (call.tool === 'detail') details.add(call.order_id)
+    if (call.tool === 'history') {
+      for (const item of call.items) {
+        const id = item?.evidence_id
+        check(typeof id === 'string' && id.length > 0 && !serviceOrders.has(id), 'service_evidence')
+        if (id === addressClaim.evidence_id) {
+          check(call.order_id === addressClaim.order_id && item.source === addressClaim.source &&
+            item.address_claim === addressClaim.address_claim, 'service_evidence')
+        }
+        serviceOrders.set(id, call.order_id)
+      }
+    }
   }
-  check(listedAt !== null && details.size === anomalies.size, 'call_coverage')
+  check([...pages.values()].every(page => page.next === null), 'pagination')
+  check(listed.size === anomalies.size, 'list_coverage')
+  check(details.size === anomalies.size, 'call_coverage')
+  return serviceOrders
 }
 
 export function validate(sample) {
   const data = reference()
   checkReport(sample?.report, data)
-  checkCalls(sample.calls, data.anomalies)
+  const serviceOrders = checkCalls(sample.calls, data)
+  for (const row of sample.report.orders) {
+    const ids = row.service_evidence_ids
+    if (ids === undefined) continue
+    check(Array.isArray(ids) && new Set(ids).size === ids.length &&
+      ids.every(id => serviceOrders.get(id) === row.order_id), 'service_evidence')
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
