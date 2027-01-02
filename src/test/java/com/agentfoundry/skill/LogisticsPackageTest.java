@@ -91,6 +91,14 @@ class LogisticsPackageTest {
         assertThat(results).noneMatch(message -> message.isToolError());
         assertThat(results.getFirst().content()).contains(SkillPackage.instructions(pack.markdown()));
         assertThat(results.getLast().content()).isEqualTo(SkillPackage.text(pack.resources().getFirst().content()));
+        if (pack.name().equals("logistics-exception-briefb")) {
+            assertThat(results.getLast().content())
+                    .contains("metrics.stale_hours", "metrics.threshold_hours", "metrics.exceeded_hours",
+                            "门禁 JSON 时将 metrics.exceeded_hours 原值映射到 over_threshold_hours，不重算",
+                            "details.failure_event_code", "details.event_id",
+                            "latest_event.event_code", "latest_event.event_id", "缺失或不符转人工，不补造")
+                    .doesNotContain("metrics.over_threshold_hours");
+        }
         when(mapper.read(2, version, SOP)).thenReturn(null);
         var missing = SkillRequestReplay.capture(directory, summary, SOP).getLast();
         assertThat(missing.isToolError()).isTrue();
