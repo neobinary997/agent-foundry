@@ -1,10 +1,15 @@
 package com.agentfoundry.session;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.agentfoundry.agent.AgentDirectory;
 import com.agentfoundry.agent.AgentRuntimeSpec;
 import com.agentfoundry.assembly.AgentRunner;
 import com.agentfoundry.assembly.RunContextBuilder;
 import com.agentfoundry.assembly.RunInput;
+import com.agentfoundry.auth.CurrentUser;
 import com.agentfoundry.common.concurrent.InMemoryKeyedSerialExecutor;
 import com.agentfoundry.common.exception.BizException;
 import com.agentfoundry.common.exception.ErrorCode;
@@ -13,8 +18,14 @@ import com.agentfoundry.knowledge.KnowledgeRetrievalService;
 import com.agentfoundry.llm.ChatModelFactory;
 import com.agentfoundry.llm.LlmModelDirectory;
 import com.agentfoundry.mcp.McpBindingSpec;
+import com.agentfoundry.mcp.McpServerConfig;
+import com.agentfoundry.mcp.McpToolDescriptor;
 import com.agentfoundry.mcp.McpToolRouter;
+import com.agentfoundry.mcp.McpTransportType;
+import com.agentfoundry.mcp.ToolExecutionResult;
 import com.agentfoundry.mcp.ToolRegistry;
+import com.agentfoundry.playground.PlaygroundController;
+import com.agentfoundry.playground.PlaygroundService;
 import com.agentfoundry.runtime.api.AgentEvent;
 import com.agentfoundry.runtime.api.AgentEventListener;
 import com.agentfoundry.runtime.api.AgentRunResult;
@@ -23,7 +34,10 @@ import com.agentfoundry.runtime.api.ChatModel;
 import com.agentfoundry.runtime.api.ChatRequest;
 import com.agentfoundry.runtime.api.LlmMessage;
 import com.agentfoundry.runtime.api.LlmResponse;
+import com.agentfoundry.runtime.api.LlmStreamHandler;
+import com.agentfoundry.runtime.api.ModelException;
 import com.agentfoundry.runtime.api.RunFailureCode;
+import com.agentfoundry.runtime.api.TokenUsage;
 import com.agentfoundry.runtime.api.ToolCall;
 import com.agentfoundry.skill.SkillDirectory;
 import org.junit.jupiter.api.AfterEach;
@@ -32,15 +46,23 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 import tools.jackson.databind.ObjectMapper;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -57,6 +79,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 class SessionDispatcherTest {
     private final InMemoryKeyedSerialExecutor queue = new InMemoryKeyedSerialExecutor();
@@ -68,6 +93,7 @@ class SessionDispatcherTest {
     private final AgentRunner.Execution executor = mock(AgentRunner.Execution.class);
     private final ChatModel client = mock(ChatModel.class);
     private final KnowledgeRetrievalService retrieval = mock(KnowledgeRetrievalService.class);
+    private final SkillDirectory skills = mock(SkillDirectory.class);
     private AgentRunner runner;
     private final ChatSessionEntity session = new ChatSessionEntity();
     private AgentRuntimeSpec agentSpec;
@@ -110,9 +136,127 @@ class SessionDispatcherTest {
         when(tools.resolveTools(any(), any(), anyBoolean()))
                 .thenReturn(new McpToolRouter.Resolution(ToolRegistry.empty(), Map.of()));
         runner = spy(new AgentRunner(agents, models, factory,
-                new RunContextBuilder(tools, retrieval, json, mock(SkillDirectory.class))));
+                new RunContextBuilder(tools, retrieval, json, skills)));
         dispatcher = new DefaultSessionDispatcher(queue, new SessionContextLoader(messages, json),
                 runner, json, sessions, messages, runs, new RunRegistration(sessions, runs));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"empty,false,false", "prefix,true,false", "failure,false,true"})
+    void playgroundMetrics(String sample, boolean history, boolean fail) throws Exception {
+        var skill = new SkillDirectory.Summary(3, "guide", "PRIVATE-catalog", true, 1, 1);
+        agentSpec = new AgentRuntimeSpec(1, "sample", "NATIVE", 2L, "PRIVATE-system", null, null,
+                3, 30, 8000, 20, true, List.of(), "AUTO", 5, 0.3, 6000,
+                List.of(new McpBindingSpec(1L, null)), true, List.of(skill));
+        when(skills.load(1L, skill)).thenReturn(new SkillDirectory.Instructions("PRIVATE-guide".repeat(30), List.of("ref")));
+        when(skills.read(1L, skill, "ref")).thenReturn("PRIVATE-reference".repeat(500));
+        if (history) when(messages.findRecentTurns(4L, 20, 7L)).thenReturn(List.of(
+                new ChatMessageMapper.HistoryRow(1L, "USER", null, "PRIVATE-old", null, null, null, false),
+                new ChatMessageMapper.HistoryRow(1L, "ASSISTANT", null, "PRIVATE-reply", null, null, null, false)));
+        var server = new McpServerConfig(1, "example", McpTransportType.SSE, "https://invalid.test",
+                Map.of("test", "PRIVATE-key"), "", 3);
+        var registry = ToolRegistry.builder().registerServerTools(server,
+                List.of(new McpToolDescriptor("lookup", "PRIVATE-description", null, true)), null).build();
+        when(tools.resolveTools(any(), any(), anyBoolean())).thenReturn(new McpToolRouter.Resolution(registry, Map.of()));
+        var count = new AtomicInteger();
+        when(client.streamChat(any(), any(), any())).thenAnswer(invocation -> {
+            int n = count.incrementAndGet();
+            invocation.<LlmStreamHandler>getArgument(1).onAdmitted(1000, n == 1);
+            return switch (n) {
+                case 1 -> throw new ModelException(ModelException.Kind.RETRY_WITH_DEFAULTS, "PRIVATE-error");
+                case 2 -> new LlmResponse("", "PRIVATE-reason", List.of(
+                        new ToolCall("PRIVATE-file", "read_skill_resource", "{\"skill\":\"guide\",\"path\":\"ref\"}"),
+                        new ToolCall("PRIVATE-a", "mcp_1__lookup", "{\"q\":1}"),
+                        new ToolCall("PRIVATE-b", "mcp_1__lookup", "{\"q\":2}")), "tool_calls",
+                        new TokenUsage(100, 9, 20), true, new LlmResponse.ReportedUsage(100, 9, 20, null));
+                case 3 -> new LlmResponse("", "", List.of(new ToolCall("PRIVATE-c", "mcp_1__lookup", "{}"),
+                        new ToolCall("PRIVATE-d", "mcp_1__lookup", "{}"),
+                        new ToolCall("PRIVATE-e", "mcp_1__lookup", "{}")), "tool_calls", null);
+                case 4 -> throw new ModelException(ModelException.Kind.UNSUPPORTED_TOOL_CHOICE, "PRIVATE-reject");
+                case 5 -> new LlmResponse("PRIVATE-answer", "", fail
+                        ? List.of(new ToolCall("PRIVATE-x", "mcp_1__lookup", "{}")) : List.of(),
+                        fail ? "tool_calls" : "stop", new TokenUsage(300, 11));
+                default -> throw new AssertionError("unexpected model request");
+            };
+        });
+        var secondDone = new CountDownLatch(1);
+        when(tools.execute(any(), any(), any(Integer.class), any())).thenAnswer(invocation -> {
+            String id = invocation.<ToolCall>getArgument(1).id();
+            if (id.equals("PRIVATE-a")) {
+                assertThat(secondDone.await(3, TimeUnit.SECONDS)).isTrue();
+            }
+            return new ToolExecutionResult(false, "PRIVATE-result", 2, "PRIVATE-name", false, true);
+        });
+
+        var logger = (Logger) LoggerFactory.getLogger("run.metrics");
+        var saved = logger.getLevel();
+        var done = new CountDownLatch(1);
+        var capture = new ListAppender<ILoggingEvent>() {
+            @Override protected void append(ILoggingEvent event) {
+                super.append(event);
+                String line = event.getFormattedMessage();
+                if (line.contains("\"kind\":\"tool\"") && line.contains("\"index\":2")) secondDone.countDown();
+                if (line.contains("\"kind\":\"dispatch\"")) done.countDown();
+            }
+        };
+        capture.start();
+        logger.addAppender(capture);
+        logger.setLevel(Level.DEBUG);
+        try {
+            var service = new PlaygroundService(dispatcher, dispatcher, mock(PlaygroundSessionStore.class), new ObjectMapper());
+            var mvc = standaloneSetup(new PlaygroundController(service))
+                    .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
+            var principal = new CurrentUser(7, "test", "sample", "USER", false);
+            SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(principal, null));
+            var async = mvc.perform(post("/api/playground/chat/stream").contentType("application/json")
+                    .content("""
+                            {"agentId":1,"sessionKey":"PLAYGROUND:1:sample","message":"/guide PRIVATE-question"}
+                            """)).andReturn();
+            async.getAsyncResult(5000);
+            var response = mvc.perform(asyncDispatch(async)).andReturn().getResponse();
+            assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(response.getStatus()).isEqualTo(200);
+            String sse = response.getContentAsString();
+            assertThat(sse).contains("event:session_info", "event:run_started", "event:tool_call_finished",
+                    fail ? "event:run_failed" : "event:run_completed").doesNotContain("RUN_METRIC");
+            assertThat(sse.split("event:step_finished", -1)).hasSize(fail ? 3 : 4);
+            if (!fail) assertThat(sse).contains("\"promptTokens\":400", "\"completionTokens\":20", "\"cachedPromptTokens\":20");
+            verify(runs).updateFinished(eq(5L), eq(fail ? "MAX_STEPS_EXCEEDED" : "COMPLETED"), eq(3),
+                    eq(6), eq(400), eq(20), any(), any(), any());
+        } finally {
+            SecurityContextHolder.clearContext();
+            logger.setLevel(saved);
+            logger.detachAppender(capture);
+            capture.stop();
+        }
+
+        var json = new ObjectMapper();
+        var lines = capture.list.stream().map(e -> e.getFormattedMessage().substring("RUN_METRIC ".length())).toList();
+        assertThat(String.join("", lines)).doesNotContain("PRIVATE", "lookup", "guide", "call_", "reasoning");
+        var rows = lines.stream().map(json::readTree).toList();
+        var attempts = rows.stream().filter(row -> row.path("kind").asString().equals("attempt")).toList();
+        assertThat(attempts).extracting(row -> row.path("outcome").asString())
+                .containsExactly("RETRY_WITH_DEFAULTS", "RETURNED", "RETURNED", "UNSUPPORTED_TOOL_CHOICE", "RETURNED");
+        assertThat(attempts.get(0).path("lowEffort").asBoolean()).isTrue();
+        assertThat(attempts.get(1).path("lowEffort").asBoolean()).isFalse();
+        assertThat(attempts.get(0).path("estimate").has("history")).isEqualTo(history);
+        assertThat(attempts.get(0).path("estimate").path("catalog").asInt()).isPositive();
+        assertThat(attempts.get(1).path("reported").path("cacheRead").asInt()).isEqualTo(20);
+        assertThat(attempts.get(2).path("reported").isNull()).isTrue();
+        assertThat(attempts.get(2).path("estimate").path("result2").asInt()).isPositive();
+        assertThat(attempts.get(3).path("choice").asString()).isEqualTo("NONE");
+        assertThat(attempts.get(4).path("tools").asInt()).isZero();
+        var calls = rows.stream().filter(row -> row.path("kind").asString().equals("tool")).toList();
+        assertThat(calls).hasSize(7);
+        assertThat(calls.stream().filter(row -> row.path("invoked").asBoolean())).hasSize(6);
+        assertThat(calls.getFirst().path("modelChars").asInt()).isGreaterThan(calls.getFirst().path("historyChars").asInt());
+        assertThat(calls.get(1).path("truncated").asBoolean()).isTrue();
+        assertThat(calls.get(2).path("index").asInt()).isEqualTo(2);
+        assertThat(calls.get(3).path("index").asInt()).isEqualTo(1);
+        assertThat(calls.stream().filter(row -> row.path("blocked").asBoolean())).hasSize(1);
+        assertThat(rows.stream().filter(row -> row.path("kind").asString().equals("step"))).hasSize(fail ? 2 : 3);
+        assertThat(rows.stream().filter(row -> row.path("kind").asString().equals("unfinished"))).hasSize(fail ? 1 : 0);
+        Files.write(Path.of("target", "metrics-" + sample + ".jsonl"), lines);
     }
 
     private void stubExecution() {

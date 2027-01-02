@@ -43,8 +43,10 @@ public class ChatModelFactory {
         int providerTimeout = model.timeoutSeconds() > 0 ? model.timeoutSeconds() : 120;
         return (request, handler, token) -> {
             boolean useLowEffort = effort.get();
+            long start = System.nanoTime();
             try (var permit = admission.acquire(model.baseUrl(), request.deadlineNanos(), token)) {
-                long remaining = request.deadlineNanos() - System.nanoTime();
+                long admitted = System.nanoTime();
+                long remaining = request.deadlineNanos() - admitted;
                 if (remaining <= 0 || token.isCancelled()) {
                     throw new LlmApiException(0, false, "模型请求已停止");
                 }
@@ -53,6 +55,7 @@ public class ChatModelFactory {
                 var bound = new LlmRequest(model.baseUrl(), model.apiKey(), model.extraHeaders(), model.modelCode(),
                         request.systemPrompt(), request.messages(), request.tools(), request.temperature(),
                         request.maxTokens(), timeout, request.toolChoice(), useLowEffort);
+                if (handler != null) handler.onAdmitted(admitted - start, useLowEffort);
                 return client.streamChat(bound, handler, token);
             } catch (LlmApiException ex) {
                 Kind kind = ex.retryable() ? Kind.RETRYABLE : Kind.FAILED;

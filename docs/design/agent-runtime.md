@@ -52,6 +52,15 @@
 - 管理端的在途模型连通性测试与 MCP 同步同样复用 [CancellationToken](../../src/main/java/com/agentfoundry/runtime/api/CancellationToken.java)，经 [OperationRegistry](../../src/main/java/com/agentfoundry/operation/OperationRegistry.java) 按操作键取消。
 - 调度异常时即使落库失败也要发出 `run_failed`。会话活跃时间更新失败不能改写已完成的 Run。
 
+## 脱敏运行测量
+
+仅在隔离实验进程将 `logging.level.run.metrics=DEBUG`，保持其他日志级别不变。按专用 logger 隔离输出，取 `RUN_METRIC ` 后的 JSON，每个 Run 一份 JSONL。不要采集通用 DEBUG、原始 SSE 或 HTTP 负载。[采集器](../../src/main/java/com/agentfoundry/runtime/internal/RunMetrics.java)只输出统计、受控状态和有序槽位，不输出提示、参数、正文、推理、凭据、厂商调用 ID 或工具名。诊断不写库，不改变公共事件。日志与估算也有开销，对照双方使用相同设置。复现见[物流基线](../iterations/logistics-baseline.md)。
+
+- **时钟**。同一进程单调时钟，`us` 微秒，`Ms` 毫秒。dispatch 从服务端调度提交到终态通知前，不含浏览器和网络。queue 分开记录入队前与等待。pre 从 RunDeadline 起算，包含装配与第 0 步。模型尝试包含端点准入，获得名额后才有 admissionUs。退避另计。batch 是连续工具组的协调墙钟，含事件与回填。并行调用各自耗时不可相加。step 覆盖该步尝试、退避、工具与记录，不能重复累加。未发完成步骤的内核失败另记 unfinished，准备或排队失败可能只有调度记录。缺失阶段均为 unknown。
+- **关联**。按 Run、步、尝试序号识别每次 ChatModel 调用，包括失败、回退和中断。尝试数无法证明上游实际收到的 HTTP 次数。slots 为模型返回顺序，按本轮装配顺序从 0 编号，未注册为 -1。显式加载单列 initial。已接受调用的脱敏 ID 由步号和组内序号构成。tool 行按协调器收到结果的顺序排列，区分护栏拦截和实际调用。MCP 的 invoked 表示本地进入客户端，远端结果仍可能未知。错误与未执行须另查。长度按 Java UTF-16 单元，截断表示工具侧已知裁剪或资源分页，后续上下文折叠另记。
+- **用量**。[协议计数](../../src/main/java/com/agentfoundry/model/StreamUsage.java)保留最新累计值，null 表示 unknown。OpenAI 命中已含在输入中，Anthropic 普通输入、读和写相加才是平台输入。归一化缺项按零，命中限于总输入。只有完整返回且被内核接受的用量进入 Run。失败、中断或缺报仍可能计费。费用估算和账单独立，缺价格时不估价。
+- **估算**。在预算处理后对每次 ChatRequest 使用[原有启发式](../../src/main/java/com/agentfoundry/runtime/internal/ContextBudgetManager.java)，按 ASCII 与非 ASCII 长度、消息和调用开销、定义 JSON 分项估算 Token。目录从系统后缀、自动知识从当前提问前缀分离，历史按裁剪后的边界，当前工具结果按装配槽区分 MCP、按需知识、技能指令和资源。其余本轮消息包括请求参数与收尾提醒。残差为有输入报告时的归一化输入减未校准分项之和，受分词、协议包装和舍入影响。calibrated 是预算校准值。所有尝试累计只描述构造的请求视图，含未必送达的重试。
+
 ## 扩展模型与工具
 
 [独立调用示例](../../src/test/java/com/agentfoundry/runtime/AgentRuntimeTest.java)只需提供 ChatModel 和 [RunContext](../../src/main/java/com/agentfoundry/runtime/api/RunContext.java)。模型实现应传递取消信号，单次调用仅尝试一次，并将可展示的错误映射为 [ModelException](../../src/main/java/com/agentfoundry/runtime/api/ModelException.java)。[ModelStep](../../src/main/java/com/agentfoundry/runtime/internal/ModelStep.java) 统一决定重试或收尾降级。

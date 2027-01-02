@@ -157,6 +157,7 @@ class AnthropicLlmClientTest {
         assertThat(response.text()).isEqualTo("正在为您查询");
         assertThat(response.finishReason()).isEqualTo("tool_use");
         assertThat(response.tokenUsage()).isEqualTo(new TokenUsage(42, 31));
+        assertThat(response.reportedUsage()).isEqualTo(new LlmResponse.ReportedUsage(42, 31, null, null));
         assertThat(response.toolCalls()).containsExactly(
                 new ToolCall("toolu_1", "query_order", "{\"id\":1001}"),
                 new ToolCall("toolu_2", "get_server_time", "{}")
@@ -286,5 +287,6 @@ class AnthropicLlmClientTest {
         assertThat(finalUserBlocks.get(1).path("text").asString()).contains("禁止再调用工具");
 
         assertThat(response.tokenUsage()).isEqualTo(new TokenUsage(440, 25, 320));
+        assertThat(response.reportedUsage()).isEqualTo(new LlmResponse.ReportedUsage(80, 25, 320, 40));
     }
 }

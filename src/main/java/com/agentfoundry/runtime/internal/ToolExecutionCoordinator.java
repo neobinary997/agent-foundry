@@ -62,6 +62,7 @@ final class ToolExecutionCoordinator {
             if (token.isCancelled()) {
                 return new StepExecutionResult(executedCount, true);
             }
+            long start = System.nanoTime();
             if (tools.isParallelReadOnly(toolCalls.get(i))) {
                 int end = i + 1;
                 while (end < toolCalls.size() && tools.isParallelReadOnly(toolCalls.get(end))) {
@@ -69,8 +70,10 @@ final class ToolExecutionCoordinator {
                 }
                 if (end - i > 1) {
                     StepExecutionResult batchResult = executeReadOnlyBatch(
-                            runId, step, toolCalls.subList(i, end), maxResultChars, listener, token, onCompleted
+                            runId, step, i, toolCalls.subList(i, end), maxResultChars, listener, token, onCompleted
                     );
+                    RunMetrics.write(runId, step, "batch", "first", i, "size", end - i,
+                            "us", RunMetrics.micros(start), "cancelled", batchResult.cancelled());
                     executedCount += batchResult.executedCount();
                     if (batchResult.cancelled()) {
                         return new StepExecutionResult(executedCount, true);
@@ -94,14 +97,19 @@ final class ToolExecutionCoordinator {
             } else {
                 outcome = tools.execute(call, maxResultChars, token);
                 if (token.isCancelled()) {
+                    RunMetrics.write(runId, step, "batch", "first", i, "size", 1,
+                            "us", RunMetrics.micros(start), "cancelled", true);
                     return new StepExecutionResult(executedCount, true);
                 }
                 executed = true;
                 executedCount++;
                 loopGuard.recordResult(call, outcome.isError(), outcome.content());
             }
+            RunMetrics.finished(runId, step, i, outcome, !executed);
             onCompleted.accept(new CompletedCall(call, outcome, executed));
             emitFinished(listener, call, outcome);
+            RunMetrics.write(runId, step, "batch", "first", i, "size", 1,
+                    "us", RunMetrics.micros(start), "cancelled", false);
             i++;
         }
         return new StepExecutionResult(executedCount, false);
@@ -110,6 +118,7 @@ final class ToolExecutionCoordinator {
     private StepExecutionResult executeReadOnlyBatch(
             long runId,
             int step,
+            int first,
             List<ToolCall> batch,
             int maxResultChars,
             AgentEventListener listener,
@@ -147,6 +156,7 @@ final class ToolExecutionCoordinator {
                         String blocked = blockedReasons.get(index);
                         if (blocked != null) {
                             outcomes[index] = blockedOutcome(blocked);
+                            RunMetrics.finished(runId, step, first + index, outcomes[index], true);
                             emitFinished(listener, call, outcomes[index]);
                         } else {
                             pending.add(completions.submit(() ->
@@ -159,6 +169,7 @@ final class ToolExecutionCoordinator {
                     pending.remove(finished);
                     var result = finished.get();
                     outcomes[result.index()] = result.outcome();
+                    RunMetrics.finished(runId, step, first + result.index(), result.outcome(), false);
                     emitFinished(listener, batch.get(result.index()), result.outcome());
                 }
             } catch (InterruptedException ex) {

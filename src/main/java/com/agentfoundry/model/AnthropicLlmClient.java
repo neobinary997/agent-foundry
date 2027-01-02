@@ -5,7 +5,6 @@ import com.agentfoundry.runtime.api.LlmMessage;
 import com.agentfoundry.runtime.api.LlmResponse;
 import com.agentfoundry.runtime.api.LlmRole;
 import com.agentfoundry.runtime.api.LlmStreamHandler;
-import com.agentfoundry.runtime.api.TokenUsage;
 import com.agentfoundry.runtime.api.ToolCall;
 import com.agentfoundry.runtime.api.ToolChoice;
 import com.agentfoundry.runtime.api.ToolDefinition;
@@ -319,13 +318,7 @@ public class AnthropicLlmClient implements LlmClient {
     private void parseEvent(String eventType, JsonNode root, StreamState state, LlmStreamHandler handler) {
         switch (eventType) {
             case "message_start" -> {
-                JsonNode usage = root.path("message").path("usage");
-                if (usage.isObject()) {
-                    state.promptTokens = usage.path("input_tokens").asInt(state.promptTokens);
-                    state.completionTokens = usage.path("output_tokens").asInt(state.completionTokens);
-                    state.cacheReadInputTokens = usage.path("cache_read_input_tokens").asInt(state.cacheReadInputTokens);
-                    state.cacheCreationInputTokens = usage.path("cache_creation_input_tokens").asInt(state.cacheCreationInputTokens);
-                }
+                state.usage.anthropic(root.path("message").path("usage"));
             }
             case "content_block_start" -> {
                 int index = root.path("index").asInt(0);
@@ -385,21 +378,7 @@ public class AnthropicLlmClient implements LlmClient {
                 if (delta.hasNonNull("stop_reason") && delta.path("stop_reason").isString()) {
                     state.finishReason = delta.path("stop_reason").asString();
                 }
-                JsonNode usage = root.path("usage");
-                if (usage.isObject()) {
-                    if (usage.hasNonNull("output_tokens")) {
-                        state.completionTokens = usage.path("output_tokens").asInt(state.completionTokens);
-                    }
-                    if (usage.hasNonNull("input_tokens")) {
-                        state.promptTokens = usage.path("input_tokens").asInt(state.promptTokens);
-                    }
-                    if (usage.hasNonNull("cache_read_input_tokens")) {
-                        state.cacheReadInputTokens = usage.path("cache_read_input_tokens").asInt(state.cacheReadInputTokens);
-                    }
-                    if (usage.hasNonNull("cache_creation_input_tokens")) {
-                        state.cacheCreationInputTokens = usage.path("cache_creation_input_tokens").asInt(state.cacheCreationInputTokens);
-                    }
-                }
+                state.usage.anthropic(root.path("usage"));
             }
             default -> {
                 // Ignore ping / content_block_stop and other non-content SSE events
@@ -412,10 +391,7 @@ public class AnthropicLlmClient implements LlmClient {
         final StringBuilder reasoning = new StringBuilder();
         final Map<Integer, ToolCallAccumulator> toolCalls = new TreeMap<>();
         String finishReason;
-        int promptTokens;
-        int completionTokens;
-        int cacheReadInputTokens;
-        int cacheCreationInputTokens;
+        final StreamUsage usage = new StreamUsage();
 
         LlmResponse toResponse(boolean streamCompleted) {
             List<ToolCall> calls = new ArrayList<>(toolCalls.size());
@@ -431,14 +407,12 @@ public class AnthropicLlmClient implements LlmClient {
                 }
                 calls.add(new ToolCall(acc.id, acc.name, finalArgs));
             }
-            int totalPromptTokens = promptTokens + cacheReadInputTokens + cacheCreationInputTokens;
             return new LlmResponse(
                     text.toString(),
                     reasoning.toString(),
                     calls,
                     finishReason,
-                    new TokenUsage(totalPromptTokens, completionTokens, cacheReadInputTokens),
-                    streamCompleted
+                    usage.normalized(), streamCompleted, usage.reported()
             );
         }
     }

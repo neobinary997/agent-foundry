@@ -34,6 +34,7 @@ public final class AgentLoop {
     private final ModelStep modelStep;
     private final List<LlmMessage> messages;
     private int step;
+    private long stepStarted;
     private int calls;
     private int promptTokens;
     private int completionTokens;
@@ -46,7 +47,7 @@ public final class AgentLoop {
         tools = new RunTools(context.tools());
         coordinator = new ToolExecutionCoordinator(tools, new ToolLoopGuard(JSON));
         var budget = new ContextBudgetManager(context.options().contextWindow(), context.options().maxTokens(), JSON, tools);
-        modelStep = new ModelStep(model, context, deadline, this::emit, budget);
+        modelStep = new ModelStep(model, context, deadline, this::emit, budget, tools);
         messages = new ArrayList<>(context.historyMessages());
         messages.add(LlmMessage.user(context.currentUserPrompt()));
     }
@@ -62,13 +63,14 @@ public final class AgentLoop {
                 calls += execution.executedCount();
                 if (execution.cancelled() || deadline.stopped()) return stopped();
             }
+            RunMetrics.write(context.runId(), 0, "pre", "elapsedMs", deadline.elapsedMs());
             while (step < context.options().maxSteps()) {
                 if (deadline.stopped()) return stopped();
-                long start = System.nanoTime();
+                stepStarted = System.nanoTime();
                 emit(new AgentEvent.StepStarted(++step));
                 boolean last = step == context.options().maxSteps();
                 var definitions = tools.definitions();
-                var reply = modelStep.invoke(messages, definitions, last && (!definitions.isEmpty() || calls > 0));
+                var reply = modelStep.invoke(step, messages, definitions, last && (!definitions.isEmpty() || calls > 0));
                 var response = reply.response();
                 var usage = response.tokenUsage();
                 promptTokens += usage.promptTokens();
@@ -80,7 +82,7 @@ public final class AgentLoop {
                     String text = finalText(response);
                     context.recorder().recordMessage(LlmMessage.assistant(text, emptyToNull(response.reasoningContent()), List.of()));
                     var result = finish(AgentRunStatus.COMPLETED, text, null);
-                    stepFinished(reply, start, 0);
+                    stepFinished(reply, 0);
                     emit(new AgentEvent.RunCompleted(context.runId(), text, step, promptTokens, completionTokens, cachedTokens));
                     return result;
                 }
@@ -93,7 +95,7 @@ public final class AgentLoop {
                 var execution = executeTools(response);
                 calls += execution.executedCount();
                 if (execution.cancelled() || deadline.stopped()) return stopped();
-                stepFinished(reply, start, execution.executedCount());
+                stepFinished(reply, execution.executedCount());
             }
             if (deadline.stopped()) return stopped();
             String text = "任务执行步数已达到上限（" + step + " 步），请拆解问题或稍后重试。";
@@ -119,6 +121,9 @@ public final class AgentLoop {
         context.recorder().recordMessage(LlmMessage.assistant(emptyToNull(response.text()),
                 emptyToNull(response.reasoningContent()), response.toolCalls().stream().map(tools::forHistory).toList()));
         messages.add(LlmMessage.assistant(response.text(), response.reasoningContent(), response.toolCalls()));
+        if (step == 0 && RunMetrics.enabled()) {
+            RunMetrics.write(context.runId(), step, "initial", "slots", RunMetrics.slots(tools, response.toolCalls()));
+        }
         return coordinator.executeStep(context.runId(), step, response.toolCalls(), context.options().toolResultMaxChars(),
                 this::emit, deadline.token(), completed -> {
                     var call = completed.call();
@@ -129,8 +134,12 @@ public final class AgentLoop {
                 });
     }
 
-    private void stepFinished(ModelStep.Reply reply, long start, int executed) {
+    private void stepFinished(ModelStep.Reply reply, int executed) {
+        long start = stepStarted;
+        stepStarted = 0;
         var usage = reply.response().tokenUsage();
+        RunMetrics.write(context.runId(), step, "step", "us", RunMetrics.micros(start), "calls", executed,
+                "usage", usage, "compacted", reply.compacted());
         emit(new AgentEvent.StepFinished(step, reply.response().finishReason(), usage.promptTokens(),
                 usage.completionTokens(), Math.max(1, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)),
                 executed, reply.compacted(), usage.cachedPromptTokens()));
@@ -167,6 +176,11 @@ public final class AgentLoop {
         var result = new AgentRunResult(context.runId(), status, text, step, calls, promptTokens,
                 completionTokens, detail, deadline.elapsedMs());
         context.recorder().recordResult(result);
+        if (status != AgentRunStatus.COMPLETED && stepStarted != 0) {
+            RunMetrics.write(context.runId(), step, "unfinished", "us", RunMetrics.micros(stepStarted));
+        }
+        RunMetrics.write(context.runId(), step, "result", "status", status, "calls", calls,
+                "input", promptTokens, "output", completionTokens, "read", cachedTokens, "durationMs", result.durationMs());
         return result;
     }
 

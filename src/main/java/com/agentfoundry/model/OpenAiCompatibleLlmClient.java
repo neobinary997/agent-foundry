@@ -4,7 +4,6 @@ import com.agentfoundry.runtime.api.CancellationToken;
 import com.agentfoundry.runtime.api.LlmMessage;
 import com.agentfoundry.runtime.api.LlmResponse;
 import com.agentfoundry.runtime.api.LlmStreamHandler;
-import com.agentfoundry.runtime.api.TokenUsage;
 import com.agentfoundry.runtime.api.ToolCall;
 import com.agentfoundry.runtime.api.ToolChoice;
 import com.agentfoundry.runtime.api.ToolDefinition;
@@ -227,21 +226,7 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
     }
 
     private void parseChunk(JsonNode root, StreamState state, LlmStreamHandler handler) {
-        JsonNode usage = root.path("usage");
-        if (usage.isObject()) {
-            if (usage.hasNonNull("prompt_tokens")) {
-                state.promptTokens = usage.path("prompt_tokens").asInt(state.promptTokens);
-            }
-            if (usage.hasNonNull("completion_tokens")) {
-                state.completionTokens = usage.path("completion_tokens").asInt(state.completionTokens);
-            }
-            JsonNode promptDetails = usage.path("prompt_tokens_details");
-            if (promptDetails.isObject() && promptDetails.hasNonNull("cached_tokens")) {
-                state.cachedPromptTokens = promptDetails.path("cached_tokens").asInt(state.cachedPromptTokens);
-            } else if (usage.hasNonNull("prompt_cache_hit_tokens")) {
-                state.cachedPromptTokens = usage.path("prompt_cache_hit_tokens").asInt(state.cachedPromptTokens);
-            }
-        }
+        state.usage.openAi(root.path("usage"));
 
         JsonNode choices = root.path("choices");
         if (!choices.isArray() || choices.isEmpty()) {
@@ -301,9 +286,7 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         final StringBuilder reasoning = new StringBuilder();
         final Map<Integer, ToolCallAccumulator> toolCalls = new TreeMap<>();
         String finishReason;
-        int promptTokens;
-        int completionTokens;
-        int cachedPromptTokens;
+        final StreamUsage usage = new StreamUsage();
 
         LlmResponse toResponse(boolean streamCompleted) {
             List<ToolCall> calls = new ArrayList<>(toolCalls.size());
@@ -320,8 +303,7 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
                     reasoning.toString(),
                     calls,
                     finishReason,
-                    new TokenUsage(promptTokens, completionTokens, cachedPromptTokens),
-                    streamCompleted
+                    usage.normalized(), streamCompleted, usage.reported()
             );
         }
     }

@@ -240,6 +240,7 @@ class McpClientManagerFailureTest {
 
         var badJson = router.execute(registry, new ToolCall("1", "mcp_1__get_order", "{bad"), 1024, CancellationToken.none());
         assertThat(badJson.isError()).isTrue();
+        assertThat(badJson.invoked()).isFalse();
         assertThat(badJson.content()).contains("JSON 格式无效");
 
         var nonObject = router.execute(registry, new ToolCall("2", "mcp_1__get_order", "[1,2]"), 1024, CancellationToken.none());
@@ -267,6 +268,11 @@ class McpClientManagerFailureTest {
         var valid = router.execute(registry, new ToolCall("6", "mcp_1__get_order", "{\"orderId\":\"A1\",\"limit\":10}"),
                 1024, CancellationToken.none());
         assertThat(valid.isError()).isFalse();
+        assertThat(valid.invoked()).isTrue();
+        assertThat(valid.truncated()).isFalse();
+        var shortView = router.execute(registry, new ToolCall("7", "mcp_1__get_order",
+                "{\"orderId\":\"A1\",\"limit\":10}"), 5, CancellationToken.none());
+        assertThat(shortView.truncated()).isTrue();
         assertThat(valid.content()).isEqualTo("{\"ok\":true}");
     }
 }

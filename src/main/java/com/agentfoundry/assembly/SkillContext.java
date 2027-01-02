@@ -110,7 +110,7 @@ final class SkillContext {
                 + "\n可读资源：" + json.writeValueAsString(instructions.paths());
         if (content.length() > limit) return error(start, "技能指令与资源清单超过工具结果上限，请精简技能或调高上限");
         active.put(name, instructions.paths());
-        return success(start, content, "已加载技能 " + name + " v" + skill.version());
+        return success(start, content, "已加载技能 " + name + " v" + skill.version(), false);
     }
 
     private ToolResult read(String name, String path, int offset, long start, int limit) {
@@ -123,11 +123,11 @@ final class SkillContext {
         int end = Math.min(text.length(), offset + Math.max(1, limit - 48));
         if (end < text.length() && Character.isLowSurrogate(text.charAt(end))) end--;
         String suffix = end == text.length() ? "" : "\n[未完，nextOffset=" + end + "]";
-        return success(start, text.substring(offset, end) + suffix, "已读取 " + name + " v" + skill.version() + " · " + path);
+        return success(start, text.substring(offset, end) + suffix, "已读取 " + name + " v" + skill.version() + " · " + path, end < text.length());
     }
 
-    private static ToolResult success(long start, String content, String summary) {
-        return new ToolResult(false, content, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), summary, summary);
+    private static ToolResult success(long start, String content, String summary, boolean truncated) {
+        return new ToolResult(false, content, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), summary, summary, truncated);
     }
 
     private static ToolResult error(long start, String reason) {

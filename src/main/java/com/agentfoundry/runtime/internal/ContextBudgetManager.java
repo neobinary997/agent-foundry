@@ -255,7 +255,7 @@ final class ContextBudgetManager {
         return tokens;
     }
 
-    private static int estimateMessageTokens(LlmMessage msg) {
+    static int estimateMessageTokens(LlmMessage msg) {
         int tokens = 6 + estimateTextTokens(msg.content());
         if (msg.toolName() != null) tokens += estimateTextTokens(msg.toolName());
         if (!msg.toolCalls().isEmpty()) {

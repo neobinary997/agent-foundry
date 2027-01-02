@@ -49,13 +49,17 @@ public final class RunContextBuilder {
             throw new RetrievalFailure(failure);
         }
         String system = withToolStatus(prompt.system(), resolved.unavailable());
+        int catalogChars = 0;
         var bound = new ArrayList<>(tools.assemble(resolved.registry(), prompt.search(), input.trace()));
         if (supportTools && !agent.skills().isEmpty()) {
             var context = new SkillContext(skills, agent, input.rawQuestion(), json);
-            system += context.prompt();
+            String catalog = context.prompt();
+            catalogChars = catalog.length();
+            system += catalog;
             bound.addAll(context.tools());
         }
-        return new RunContext(input.runId(), system, input.historyMessages(), prompt.user(), bound, options, input.recorder());
+        return new RunContext(input.runId(), system, input.historyMessages(), prompt.user(), bound, options,
+                input.recorder(), catalogChars, prompt.user().length() - input.currentUserPrompt().length());
     }
 
     public static boolean isMcpTool(String name) {

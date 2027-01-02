@@ -35,13 +35,15 @@ final class ModelStep {
     record Reply(LlmResponse response, boolean compacted) {}
 
     private final ChatModel model;
+    private final RunTools registry;
     private final RunContext context;
     private final RunDeadline deadline;
     private final AgentEventListener events;
     private final ContextBudgetManager budget;
 
     ModelStep(ChatModel model, RunContext context, RunDeadline deadline, AgentEventListener events,
-              ContextBudgetManager budget) {
+              ContextBudgetManager budget, RunTools registry) {
+        this.registry = registry;
         this.model = model;
         this.context = context;
         this.deadline = deadline;
@@ -49,18 +51,20 @@ final class ModelStep {
         this.budget = budget;
     }
 
-    Reply invoke(List<LlmMessage> messages, List<ToolDefinition> tools, boolean finalize) {
+    Reply invoke(int step, List<LlmMessage> messages, List<ToolDefinition> tools, boolean finalize) {
         String system = context.systemPrompt();
         var view = finalize ? withReminder(messages) : messages;
         var choice = finalize && !tools.isEmpty() ? ToolChoice.NONE : ToolChoice.AUTO;
         var stream = new Stream();
         var prepared = budget.prepare(system, tools, view, context.historyMessages().size());
         int retries = 0;
+        int attempt = 0;
         while (!deadline.stopped()) {
             var request = new ChatRequest(system, prepared.messages(), tools, context.options().temperature(),
                     context.options().maxTokens(), choice, deadline.deadlineNanos());
             try {
-                var response = invokeOnce(request, stream);
+                int history = context.historyMessages().size() - (view.size() - prepared.messages().size());
+                var response = measuredAttempt(request, stream, step, ++attempt, prepared, history);
                 if (response.isIncompleteStream()) {
                     throw new ModelException(ModelException.Kind.RETRYABLE, "模型流式响应提前中断");
                 }
@@ -72,7 +76,11 @@ final class ModelStep {
                 switch (ex.kind()) {
                     case FAILED -> throw ex;
                     case RETRY_WITH_DEFAULTS -> retries++;
-                    case RETRYABLE -> backoff(BACKOFF_MS[retries++]);
+                    case RETRYABLE -> {
+                        long start = System.nanoTime();
+                        backoff(BACKOFF_MS[retries++]);
+                        RunMetrics.write(context.runId(), step, "backoff", "attempt", attempt, "us", RunMetrics.micros(start));
+                    }
                     case UNSUPPORTED_TOOL_CHOICE -> {
                         if (choice != ToolChoice.NONE) throw ex;
                         retries = 0;
@@ -85,6 +93,27 @@ final class ModelStep {
             }
         }
         throw new ModelException(ModelException.Kind.FAILED, "模型请求已停止");
+    }
+
+    private LlmResponse measuredAttempt(ChatRequest request, Stream stream, int step, int attempt,
+                                        ContextBudgetManager.PreparedContext view, int history) {
+        if (!RunMetrics.enabled()) return invokeOnce(request, stream);
+        stream.admissionUs = null;
+        stream.lowEffort = null;
+        long start = System.nanoTime();
+        LlmResponse response = null;
+        String outcome = "EXCEPTION";
+        try {
+            response = invokeOnce(request, stream);
+            outcome = response.isIncompleteStream() ? "INCOMPLETE" : "RETURNED";
+            return response;
+        } catch (ModelException failure) {
+            outcome = failure.kind().name();
+            throw failure;
+        } finally {
+            RunMetrics.attempt(context, registry, step, attempt, start, request, view, history, response, outcome,
+                    stream.admissionUs, stream.lowEffort);
+        }
     }
 
     // A custom model may ignore its token. Stop waiting even if the upstream request cannot be aborted.
@@ -140,6 +169,14 @@ final class ModelStep {
         private volatile boolean emitted;
         private boolean reasoning;
         private boolean body;
+        private volatile Long admissionUs;
+        private volatile Boolean lowEffort;
+
+        @Override
+        public void onAdmitted(long waitNanos, boolean low) {
+            admissionUs = TimeUnit.NANOSECONDS.toMicros(waitNanos);
+            lowEffort = low;
+        }
 
         @Override
         public void onReasoningDelta(String delta) {

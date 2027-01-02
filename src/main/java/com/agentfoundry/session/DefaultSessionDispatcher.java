@@ -31,6 +31,8 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
 
     private static final Logger log = LoggerFactory.getLogger(DefaultSessionDispatcher.class);
 
+    private static final Logger metrics = LoggerFactory.getLogger("run.metrics");
+
     private final KeyedSerialExecutor serialExecutor;
     private final SessionContextLoader contextLoader;
     private final AgentRunner runner;
@@ -98,12 +100,13 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
             throw new BizException(ErrorCode.BAD_REQUEST, "消息内容不能为空");
         }
 
+        long submitted = System.nanoTime();
         ChatSessionEntity session = resolveSession(inbound);
         long modelId = runner.admit(inbound.agentId());
         if (session == null) {
             session = createSession(inbound);
         }
-        return enqueue(inbound, listener, cancellationToken, session, modelId);
+        return enqueue(inbound, listener, cancellationToken, session, modelId, submitted);
     }
 
     private DispatchHandle enqueue(
@@ -111,7 +114,8 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
             AgentEventListener listener,
             CancellationToken cancellationToken,
             ChatSessionEntity session,
-            long modelId
+            long modelId,
+            long submitted
     ) {
         AgentRunEntity run = new AgentRunEntity();
         run.setSessionId(session.getId());
@@ -127,7 +131,15 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
         registration.register(session.getSessionKey(), run);
 
         CancellationToken token = cancellationToken != null ? cancellationToken : new CancellationToken();
-        AgentEventListener effectiveListener = listener != null ? listener : AgentEventListener.NOOP;
+        AgentEventListener target = listener != null ? listener : AgentEventListener.NOOP;
+        AgentEventListener effectiveListener = metrics.isDebugEnabled() ? event -> {
+            if (event instanceof AgentEvent.RunCompleted || event instanceof AgentEvent.RunFailed) {
+                metrics.debug("RUN_METRIC {\"run\":{},\"kind\":\"dispatch\",\"us\":{},\"succeeded\":{}}",
+                        run.getId(), TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - submitted),
+                        event instanceof AgentEvent.RunCompleted);
+            }
+            target.onEvent(event);
+        } : target;
         CompletableFuture<DispatchOutcome> future = new CompletableFuture<>();
         activeRuns.put(run.getId(), new ActiveRun(run.getOwnerUserId(), session.getId(), inbound.agentId(), token));
 
@@ -136,6 +148,10 @@ final class DefaultSessionDispatcher implements MessageDispatcher, PlaygroundRun
             long started = System.nanoTime();
             long queueMs = TimeUnit.NANOSECONDS.toMillis(started - enqueued);
             log.debug("Run {} dequeued, queueMs={}", run.getId(), queueMs);
+            if (metrics.isDebugEnabled()) {
+                metrics.debug("RUN_METRIC {\"run\":{},\"kind\":\"queue\",\"beforeUs\":{},\"us\":{}}", run.getId(),
+                        TimeUnit.NANOSECONDS.toMicros(enqueued - submitted), TimeUnit.NANOSECONDS.toMicros(started - enqueued));
+            }
             try {
                 DispatchOutcome outcome = executeQueuedRun(run.getId(), session, inbound, effectiveListener, token, queueMs);
                 future.complete(outcome);

@@ -108,7 +108,7 @@ public class McpToolRouter {
                     true,
                     "未找到已注册的工具: " + toolCall.name(),
                     nanosToMs(System.nanoTime() - startNanos),
-                    toolCall.name()
+                    toolCall.name(), null, false
             );
         }
         ToolRegistry.RegisteredTool target = resolved.get();
@@ -120,7 +120,7 @@ public class McpToolRouter {
                     true,
                     validation.errorMessage(),
                     nanosToMs(System.nanoTime() - startNanos),
-                    target.displayName()
+                    target.displayName(), null, false
             );
         }
         Map<String, Object> arguments = validation.arguments();
@@ -137,7 +137,7 @@ public class McpToolRouter {
                     raw.isError(),
                     truncated,
                     nanosToMs(System.nanoTime() - startNanos),
-                    target.displayName()
+                    target.displayName(), raw.content() != null && !raw.content().equals(truncated), true
             );
         } catch (RuntimeException ex) {
             log.warn("MCP tool execution failed: serverId={}, tool={}, type={}",

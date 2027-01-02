@@ -5,7 +5,12 @@ import java.util.Objects;
 
 /** Immutable inputs for one turn. Stateful tools must be scoped to this run. */
 public record RunContext(long runId, String systemPrompt, List<LlmMessage> historyMessages, String currentUserPrompt,
-                         List<Tool> tools, RunOptions options, RunRecorder recorder) {
+                         List<Tool> tools, RunOptions options, RunRecorder recorder, int catalogChars, int referenceChars) {
+    public RunContext(long runId, String systemPrompt, List<LlmMessage> history, String prompt, List<Tool> tools,
+                      RunOptions options, RunRecorder recorder) {
+        this(runId, systemPrompt, history, prompt, tools, options, recorder, 0, 0);
+    }
+
     public RunContext {
         Objects.requireNonNull(currentUserPrompt);
         historyMessages = List.copyOf(historyMessages);

@@ -28,6 +28,15 @@ final class RunTools {
         }
     }
 
+    int slot(String name) {
+        int index = 0;
+        for (var key : tools.keySet()) {
+            if (key.equals(name)) return index;
+            index++;
+        }
+        return -1;
+    }
+
     List<ToolDefinition> definitions() {
         return tools.values().stream().filter(Tool::available).map(Tool::definition).toList();
     }
@@ -64,11 +73,11 @@ final class RunTools {
 
     ToolResult execute(ToolCall call, int maxChars, CancellationToken parent) {
         Tool tool = tools.get(call.name());
-        if (tool == null) return new ToolResult(true, "未找到已注册的工具", 0);
+        if (tool == null) return new ToolResult(true, "未找到已注册的工具", 0).withInvocation(false);
         long start = System.nanoTime();
         var child = new CancellationToken();
         var task = new FutureTask<>(() -> tool.available()
-                ? tool.execute(call, maxChars, child) : tool.unavailableResult());
+                ? tool.execute(call, maxChars, child) : tool.unavailableResult().withInvocation(false));
         Runnable cancel = () -> {
             child.cancel();
             task.cancel(true);
@@ -79,15 +88,15 @@ final class RunTools {
             if (!parent.isCancelled()) Thread.startVirtualThread(task);
             result = task.get(tool.timeoutSeconds(), TimeUnit.SECONDS);
         } catch (TimeoutException e) {
-            return new ToolResult(true, "工具调用超时，执行结果未知，请先核对结果再重试", elapsed(start));
+            return new ToolResult(true, "工具调用超时，执行结果未知，请先核对结果再重试", elapsed(start)).withInvocation(null);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return new ToolResult(true, "工具调用已中断", elapsed(start));
+            return new ToolResult(true, "工具调用已中断", elapsed(start)).withInvocation(null);
         } catch (CancellationException e) {
-            return new ToolResult(true, "工具调用已取消", elapsed(start));
+            return new ToolResult(true, "工具调用已取消", elapsed(start)).withInvocation(null);
         } catch (ExecutionException e) {
             if (e.getCause() instanceof Error error) throw error;
-            return new ToolResult(true, "工具调用失败，执行结果未知，请先核对结果再重试", elapsed(start));
+            return new ToolResult(true, "工具调用失败，执行结果未知，请先核对结果再重试", elapsed(start)).withInvocation(null);
         } finally {
             parent.removeOnCancel(cancel);
             if (!task.isDone()) cancel.run();
@@ -101,7 +110,8 @@ final class RunTools {
             if (result.content().equals(preview)) preview = "";
         }
         return new ToolResult(result.isError(), limit(result.content(), maxChars), result.durationMs(),
-                limit(history, maxChars), preview);
+                limit(history, maxChars), preview, result.content().length() > maxChars ? Boolean.TRUE : result.truncated(),
+                result.invoked());
     }
 
     private static long elapsed(long start) {

@@ -115,6 +115,7 @@ class OpenAiCompatibleLlmClientTest {
         assertThat(response.text()).isEqualTo("你好，世界！");
         assertThat(response.finishReason()).isEqualTo("stop");
         assertThat(response.tokenUsage()).isEqualTo(new TokenUsage(18, 9));
+        assertThat(response.reportedUsage()).isEqualTo(new LlmResponse.ReportedUsage(18, 9, null, null));
     }
 
     @Test
@@ -276,6 +277,17 @@ class OpenAiCompatibleLlmClientTest {
         LlmResponse response = client.streamChat(request, LlmStreamHandler.NOOP, CancellationToken.none());
         assertThat(response.text()).isEqualTo("半截内容");
         assertThat(response.isIncompleteStream()).isTrue();
+        assertThat(response.reportedUsage()).isEqualTo(new LlmResponse.ReportedUsage(null, null, null, null));
+    }
+
+    @Test
+    void cacheZeroIsObservedAndNormalizationDoesNotEraseProviderCounts() {
+        var usage = new StreamUsage();
+        usage.openAi(objectMapper.readTree("{\"prompt_tokens\":5,\"prompt_cache_hit_tokens\":0}"));
+        assertThat(usage.reported()).isEqualTo(new LlmResponse.ReportedUsage(5, null, 0, null));
+        usage.openAi(objectMapper.readTree("{\"completion_tokens\":0,\"prompt_cache_hit_tokens\":8}"));
+        assertThat(usage.reported()).isEqualTo(new LlmResponse.ReportedUsage(5, 0, 8, null));
+        assertThat(usage.normalized()).isEqualTo(new TokenUsage(5, 0, 5));
     }
 
     @Test
@@ -317,5 +329,6 @@ class OpenAiCompatibleLlmClientTest {
         assertThat(sentBody.path("tools")).hasSize(1);
         assertThat(sentBody.path("tool_choice").asString()).isEqualTo("none");
         assertThat(response.tokenUsage()).isEqualTo(new TokenUsage(500, 20, 420));
+        assertThat(response.reportedUsage()).isEqualTo(new LlmResponse.ReportedUsage(500, 20, 420, null));
     }
 }

@@ -50,7 +50,8 @@ final class ToolAssembler {
         @Override
         public ToolResult execute(ToolCall call, int maxChars, CancellationToken token) {
             var result = router.execute(registry, call, maxChars, token);
-            return new ToolResult(result.isError(), result.content(), result.durationMs());
+            return new ToolResult(result.isError(), result.content(), result.durationMs(), result.content(),
+                    result.content(), result.truncated(), result.invoked());
         }
     }
 
