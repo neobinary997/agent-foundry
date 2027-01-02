@@ -46,6 +46,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
@@ -220,6 +222,74 @@ class AgentRunnerTest {
         assertThat(startedTool.displayName()).isEqualTo("erp / get_order");
         verify(recorder, atLeastOnce()).recordMessage(argThat(m -> m.role() == LlmRole.ASSISTANT));
         verify(recorder).recordResult(result);
+    }
+
+    @Test
+    void mixedMcpCallsRespectSerialBarriersAndReturnResultsInModelOrder() {
+        var server = new McpServerConfig(1L, "erp", McpTransportType.STREAMABLE_HTTP,
+                "http://localhost:9000/mcp", Map.of(), "", 15);
+        var registry = ToolRegistry.builder().registerServerTools(server, List.of(
+                new McpToolDescriptor("detail", "查询详情", Map.of(), true),
+                new McpToolDescriptor("update", "更新", Map.of(), false),
+                new McpToolDescriptor("unknown", "未声明", Map.of())
+        ), null).build();
+        when(mcpToolRouter.resolveTools(any(), any(), eq(true)))
+                .thenReturn(new McpToolRouter.Resolution(registry, Map.of()));
+
+        var calls = List.of(
+                new ToolCall("a", "mcp_1__detail", "{\"id\":1}"),
+                new ToolCall("b", "mcp_1__detail", "{\"id\":2}"),
+                new ToolCall("c", "mcp_1__detail", "{\"id\":3}"),
+                new ToolCall("write", "mcp_1__update", "{}"),
+                new ToolCall("unknown", "mcp_1__unknown", "{}"),
+                new ToolCall("d", "mcp_1__detail", "{\"id\":4}"),
+                new ToolCall("e", "mcp_1__detail", "{\"id\":5}")
+        );
+        var firstBatch = new CountDownLatch(3);
+        var secondBatch = new CountDownLatch(2);
+        var fastResults = new CountDownLatch(2);
+        when(mcpToolRouter.execute(eq(registry), any(), anyInt(), any())).thenAnswer(inv -> {
+            ToolCall call = inv.getArgument(1);
+            if (call.name().equals("mcp_1__detail")) {
+                var started = List.of("a", "b", "c").contains(call.id()) ? firstBatch : secondBatch;
+                started.countDown();
+                assertThat(started.await(3, TimeUnit.SECONDS)).isTrue();
+                if (call.id().equals("a")) assertThat(fastResults.await(3, TimeUnit.SECONDS)).isTrue();
+            }
+            return new ToolExecutionResult(false, "result-" + call.id(), 1, call.name());
+        });
+
+        var expected = calls.stream()
+                .map(call -> LlmMessage.toolResult(call.id(), call.name(), "result-" + call.id(), false))
+                .toList();
+        useClient((request, handler, token) -> {
+            if (request.messages().size() == 1) return response(calls.toArray(ToolCall[]::new));
+            assertThat(request.messages().get(1).toolCalls()).isEqualTo(calls);
+            assertThat(request.messages().subList(2, request.messages().size())).isEqualTo(expected);
+            return response();
+        });
+        var timeline = new ArrayList<String>();
+        var result = execute(buildContext(5, 30), event -> {
+            if (event instanceof AgentEvent.ToolCallStarted tool) {
+                timeline.add("start-" + tool.toolCallId());
+            } else if (event instanceof AgentEvent.ToolCallFinished tool) {
+                timeline.add("finish-" + tool.toolCallId());
+                if (List.of("b", "c").contains(tool.toolCallId())) fastResults.countDown();
+            }
+        }, null);
+
+        assertThat(result.status()).isEqualTo(AgentRunStatus.COMPLETED);
+        assertThat(result.stepsCount()).isEqualTo(2);
+        assertThat(result.toolCallsCount()).isEqualTo(calls.size());
+        assertThat(timeline).hasSize(14).startsWith("start-a", "start-b", "start-c");
+        assertThat(timeline.subList(3, 5)).containsExactlyInAnyOrder("finish-b", "finish-c");
+        assertThat(timeline.subList(5, 12)).containsExactly(
+                "finish-a", "start-write", "finish-write", "start-unknown", "finish-unknown", "start-d", "start-e");
+        assertThat(timeline.subList(12, 14)).containsExactlyInAnyOrder("finish-d", "finish-e");
+        var recorded = ArgumentCaptor.forClass(LlmMessage.class);
+        verify(recorder, atLeastOnce()).recordMessage(recorded.capture());
+        assertThat(recorded.getAllValues()).filteredOn(message -> message.role() == LlmRole.TOOL)
+                .isEqualTo(expected);
     }
 
     @Test

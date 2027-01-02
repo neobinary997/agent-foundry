@@ -63,11 +63,23 @@ class AgentRuntimeTest {
 
     @Test
     void toolTimeoutCancelsOnlyTheCallAndTheModelCanStillAnswer() {
+        verifyToolTimeout(false);
+    }
+
+    @Test
+    void parallelTimeoutCancelsOnlyTheSlowCallAndPreservesTheSiblingResult() {
+        verifyToolTimeout(true);
+    }
+
+    private void verifyToolTimeout(boolean parallel) {
         var parent = new CancellationToken();
         var cancelled = new CountDownLatch(1);
+        var sibling = new ToolCall("2", "lookup", "{\"key\":\"other\"}");
         var tool = new Lookup() {
+            @Override public boolean parallelReadOnly() { return parallel; }
             @Override public int timeoutSeconds() { return 1; }
             @Override public ToolResult execute(ToolCall call, int limit, CancellationToken token) {
+                if (call.equals(sibling)) return new ToolResult(false, "ready", 1);
                 token.onCancel(cancelled::countDown);
                 try {
                     cancelled.await();
@@ -78,13 +90,22 @@ class AgentRuntimeTest {
             }
         };
         var runtime = new AgentRuntime((request, stream, token) -> {
-            if (request.messages().size() == 1) return call();
-            assertThat(request.messages().getLast().isToolError()).isTrue();
-            assertThat(request.messages().getLast().content()).contains("超时");
+            if (request.messages().size() == 1) {
+                return parallel ? new LlmResponse("", "", List.of(CALL, sibling), "tool_calls", null) : call();
+            }
+            var timeout = request.messages().get(2);
+            assertThat(timeout.toolCallId()).isEqualTo(CALL.id());
+            assertThat(timeout.isToolError()).isTrue();
+            assertThat(timeout.content()).contains("超时");
+            if (parallel) {
+                assertThat(request.messages().getLast()).isEqualTo(
+                        LlmMessage.toolResult(sibling.id(), sibling.name(), "ready", false));
+            }
             return answer();
         });
         var result = runtime.execute(new RunContext("", List.of(), "question", List.of(tool), null), null, parent);
         assertThat(result.status()).isEqualTo(AgentRunStatus.COMPLETED);
+        assertThat(result.toolCallsCount()).isEqualTo(parallel ? 2 : 1);
         assertThat(cancelled.getCount()).isZero();
         assertThat(parent.isCancelled()).isFalse();
         assertThat(parent.listenerCount()).isZero();
